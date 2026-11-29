@@ -52,8 +52,14 @@ Where it is kept
   of the location it is named for, or holds an entry whose path breaks the
   rules (`../x`, `.env`, `/etc/passwd`) is logged by kind (`corrupt`,
   `invalidPath`, `unreadable`), moved aside to `<name>.corrupt-<UTC time>`,
-  never followed; the pipeline then has nothing staged and `Review.Unreadable`
-  says so until something is staged there again. `List.Unreadable` counts them
+  never followed; the pipeline then has nothing staged. A
+  `lost-<key>.json` marker (only the problem kind) is written beside it, so
+  `Review.Unreadable` and `List.Unreadable` keep saying so after a restart,
+  until something is staged (by this agent or another process) or discarded
+  there again
+- a `workcopies` directory that is a symbolic link (or not a directory) is
+  never gone through: `projectfs.PrivateTree` refuses it, so staging answers
+  `io` and nothing is written inside the project it points to
 - a working copy whose pipeline is no longer listed is still in `List` with
   its location and the reason; it can be discarded, not applied
 

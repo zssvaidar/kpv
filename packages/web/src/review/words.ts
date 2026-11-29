@@ -27,6 +27,23 @@ export const stateWords: Record<Exclude<WorkcopyState, 'ready'>, string> = {
   unreadable: sourceRefusalWords.unreadable,
 };
 
+/**
+ * What a file a restore refused is now: the same kinds, said against the
+ * apply the snapshot was taken for rather than against the staging.
+ */
+export const restoreStateWords: Record<
+  Exclude<WorkcopyState, 'ready'>,
+  string
+> = {
+  ...stateWords,
+  changed:
+    'The file was changed in the project since the apply, so the restore wrote nothing.',
+  created:
+    'A file was created at this path in the project since the apply, so the restore wrote nothing.',
+  deleted:
+    'The file was deleted in the project since the apply, so the restore wrote nothing.',
+};
+
 /** What a refused working-copy request says. */
 export const reviewErrorWords: Record<WorkcopyErrorKind, string> = {
   invalid: 'The agent did not understand the request.',

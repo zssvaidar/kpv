@@ -307,7 +307,11 @@ describe('the custom-code files (#14)', () => {
 });
 
 describe('the staged changes of an opened pipeline (#43)', () => {
-  async function openedWithReview(files: unknown[], open = false) {
+  async function openedWithReview(
+    files: unknown[],
+    open = false,
+    extra: { unreadable?: boolean; snapshots?: unknown[] } = {},
+  ) {
     const agent = fakeAgent();
     const controller = createPipelinesController(agent.client);
     controller.setOnline(true);
@@ -332,8 +336,8 @@ describe('the staged changes of an opened pipeline (#43)', () => {
         ...location,
         ...(files.length === 0 ? {} : { revision: 'a'.repeat(32) }),
         files,
-        unreadable: false,
-        snapshots: [],
+        unreadable: extra.unreadable ?? false,
+        snapshots: extra.snapshots ?? [],
       }),
     );
     await agent.settle();
@@ -388,5 +392,28 @@ describe('the staged changes of an opened pipeline (#43)', () => {
     expect(html).toContain('class="review"');
     expect(html).toContain('src/discounts.go');
     expect(html).toContain('data-kind="added"');
+  });
+
+  it('keeps the snapshots reachable after an apply left nothing staged', async () => {
+    const snapshots = [
+      {
+        id: '20261122T101500Z-0a1b2c3d',
+        taken: '2026-11-22T10:15:00Z',
+        paths: ['src/discounts.go'],
+      },
+    ];
+    const html = await openedWithReview([], false, { snapshots });
+    expect(text(html)).toContain('1 snapshot');
+    expect(html).toContain('Show snapshots');
+    const opened = await openedWithReview([], true, { snapshots });
+    expect(opened).toContain('2026-11-22 10:15:00 UTC');
+    expect(opened).toContain('>Restore<');
+    expect(opened).toContain('>Remove<');
+  });
+
+  it('says the staged changes could not be read, with nothing staged', async () => {
+    const html = await openedWithReview([], false, { unreadable: true });
+    expect(text(html)).toContain(reviewWords.unreadable);
+    expect(html).toContain('Open the review');
   });
 });

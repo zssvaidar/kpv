@@ -294,3 +294,59 @@ func TestAPrivateTreeAndItsFilesArePlainNames(t *testing.T) {
 		t.Fatalf("a tree without a store = %v, %v", tree, err)
 	}
 }
+
+func TestAPrivateTreeThatIsASymbolicLinkIsNeverGoneThrough(t *testing.T) {
+	t.Parallel()
+	f := newRootsFixture(t)
+	project := filepath.Join(f.home, "project")
+	mustMkdirAll(t, project)
+	if _, err := f.roots.Authorize(project); err != nil {
+		t.Fatal(err)
+	}
+	mustWriteFile(t, filepath.Join(project, "a.json"), "project bytes")
+	mustMkdirAll(t, filepath.Dir(f.store))
+	if err := os.Symlink(project, filepath.Join(filepath.Dir(f.store), "workcopies")); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := OpenPrivateTree(f.roots, "workcopies")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := tree.File("a.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if raw, _, problem := file.Read(); raw != nil || problem == "" {
+		t.Fatalf("a read through the link answered %q, %q", raw, problem)
+	}
+	if err := file.SetAside(); KindOf(err) != KindIO {
+		t.Fatalf("SetAside through the link = %v", err)
+	}
+	if err := file.Write([]byte("x")); KindOf(err) != KindIO {
+		t.Fatalf("Write through the link = %v", err)
+	}
+	other, _ := tree.File("b.json")
+	if err := other.Write([]byte("x")); KindOf(err) != KindIO {
+		t.Fatalf("a new file through the link = %v", err)
+	}
+	if names, err := tree.Names(); names != nil || KindOf(err) != KindIO {
+		t.Fatalf("Names through the link = %v, %v", names, err)
+	}
+	if err := tree.Remove("a.json"); KindOf(err) != KindIO {
+		t.Fatalf("Remove through the link = %v", err)
+	}
+	entries, _ := os.ReadDir(project)
+	if len(entries) != 1 || entries[0].Name() != "a.json" {
+		t.Fatalf("the project holds %v", entries)
+	}
+	if raw, _ := os.ReadFile(filepath.Join(project, "a.json")); string(raw) != "project bytes" {
+		t.Fatalf("the project file is %q", raw)
+	}
+	if after, _ := os.Stat(project); after.Mode() != before.Mode() {
+		t.Fatalf("the project directory's mode changed: %v to %v", before.Mode(), after.Mode())
+	}
+}

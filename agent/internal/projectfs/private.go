@@ -94,7 +94,9 @@ const MaxPrivateTreeFile = 64 << 20
 // write whatever the umask; its files are written atomically as 0600. Each
 // file is a PrivateFile with the same read, move-aside to
 // <name>.corrupt-<UTC time> and atomic write, and at most MaxPrivateTreeFile
-// bytes. It hands back names and bytes, never a path or a handle. Its owner
+// bytes. A tree directory that is a symbolic link, or not a directory, is
+// never gone through: reads answer unreadable, and writes, listing, moving
+// aside and removal fail with KindIO. It hands back names and bytes, never a path or a handle. Its owner
 // serializes what it does with the files.
 type PrivateTree struct {
 	mutex sync.Mutex
@@ -149,6 +151,9 @@ const corruptMarker = ".corrupt-"
 func (t *PrivateTree) Names() ([]string, error) {
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
+	if err := plainDirectory(t.dir); err != nil {
+		return nil, err
+	}
 	entries, err := os.ReadDir(t.dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return []string{}, nil
@@ -176,6 +181,9 @@ func (t *PrivateTree) Remove(name string) error {
 	}
 	t.mutex.Lock()
 	defer t.mutex.Unlock()
+	if err := plainDirectory(t.dir); err != nil {
+		return err
+	}
 	if err := os.Remove(filepath.Join(t.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return &PathError{Op: "store", Kind: KindIO, Message: "the private file could not be removed"}
 	}

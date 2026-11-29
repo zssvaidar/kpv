@@ -11,7 +11,12 @@ import type { WorkcopyFile, WorkcopyReview } from '@kpv/schema';
 import { fakeAgent, json } from '../picker/fake-agent.ts';
 import { createReviewController } from './controller.ts';
 import type { ReviewState } from './controller.ts';
-import { controlWords, reviewControls } from './controls.ts';
+import {
+  controlWords,
+  entryWords,
+  reviewControls,
+  reviewEntry,
+} from './controls.ts';
 import type { DiffRow } from './diff.ts';
 import {
   changeSentence,
@@ -198,6 +203,53 @@ describe('which controls are enabled', () => {
     expect(reviewControls(reviewOf(), null, true).apply.reason).toBe(
       controlWords.busy,
     );
+  });
+});
+
+describe('whether an opened pipeline offers the review', () => {
+  const snap = {
+    id: snapshot,
+    taken: '2026-11-22T10:15:00Z',
+    paths: ['a'] as [string],
+  };
+  const nothing = (fields: Partial<WorkcopyReview> = {}): WorkcopyReview => ({
+    ...location,
+    files: [],
+    unreadable: false,
+    snapshots: [],
+    ...fields,
+  });
+
+  it('offers it to review staged files', () => {
+    expect(reviewEntry(reviewOf())).toMatchObject({
+      shown: true,
+      staged: 1,
+      label: entryWords.review,
+    });
+  });
+
+  it('offers the snapshots after an apply left nothing staged', () => {
+    expect(reviewEntry(nothing({ snapshots: [snap] }))).toEqual({
+      shown: true,
+      staged: 0,
+      snapshots: 1,
+      unreadable: false,
+      label: entryWords.snapshots,
+    });
+  });
+
+  it('is shown to say the staged changes could not be read, with nothing staged', () => {
+    expect(reviewEntry(nothing({ unreadable: true }))).toMatchObject({
+      shown: true,
+      staged: 0,
+      unreadable: true,
+      label: entryWords.open,
+    });
+  });
+
+  it('is not shown with nothing staged, no snapshot and nothing lost, nor before a read', () => {
+    expect(reviewEntry(nothing()).shown).toBe(false);
+    expect(reviewEntry(null).shown).toBe(false);
   });
 });
 
@@ -408,6 +460,22 @@ describe('the review panel', () => {
     expect(html).toContain('data-result="failed"');
     expect(html).toContain('data-result="notWritten"');
     expect(html).toContain('Restore the snapshot');
+  });
+
+  it("says a restore's drift against the apply, not the staging", () => {
+    const html = draw(
+      state({
+        failure: {
+          action: 'restore',
+          error: {
+            error: 'drift',
+            message: 'm',
+            drift: [{ path: 'src/a.py', now: 'changed' }],
+          },
+        },
+      }),
+    );
+    expect(html).toContain('since the apply, so the restore wrote nothing');
   });
 
   it('lists the snapshots with their UTC time and paths', () => {

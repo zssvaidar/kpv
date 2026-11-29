@@ -209,11 +209,8 @@ type Store struct {
 	tree    *projectfs.PrivateTree
 	logger  *slog.Logger
 	mutex   sync.Mutex
-	// lost holds the working copy files that could not be read and were
-	// moved aside, by name, until something is staged or discarded there.
-	lost map[string]bool
-	now  func() time.Time
-	hook hooks
+	now     func() time.Time
+	hook    hooks
 }
 
 // New returns the store over the catalog the pipelines are found through
@@ -227,7 +224,7 @@ func New(pipelines *catalog.Catalog, tree *projectfs.PrivateTree, logger *slog.L
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Store{catalog: pipelines, tree: tree, logger: logger, lost: map[string]bool{}, now: time.Now}, nil
+	return &Store{catalog: pipelines, tree: tree, logger: logger, now: time.Now}, nil
 }
 
 // The stored documents. Bytes are base64 ([]byte), so a 1 MiB text is at
@@ -389,13 +386,56 @@ func (s *Store) setAside(file *projectfs.PrivateFile, problem string) {
 	}
 }
 
+// lostPrefix names the marker a working copy that could not be read leaves
+// beside the file it was moved aside to: lost-<key>.json, holding only the
+// problem kind. It is on disk, so the page keeps saying the staged changes
+// could not be read after a restart, until something is staged or discarded
+// there again.
+const lostPrefix = "lost-"
+
+// lostName is the marker of the working copy file called name.
+func lostName(name string) string {
+	return lostPrefix + strings.TrimSuffix(strings.TrimPrefix(name, copyPrefix), fileSuffix) + fileSuffix
+}
+
+// markLost records that the working copy file called name could not be read
+// and was moved aside, by its problem kind.
+func (s *Store) markLost(name, problem string) {
+	body, _ := json.Marshal(map[string]any{"version": storeVersion, "kind": problem})
+	file, err := s.tree.File(lostName(name))
+	if err == nil {
+		err = file.Write(body)
+	}
+	if err != nil {
+		s.logger.Warn("that a working copy could not be read was not recorded", "kind", string(projectfs.KindOf(err)))
+	}
+}
+
+// isLost reports whether location's working copy was moved aside since
+// anything was last staged or discarded there.
+func (s *Store) isLost(location catalog.Location) bool {
+	file, err := s.tree.File(lostName(copyName(location)))
+	if err != nil {
+		return false
+	}
+	_, found, problem := file.Read()
+	return found || problem != ""
+}
+
+// clearLost forgets that location's working copy was moved aside.
+func (s *Store) clearLost(location catalog.Location) {
+	if err := s.tree.Remove(lostName(copyName(location))); err != nil {
+		s.logger.Warn("the record of an unreadable working copy could not be removed", "kind", string(projectfs.KindOf(err)))
+	}
+}
+
 // loadCopy reads location's working copy: nil when there is none, or when
-// it could not be read, which is then moved aside and remembered as lost.
+// it could not be read, which is then moved aside and marked lost.
 func (s *Store) loadCopy(location catalog.Location) *storedCopy {
 	name := copyName(location)
 	raw, found, problem := s.readFile(name)
 	if problem != "" {
-		s.lost[name] = true
+		s.markLost(name, problem)
 		return nil
 	}
 	if !found {
@@ -406,7 +446,7 @@ func (s *Store) loadCopy(location catalog.Location) *storedCopy {
 		if file, err := s.tree.File(name); err == nil {
 			s.setAside(file, problem)
 		}
-		s.lost[name] = true
+		s.markLost(name, problem)
 		return nil
 	}
 	return stored
@@ -542,7 +582,7 @@ func (s *Store) Stage(location catalog.Location, changes ...Change) (string, err
 	if err := s.saveCopy(location, stored); err != nil {
 		return "", err
 	}
-	delete(s.lost, copyName(location))
+	s.clearLost(location)
 	s.logger.Debug("changes were staged", "files", len(stored.Files))
 	return stored.Revision, nil
 }
@@ -585,7 +625,7 @@ func (s *Store) Review(location catalog.Location) (*Review, error) {
 	defer s.mutex.Unlock()
 	review := &Review{Location: location, Files: []FileReview{}}
 	stored := s.loadCopy(location)
-	review.Unreadable = s.lost[copyName(location)]
+	review.Unreadable = s.isLost(location)
 	err := s.catalog.WithFiles(location, func(files *catalog.Files) error {
 		if stored == nil {
 			return nil
@@ -684,12 +724,17 @@ func (s *Store) List() (*List, error) {
 	}
 	list := &List{Copies: []Summary{}}
 	for _, name := range names {
+		if strings.HasPrefix(name, lostPrefix) {
+			list.Unreadable++
+			continue
+		}
 		if !strings.HasPrefix(name, copyPrefix) || !strings.HasSuffix(name, fileSuffix) {
 			continue
 		}
 		raw, found, problem := s.readFile(name)
 		if problem != "" {
-			s.lost[name] = true
+			s.markLost(name, problem)
+			list.Unreadable++
 			continue
 		}
 		if !found {
@@ -702,11 +747,15 @@ func (s *Store) List() (*List, error) {
 		_ = json.Unmarshal(raw, &probe)
 		location := catalog.Location{Root: probe.Root, Directory: probe.Directory}
 		stored, problem := parseCopy(raw, location)
-		if problem != "" || copyName(location) != name {
+		if problem == "" && copyName(location) != name {
+			problem = "corrupt"
+		}
+		if problem != "" {
 			if file, err := s.tree.File(name); err == nil {
-				s.setAside(file, "corrupt")
+				s.setAside(file, problem)
 			}
-			s.lost[name] = true
+			s.markLost(name, problem)
+			list.Unreadable++
 			continue
 		}
 		summary := Summary{Location: location, Revision: stored.Revision, Files: len(stored.Files), Available: true}
@@ -716,7 +765,6 @@ func (s *Store) List() (*List, error) {
 		}
 		list.Copies = append(list.Copies, summary)
 	}
-	list.Unreadable = len(s.lost)
 	sort.Slice(list.Copies, func(i, j int) bool {
 		a, b := list.Copies[i].Location, list.Copies[j].Location
 		if a.Root != b.Root {
@@ -744,7 +792,7 @@ func (s *Store) Discard(location catalog.Location, revision string) (int, error)
 	if err := s.saveCopy(location, nil); err != nil {
 		return 0, err
 	}
-	delete(s.lost, copyName(location))
+	s.clearLost(location)
 	s.logger.Debug("a working copy was discarded", "files", len(stored.Files))
 	return len(stored.Files), nil
 }

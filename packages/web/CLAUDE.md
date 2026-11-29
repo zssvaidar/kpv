@@ -87,8 +87,13 @@ Rules a change can break
   disabled with the connection state as the reason
 - the staged-changes review (`src/review/`, #43): only edits the tool makes
   are staged (in the agent; the page never stages), the person's own Save
-  stays a direct write. An opened pipeline with staged files shows how many
-  and a "Review staged changes" control (`App.tsx`), and a custom-code node or
+  stays a direct write. An opened pipeline shows the review's summary and its
+  control whenever `reviewEntry` (`controls.ts`) says there is something to
+  show: staged files ("N files staged", "Review staged changes"), snapshots
+  ("N snapshots", "Show snapshots", so a snapshot stays reachable after an
+  apply left nothing staged), or a working copy that could not be read (the
+  sentence itself, "Open the review"); with none of them, neither
+  (`App.tsx`), and a custom-code node or
   a staged `pipeline.yaml` says `codeWords.staged` ("This file has staged
   changes waiting for review") with the same control; the editor keeps
   showing the disk. `review/controller.ts` owns every request (through

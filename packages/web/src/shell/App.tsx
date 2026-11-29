@@ -88,6 +88,7 @@ import {
   createReviewController,
   type ReviewController,
 } from '../review/controller.ts';
+import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
 import { reviewWords } from '../review/words.ts';
 import { createSourcesController, type SourcesController } from './sources.ts';
@@ -472,22 +473,32 @@ export function Shell(props: {
         {...(code === undefined ? {} : { code })}
       />
     );
-  // How many files are staged, with the control that opens the review, and
-  // the sentence when the pipeline's own pipeline.yaml is one of them.
+  // How many files are staged and how many snapshots there are, with the
+  // control that opens the review, the sentence when the pipeline's own
+  // pipeline.yaml is staged, and the one when the staged changes could not
+  // be read. Shown whenever any of them is (reviewEntry), so the snapshots
+  // stay reachable after an apply left nothing staged.
+  const entry = reviewEntry(reviewState?.review ?? null);
   const stagedSummary =
-    review === null || stagedPaths.length === 0 ? null : (
+    review === null || !entry.shown ? null : (
       <div className="staged-summary" role="status">
-        <span>{reviewWords.staged(stagedPaths.length)}</span>
+        {entry.staged === 0 ? null : (
+          <span>{reviewWords.staged(entry.staged)}</span>
+        )}
+        {entry.snapshots === 0 ? null : (
+          <span>{entryWords.snapshotCount(entry.snapshots)}</span>
+        )}
         {stagedPaths.some((path) => path.toLowerCase() === 'pipeline.yaml') ? (
           <span> pipeline.yaml: {codeWords.staged}</span>
-        ) : null}{' '}
+        ) : null}
+        {entry.unreadable ? <span>{reviewWords.unreadable}</span> : null}{' '}
         <button
           type="button"
           onClick={() => {
             review.show();
           }}
         >
-          Review staged changes
+          {entry.label}
         </button>
       </div>
     );

@@ -15,6 +15,7 @@ import { changeSentence, endingLabel, fileDiff } from './diff.ts';
 import {
   discardStagedQuestion,
   removeSnapshotQuestion,
+  restoreStateWords,
   resultWords,
   reviewErrorWords,
   reviewWords,
@@ -113,7 +114,11 @@ export function ReviewPanel(props: {
                 {state.failure.error.drift.map((drift) => (
                   <li key={drift.path}>
                     <code>{drift.path}</code>:{' '}
-                    {drift.now === 'ready' ? '' : stateWords[drift.now]}
+                    {drift.now === 'ready'
+                      ? ''
+                      : state.failure?.action === 'restore'
+                        ? restoreStateWords[drift.now]
+                        : stateWords[drift.now]}
                   </li>
                 ))}
               </ul>

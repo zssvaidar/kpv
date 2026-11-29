@@ -61,6 +61,34 @@ type privateFile struct {
 	inTree bool
 }
 
+// errTreeNotDirectory is a private tree whose directory is a symbolic link
+// or not a directory: nothing is read, written, moved or removed through it,
+// because a link there could point into a project.
+var errTreeNotDirectory = &PathError{Op: "store", Kind: KindIO, Message: "the private tree is not a directory of the agent's own"}
+
+// treeUsable is nil unless the file is in a private tree whose directory is
+// there and is a link or not a directory. A tree not made yet is usable: the
+// first write makes it.
+func (s *privateFile) treeUsable() error {
+	if !s.inTree {
+		return nil
+	}
+	return plainDirectory(filepath.Dir(s.file))
+}
+
+// plainDirectory is nil when directory is missing or is a directory reached
+// without a symbolic link at its last name, errTreeNotDirectory otherwise.
+func plainDirectory(directory string) error {
+	info, err := os.Lstat(directory)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return nil
+	case err != nil, info.Mode()&fs.ModeSymlink != 0, !info.IsDir():
+		return errTreeNotDirectory
+	}
+	return nil
+}
+
 // readLimit is the most bytes the file may hold.
 func (s *privateFile) readLimit() int64 {
 	if s.limit > 0 {
@@ -96,6 +124,10 @@ func (s *privateFile) overlaps(realDir string) bool {
 // storeUnreadable or storeCorrupt and is marked to be moved aside before any
 // write.
 func (s *privateFile) read() ([]byte, bool, ErrorKind) {
+	if s.treeUsable() != nil {
+		// Not marked to be moved aside: the move would go through the link.
+		return nil, true, storeUnreadable
+	}
 	file, err := os.Open(s.file)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, false, ""
@@ -181,6 +213,9 @@ func (s *privateFile) moveAside() error {
 	if !s.pendingBackup {
 		return nil
 	}
+	if err := s.treeUsable(); err != nil {
+		return err
+	}
 	if _, err := os.Lstat(s.file); errors.Is(err, fs.ErrNotExist) {
 		s.pendingBackup = false
 		return nil
@@ -224,6 +259,11 @@ func (s *privateFile) write(body []byte) error {
 		return err
 	}
 	directory := filepath.Dir(s.file)
+	// MkdirAll and Chmod follow a link, so a tree directory that is one is
+	// refused before either.
+	if err := s.treeUsable(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(directory, storeDirectoryMode); err != nil {
 		return fail("the store's directory could not be made", err)
 	}
@@ -233,6 +273,9 @@ func (s *privateFile) write(body []byte) error {
 		if err := os.Chmod(filepath.Dir(directory), storeDirectoryMode); err != nil {
 			return fail("the store's directory could not be given its mode", err)
 		}
+	}
+	if err := s.treeUsable(); err != nil {
+		return err
 	}
 	if err := os.Chmod(directory, storeDirectoryMode); err != nil {
 		return fail("the store's directory could not be given its mode", err)

@@ -70,7 +70,12 @@ Project roots (`roots.go`, `store.go`, tests in `roots_test.go`, `gone_test.go`)
   snapshots in `os.UserConfigDir()/kpv/workcopies/` through it. The rule that
   a directory holding the store cannot be a root covers it, so it is never
   inside a project. No store: nil. `Names` leaves out hidden (temporary) and
-  moved-aside files
+  moved-aside files. A tree directory that is a symbolic link or not a
+  directory is never gone through (`plainDirectory`, checked before every
+  read, write, `MkdirAll`, `Chmod`, move-aside, listing and removal): reads
+  answer unreadable and the rest `io`, so a link planted at the tree cannot
+  make the agent write inside a project
+  (`TestAPrivateTreeThatIsASymbolicLinkIsNeverGoneThrough`)
 - every stored root is checked again at startup, and again whenever something
   asks about it: every list, every authorize, every browse that lands in it
   (#67). One that is gone is `notFound`, `notDirectory` or `unreadable`; another

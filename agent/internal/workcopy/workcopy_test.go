@@ -244,10 +244,21 @@ func TestACorruptWorkingCopyIsMovedAsideAndThePipelineHasNoStagedChanges(t *test
 	if err != nil || len(list.Copies) != 0 || list.Unreadable != 1 {
 		t.Fatalf("List = %+v, %v", list, err)
 	}
+	// The page keeps saying so after a restart: the record is on disk.
+	w.open(true)
+	if review := w.review(location); !review.Unreadable || len(review.Files) != 0 {
+		t.Fatalf("after a restart: %+v", review)
+	}
+	if list, _ := w.store.List(); list.Unreadable != 1 {
+		t.Fatalf("List after a restart = %+v", list)
+	}
 	// Staging again starts a new working copy, and the page stops saying so.
 	w.stage(location, Change{Path: "src/main.py", Text: []byte("y")})
 	if review := w.review(location); review.Unreadable || len(review.Files) != 1 {
 		t.Fatalf("after staging again: %+v", review)
+	}
+	if list, _ := w.store.List(); list.Unreadable != 0 {
+		t.Fatalf("List after staging again = %+v", list)
 	}
 }
 
@@ -283,7 +294,7 @@ func TestATamperedEntryIsRefusedWhenItIsReadAndNeverFollowed(t *testing.T) {
 			}
 			after := snapshot(t, w.home)
 			for rel := range after {
-				if strings.Contains(rel, ".corrupt-") {
+				if strings.Contains(rel, ".corrupt-") || strings.Contains(rel, lostPrefix) {
 					delete(after, rel)
 				}
 			}
@@ -401,4 +412,43 @@ func TestADirectSaveOfAStagedFileIsAllowedAndShowsAsDriftAtApply(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(root, "app", "src", "main.py")); string(got) != "typed\n" {
 		t.Fatalf("the saved file was overwritten: %q", got)
 	}
+}
+
+func TestListLogsATamperedPathByItsKind(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	_, location := w.pipeline()
+	w.stage(location, Change{Path: "src/main.py", Text: []byte("x")})
+	file := filepath.Join(w.config, TreeName, copyName(location))
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(string(raw), `"path":"src/main.py"`, `"path":"../x"`, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := w.store.List()
+	if err != nil || list.Unreadable != 1 || len(list.Copies) != 0 {
+		t.Fatalf("List = %+v, %v", list, err)
+	}
+	if !strings.Contains(w.logs.String(), "kind=invalidPath") {
+		t.Fatalf("not logged as invalidPath: %s", w.logs.String())
+	}
+}
+
+func TestAStoreDirectoryThatIsALinkIntoAProjectIsNeverWrittenThrough(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	root, location := w.pipeline()
+	mkdir(t, w.config)
+	if err := os.Symlink(filepath.Join(root, "app"), filepath.Join(w.config, TreeName)); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, root)
+	_, err := w.store.Stage(location, Change{Path: "src/main.py", Text: []byte("x")})
+	_ = kindIs(t, err, KindIO)
+	if _, err := w.store.List(); KindOf(err) != KindIO {
+		t.Fatalf("List through the link = %v", err)
+	}
+	sameTree(t, before, snapshot(t, root))
 }

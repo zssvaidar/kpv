@@ -59,3 +59,45 @@ export function reviewControls(
     snapshot: blocked ?? enabled,
   };
 }
+
+/**
+ * Whether an opened pipeline offers the review, and what its summary says.
+ * It is offered whenever there is anything to show: a staged file, a
+ * snapshot to restore or remove (after an apply nothing is staged, which is
+ * exactly when a restore matters), or a working copy that could not be read
+ * (the summary then says so itself, with nothing staged).
+ */
+export interface ReviewEntry {
+  shown: boolean;
+  staged: number;
+  snapshots: number;
+  unreadable: boolean;
+  /** The control's words. */
+  label: string;
+}
+
+export const entryWords = {
+  review: 'Review staged changes',
+  snapshots: 'Show snapshots',
+  open: 'Open the review',
+  snapshotCount: (count: number) =>
+    `${count} snapshot${count === 1 ? '' : 's'}`,
+} as const;
+
+export function reviewEntry(review: WorkcopyReview | null): ReviewEntry {
+  const staged = review?.files.length ?? 0;
+  const snapshots = review?.snapshots.length ?? 0;
+  const unreadable = review?.unreadable ?? false;
+  return {
+    shown: staged > 0 || snapshots > 0 || unreadable,
+    staged,
+    snapshots,
+    unreadable,
+    label:
+      staged > 0
+        ? entryWords.review
+        : snapshots > 0
+          ? entryWords.snapshots
+          : entryWords.open,
+  };
+}
