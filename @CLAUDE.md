@@ -34,6 +34,9 @@ Areas
   Python, TypeScript and Go runtimes share: the `KPV_` variables, exit codes,
   step semantics, custom code, logging, start commands, Kafka clients, the
   shared cases and the test broker
+- `agent/internal/expression/CLAUDE.md` - the step expression and field path
+  language: its grammar, the tree generators render, parse errors and limits,
+  what an expression means, and the shared expression cases (#90)
 - `agent/internal/secrets/CLAUDE.md` - the secret type, and the merged writes
   of `.env` and `.gitignore` at a pipeline root
 - `agent/internal/gittrack/CLAUDE.md` - whether git tracks a pipeline's

@@ -1,0 +1,4056 @@
+{
+  "description": "The shared expression cases of #90. agent/internal/expression/CLAUDE.md says what each part holds; parse cases are run only by the Go package, evaluate cases by #17, #18 and #19 against their rendering of the tree.",
+  "parse": [
+    {
+      "name": "path-one-segment",
+      "kind": "expression",
+      "text": "amount",
+      "expect": {
+        "tree": {
+          "path": ["amount"]
+        }
+      }
+    },
+    {
+      "name": "path-segments",
+      "kind": "expression",
+      "text": "order.customer.id",
+      "expect": {
+        "tree": {
+          "path": ["order", "customer", "id"]
+        }
+      }
+    },
+    {
+      "name": "path-underscore-and-digits",
+      "kind": "expression",
+      "text": "_a1.B_2",
+      "expect": {
+        "tree": {
+          "path": ["_a1", "B_2"]
+        }
+      }
+    },
+    {
+      "name": "path-keyword-case-differs",
+      "kind": "expression",
+      "text": "True.Null",
+      "expect": {
+        "tree": {
+          "path": ["True", "Null"]
+        }
+      }
+    },
+    {
+      "name": "path-keyword-prefix",
+      "kind": "expression",
+      "text": "nullable.trueish",
+      "expect": {
+        "tree": {
+          "path": ["nullable", "trueish"]
+        }
+      }
+    },
+    {
+      "name": "literal-integer",
+      "kind": "expression",
+      "text": "42",
+      "expect": {
+        "tree": {
+          "literal": 42
+        }
+      }
+    },
+    {
+      "name": "literal-leading-zeros",
+      "kind": "expression",
+      "text": "007",
+      "expect": {
+        "tree": {
+          "literal": 7
+        }
+      }
+    },
+    {
+      "name": "literal-fraction",
+      "kind": "expression",
+      "text": "1.50",
+      "expect": {
+        "tree": {
+          "literal": 1.5
+        }
+      }
+    },
+    {
+      "name": "literal-big-integer",
+      "kind": "expression",
+      "text": "9007199254740993",
+      "expect": {
+        "tree": {
+          "literal": 9007199254740992
+        }
+      }
+    },
+    {
+      "name": "literal-single-quoted",
+      "kind": "expression",
+      "text": "'paid'",
+      "expect": {
+        "tree": {
+          "literal": "paid"
+        }
+      }
+    },
+    {
+      "name": "literal-double-quoted",
+      "kind": "expression",
+      "text": "\"paid\"",
+      "expect": {
+        "tree": {
+          "literal": "paid"
+        }
+      }
+    },
+    {
+      "name": "literal-other-quote-inside",
+      "kind": "expression",
+      "text": "'say \"hi\"'",
+      "expect": {
+        "tree": {
+          "literal": "say \"hi\""
+        }
+      }
+    },
+    {
+      "name": "literal-escapes",
+      "kind": "expression",
+      "text": "'\\\\ \\' \\\" \\n \\t'",
+      "expect": {
+        "tree": {
+          "literal": "\\ ' \" \n \t"
+        }
+      }
+    },
+    {
+      "name": "literal-raw-tab-and-carriage-return",
+      "kind": "expression",
+      "text": "'a\tb\rc'",
+      "expect": {
+        "tree": {
+          "literal": "a\tb\rc"
+        }
+      }
+    },
+    {
+      "name": "literal-non-ascii",
+      "kind": "expression",
+      "text": "'café 😀'",
+      "expect": {
+        "tree": {
+          "literal": "café 😀"
+        }
+      }
+    },
+    {
+      "name": "literal-empty-string",
+      "kind": "expression",
+      "text": "''",
+      "expect": {
+        "tree": {
+          "literal": ""
+        }
+      }
+    },
+    {
+      "name": "literal-true",
+      "kind": "expression",
+      "text": "true",
+      "expect": {
+        "tree": {
+          "literal": true
+        }
+      }
+    },
+    {
+      "name": "literal-false",
+      "kind": "expression",
+      "text": "false",
+      "expect": {
+        "tree": {
+          "literal": false
+        }
+      }
+    },
+    {
+      "name": "literal-null",
+      "kind": "expression",
+      "text": "null",
+      "expect": {
+        "tree": {
+          "literal": null
+        }
+      }
+    },
+    {
+      "name": "fixture-status-paid",
+      "kind": "expression",
+      "text": "status == 'paid'",
+      "expect": {
+        "tree": {
+          "binary": "==",
+          "left": {
+            "path": ["status"]
+          },
+          "right": {
+            "literal": "paid"
+          }
+        }
+      }
+    },
+    {
+      "name": "fixture-greater",
+      "kind": "expression",
+      "text": "order.total > 100",
+      "expect": {
+        "tree": {
+          "binary": ">",
+          "left": {
+            "path": ["order", "total"]
+          },
+          "right": {
+            "literal": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "fixture-times",
+      "kind": "expression",
+      "text": "price * quantity",
+      "expect": {
+        "tree": {
+          "binary": "*",
+          "left": {
+            "path": ["price"]
+          },
+          "right": {
+            "path": ["quantity"]
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-or-and",
+      "kind": "expression",
+      "text": "a || b && c",
+      "expect": {
+        "tree": {
+          "binary": "||",
+          "left": {
+            "path": ["a"]
+          },
+          "right": {
+            "binary": "&&",
+            "left": {
+              "path": ["b"]
+            },
+            "right": {
+              "path": ["c"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-and-equality",
+      "kind": "expression",
+      "text": "a == 1 && b != 2",
+      "expect": {
+        "tree": {
+          "binary": "&&",
+          "left": {
+            "binary": "==",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "literal": 1
+            }
+          },
+          "right": {
+            "binary": "!=",
+            "left": {
+              "path": ["b"]
+            },
+            "right": {
+              "literal": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-equality-relational",
+      "kind": "expression",
+      "text": "a < b == c >= d",
+      "expect": {
+        "tree": {
+          "binary": "==",
+          "left": {
+            "binary": "<",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "binary": ">=",
+            "left": {
+              "path": ["c"]
+            },
+            "right": {
+              "path": ["d"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-relational-additive",
+      "kind": "expression",
+      "text": "a + 1 <= b - 2",
+      "expect": {
+        "tree": {
+          "binary": "<=",
+          "left": {
+            "binary": "+",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "literal": 1
+            }
+          },
+          "right": {
+            "binary": "-",
+            "left": {
+              "path": ["b"]
+            },
+            "right": {
+              "literal": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-additive-multiplicative",
+      "kind": "expression",
+      "text": "a + b * c - d / e",
+      "expect": {
+        "tree": {
+          "binary": "-",
+          "left": {
+            "binary": "+",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "binary": "*",
+              "left": {
+                "path": ["b"]
+              },
+              "right": {
+                "path": ["c"]
+              }
+            }
+          },
+          "right": {
+            "binary": "/",
+            "left": {
+              "path": ["d"]
+            },
+            "right": {
+              "path": ["e"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "precedence-unary-binds-tightest",
+      "kind": "expression",
+      "text": "-a * !b",
+      "expect": {
+        "tree": {
+          "binary": "*",
+          "left": {
+            "unary": "-",
+            "operand": {
+              "path": ["a"]
+            }
+          },
+          "right": {
+            "unary": "!",
+            "operand": {
+              "path": ["b"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "left-associative-or",
+      "kind": "expression",
+      "text": "a || b || c",
+      "expect": {
+        "tree": {
+          "binary": "||",
+          "left": {
+            "binary": "||",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "left-associative-and",
+      "kind": "expression",
+      "text": "a && b && c",
+      "expect": {
+        "tree": {
+          "binary": "&&",
+          "left": {
+            "binary": "&&",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "left-associative-minus",
+      "kind": "expression",
+      "text": "a - b - c",
+      "expect": {
+        "tree": {
+          "binary": "-",
+          "left": {
+            "binary": "-",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "left-associative-divide",
+      "kind": "expression",
+      "text": "a / b * c",
+      "expect": {
+        "tree": {
+          "binary": "*",
+          "left": {
+            "binary": "/",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "parentheses-group",
+      "kind": "expression",
+      "text": "(a + b) * c",
+      "expect": {
+        "tree": {
+          "binary": "*",
+          "left": {
+            "binary": "+",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "parentheses-around-comparison-chain",
+      "kind": "expression",
+      "text": "(a < b) < c",
+      "expect": {
+        "tree": {
+          "binary": "<",
+          "left": {
+            "binary": "<",
+            "left": {
+              "path": ["a"]
+            },
+            "right": {
+              "path": ["b"]
+            }
+          },
+          "right": {
+            "path": ["c"]
+          }
+        }
+      }
+    },
+    {
+      "name": "parentheses-around-equality-chain",
+      "kind": "expression",
+      "text": "a == (b == c)",
+      "expect": {
+        "tree": {
+          "binary": "==",
+          "left": {
+            "path": ["a"]
+          },
+          "right": {
+            "binary": "==",
+            "left": {
+              "path": ["b"]
+            },
+            "right": {
+              "path": ["c"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "unary-repeated",
+      "kind": "expression",
+      "text": "!!a",
+      "expect": {
+        "tree": {
+          "unary": "!",
+          "operand": {
+            "unary": "!",
+            "operand": {
+              "path": ["a"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "unary-minus-twice",
+      "kind": "expression",
+      "text": "- -1",
+      "expect": {
+        "tree": {
+          "unary": "-",
+          "operand": {
+            "unary": "-",
+            "operand": {
+              "literal": 1
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "binary-then-unary-minus",
+      "kind": "expression",
+      "text": "1--2",
+      "expect": {
+        "tree": {
+          "binary": "-",
+          "left": {
+            "literal": 1
+          },
+          "right": {
+            "unary": "-",
+            "operand": {
+              "literal": 2
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "not-before-equal",
+      "kind": "expression",
+      "text": "!a == b",
+      "expect": {
+        "tree": {
+          "binary": "==",
+          "left": {
+            "unary": "!",
+            "operand": {
+              "path": ["a"]
+            }
+          },
+          "right": {
+            "path": ["b"]
+          }
+        }
+      }
+    },
+    {
+      "name": "no-spaces",
+      "kind": "expression",
+      "text": "a<=b&&c!=d||!e",
+      "expect": {
+        "tree": {
+          "binary": "||",
+          "left": {
+            "binary": "&&",
+            "left": {
+              "binary": "<=",
+              "left": {
+                "path": ["a"]
+              },
+              "right": {
+                "path": ["b"]
+              }
+            },
+            "right": {
+              "binary": "!=",
+              "left": {
+                "path": ["c"]
+              },
+              "right": {
+                "path": ["d"]
+              }
+            }
+          },
+          "right": {
+            "unary": "!",
+            "operand": {
+              "path": ["e"]
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "whitespace-between-tokens",
+      "kind": "expression",
+      "text": " \t\r\n a \n==\r\n\t'x' \n",
+      "expect": {
+        "tree": {
+          "binary": "==",
+          "left": {
+            "path": ["a"]
+          },
+          "right": {
+            "literal": "x"
+          }
+        }
+      }
+    },
+    {
+      "name": "bare-literal-as-expression",
+      "kind": "expression",
+      "text": "true",
+      "expect": {
+        "tree": {
+          "literal": true
+        }
+      }
+    },
+    {
+      "name": "field-path-one",
+      "kind": "fieldPath",
+      "text": "amount",
+      "expect": {
+        "tree": {
+          "path": ["amount"]
+        }
+      }
+    },
+    {
+      "name": "field-path-nested",
+      "kind": "fieldPath",
+      "text": "customer.name",
+      "expect": {
+        "tree": {
+          "path": ["customer", "name"]
+        }
+      }
+    },
+    {
+      "name": "empty",
+      "kind": "expression",
+      "text": "",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "the text is empty"
+        }
+      }
+    },
+    {
+      "name": "whitespace-only",
+      "kind": "expression",
+      "text": " \t\r\n",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "the text is empty"
+        }
+      }
+    },
+    {
+      "name": "field-path-empty",
+      "kind": "fieldPath",
+      "text": "",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "the text is empty"
+        }
+      }
+    },
+    {
+      "name": "field-path-whitespace-only",
+      "kind": "fieldPath",
+      "text": "  ",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "the text is empty"
+        }
+      }
+    },
+    {
+      "name": "invalid-utf8",
+      "kind": "expression",
+      "textBase64": "YSA9PSD/",
+      "expect": {
+        "error": {
+          "offset": 5,
+          "message": "the text is not valid UTF-8"
+        }
+      }
+    },
+    {
+      "name": "invalid-utf8-in-string",
+      "kind": "expression",
+      "textBase64": "J2HDJw==",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "the text is not valid UTF-8"
+        }
+      }
+    },
+    {
+      "name": "invalid-utf8-surrogate",
+      "kind": "expression",
+      "textBase64": "7aCA",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "the text is not valid UTF-8"
+        }
+      }
+    },
+    {
+      "name": "field-path-invalid-utf8",
+      "kind": "fieldPath",
+      "textBase64": "YYA=",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "the text is not valid UTF-8"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-single-equals",
+      "kind": "expression",
+      "text": "a = 1",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-single-ampersand",
+      "kind": "expression",
+      "text": "a & b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-single-bar",
+      "kind": "expression",
+      "text": "a | b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-percent",
+      "kind": "expression",
+      "text": "a % 2",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-bracket",
+      "kind": "expression",
+      "text": "items[0]",
+      "expect": {
+        "error": {
+          "offset": 5,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-non-ascii-name",
+      "kind": "expression",
+      "text": "café",
+      "expect": {
+        "error": {
+          "offset": 3,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-leading-point",
+      "kind": "expression",
+      "text": ".5",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unexpected-character-dollar",
+      "kind": "expression",
+      "text": "$a",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "unterminated-string",
+      "kind": "expression",
+      "text": "a == 'paid",
+      "expect": {
+        "error": {
+          "offset": 5,
+          "message": "a string is not terminated"
+        }
+      }
+    },
+    {
+      "name": "unterminated-string-backslash-at-end",
+      "kind": "expression",
+      "text": "'ab\\",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "a string is not terminated"
+        }
+      }
+    },
+    {
+      "name": "unterminated-string-escaped-quote",
+      "kind": "expression",
+      "text": "'ab\\'",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "a string is not terminated"
+        }
+      }
+    },
+    {
+      "name": "line-feed-in-string",
+      "kind": "expression",
+      "text": "'a\nb'",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a line feed in a string"
+        }
+      }
+    },
+    {
+      "name": "unknown-escape",
+      "kind": "expression",
+      "text": "'a\\rb'",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unknown escape in a string"
+        }
+      }
+    },
+    {
+      "name": "unknown-escape-unicode",
+      "kind": "expression",
+      "text": "'\\u0041'",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unknown escape in a string"
+        }
+      }
+    },
+    {
+      "name": "unknown-escape-slash",
+      "kind": "expression",
+      "text": "'\\/'",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unknown escape in a string"
+        }
+      }
+    },
+    {
+      "name": "number-trailing-point",
+      "kind": "expression",
+      "text": "1.",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a number has no digit after its point"
+        }
+      }
+    },
+    {
+      "name": "number-point-then-name",
+      "kind": "expression",
+      "text": "1.a",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a number has no digit after its point"
+        }
+      }
+    },
+    {
+      "name": "number-exponent",
+      "kind": "expression",
+      "text": "1e5",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an operator is expected"
+        }
+      }
+    },
+    {
+      "name": "number-two-points",
+      "kind": "expression",
+      "text": "1.5.3",
+      "expect": {
+        "error": {
+          "offset": 3,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "number-out-of-range",
+      "kind": "expression",
+      "text": "1000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "a number is out of range"
+        }
+      }
+    },
+    {
+      "name": "number-largest-in-range",
+      "kind": "expression",
+      "text": "100000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+      "expect": {
+        "tree": {
+          "literal": 1e308
+        }
+      }
+    },
+    {
+      "name": "path-trailing-point",
+      "kind": "expression",
+      "text": "order.",
+      "expect": {
+        "error": {
+          "offset": 6,
+          "message": "a field path has no name after a point"
+        }
+      }
+    },
+    {
+      "name": "path-double-point",
+      "kind": "expression",
+      "text": "a..b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a field path has no name after a point"
+        }
+      }
+    },
+    {
+      "name": "path-point-then-digit",
+      "kind": "expression",
+      "text": "a.1",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a field path has no name after a point"
+        }
+      }
+    },
+    {
+      "name": "path-spaces-around-point",
+      "kind": "expression",
+      "text": "a . b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "path-reserved-segment",
+      "kind": "expression",
+      "text": "order.null",
+      "expect": {
+        "error": {
+          "offset": 6,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "path-reserved-first-segment",
+      "kind": "expression",
+      "text": "true.x",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "path-reserved-false-segment",
+      "kind": "expression",
+      "text": "a.false.b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "field-path-true",
+      "kind": "fieldPath",
+      "text": "true",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "field-path-null",
+      "kind": "fieldPath",
+      "text": "null",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "field-path-reserved-segment",
+      "kind": "fieldPath",
+      "text": "customer.false",
+      "expect": {
+        "error": {
+          "offset": 9,
+          "message": "true, false and null are not field names"
+        }
+      }
+    },
+    {
+      "name": "field-path-operator",
+      "kind": "fieldPath",
+      "text": "a + b",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-comparison",
+      "kind": "fieldPath",
+      "text": "a==b",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-literal",
+      "kind": "fieldPath",
+      "text": "'a'",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-number",
+      "kind": "fieldPath",
+      "text": "1",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-leading-space",
+      "kind": "fieldPath",
+      "text": " a",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-trailing-space",
+      "kind": "fieldPath",
+      "text": "a ",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-parentheses",
+      "kind": "fieldPath",
+      "text": "(a)",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "field-path-trailing-point",
+      "kind": "fieldPath",
+      "text": "a.",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "a field path has no name after a point"
+        }
+      }
+    },
+    {
+      "name": "field-path-index",
+      "kind": "fieldPath",
+      "text": "a[0]",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an unexpected character"
+        }
+      }
+    },
+    {
+      "name": "missing-right-operand",
+      "kind": "expression",
+      "text": "a +",
+      "expect": {
+        "error": {
+          "offset": 3,
+          "message": "an operand is expected"
+        }
+      }
+    },
+    {
+      "name": "missing-left-operand",
+      "kind": "expression",
+      "text": "* a",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an operand is expected"
+        }
+      }
+    },
+    {
+      "name": "empty-parentheses",
+      "kind": "expression",
+      "text": "()",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an operand is expected"
+        }
+      }
+    },
+    {
+      "name": "close-without-open",
+      "kind": "expression",
+      "text": ")",
+      "expect": {
+        "error": {
+          "offset": 0,
+          "message": "an operand is expected"
+        }
+      }
+    },
+    {
+      "name": "operator-after-unary",
+      "kind": "expression",
+      "text": "!&& a",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an operand is expected"
+        }
+      }
+    },
+    {
+      "name": "missing-close",
+      "kind": "expression",
+      "text": "(a + b",
+      "expect": {
+        "error": {
+          "offset": 6,
+          "message": "a closing parenthesis is expected"
+        }
+      }
+    },
+    {
+      "name": "missing-close-other-token",
+      "kind": "expression",
+      "text": "(a b)",
+      "expect": {
+        "error": {
+          "offset": 3,
+          "message": "a closing parenthesis is expected"
+        }
+      }
+    },
+    {
+      "name": "extra-close",
+      "kind": "expression",
+      "text": "a)",
+      "expect": {
+        "error": {
+          "offset": 1,
+          "message": "an operator is expected"
+        }
+      }
+    },
+    {
+      "name": "two-operands",
+      "kind": "expression",
+      "text": "a b",
+      "expect": {
+        "error": {
+          "offset": 2,
+          "message": "an operator is expected"
+        }
+      }
+    },
+    {
+      "name": "function-call",
+      "kind": "expression",
+      "text": "len(a)",
+      "expect": {
+        "error": {
+          "offset": 3,
+          "message": "an operator is expected"
+        }
+      }
+    },
+    {
+      "name": "two-literals",
+      "kind": "expression",
+      "text": "'a' 'b'",
+      "expect": {
+        "error": {
+          "offset": 4,
+          "message": "an operator is expected"
+        }
+      }
+    },
+    {
+      "name": "chained-less",
+      "kind": "expression",
+      "text": "a < b < c",
+      "expect": {
+        "error": {
+          "offset": 6,
+          "message": "comparisons do not chain"
+        }
+      }
+    },
+    {
+      "name": "chained-mixed-relational",
+      "kind": "expression",
+      "text": "a <= b > c",
+      "expect": {
+        "error": {
+          "offset": 7,
+          "message": "comparisons do not chain"
+        }
+      }
+    },
+    {
+      "name": "chained-equal",
+      "kind": "expression",
+      "text": "a == b == c",
+      "expect": {
+        "error": {
+          "offset": 7,
+          "message": "comparisons do not chain"
+        }
+      }
+    },
+    {
+      "name": "chained-equal-not-equal",
+      "kind": "expression",
+      "text": "a != b == c",
+      "expect": {
+        "error": {
+          "offset": 7,
+          "message": "comparisons do not chain"
+        }
+      }
+    },
+    {
+      "name": "length-at-limit-expression",
+      "kind": "expression",
+      "text": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "expect": {
+        "tree": {
+          "literal": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "length-over-limit-expression",
+      "kind": "expression",
+      "text": "'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'",
+      "expect": {
+        "error": {
+          "offset": 4096,
+          "message": "the text is too long"
+        }
+      }
+    },
+    {
+      "name": "length-at-limit-field-path",
+      "kind": "fieldPath",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "tree": {
+          "path": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ]
+        }
+      }
+    },
+    {
+      "name": "length-over-limit-field-path",
+      "kind": "fieldPath",
+      "text": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "expect": {
+        "error": {
+          "offset": 4096,
+          "message": "the text is too long"
+        }
+      }
+    },
+    {
+      "name": "length-over-limit-checked-first",
+      "kind": "expression",
+      "textBase64": "//////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////////8=",
+      "expect": {
+        "error": {
+          "offset": 4096,
+          "message": "the text is too long"
+        }
+      }
+    },
+    {
+      "name": "depth-at-limit-parentheses",
+      "kind": "expression",
+      "text": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "expect": {
+        "tree": {
+          "path": ["a"]
+        }
+      }
+    },
+    {
+      "name": "depth-over-limit-parentheses",
+      "kind": "expression",
+      "text": "(((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a)))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "expect": {
+        "error": {
+          "offset": 64,
+          "message": "the nesting is too deep"
+        }
+      }
+    },
+    {
+      "name": "depth-over-limit-unclosed-parentheses",
+      "kind": "expression",
+      "text": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((",
+      "expect": {
+        "error": {
+          "offset": 64,
+          "message": "the nesting is too deep"
+        }
+      }
+    },
+    {
+      "name": "depth-at-limit-unary",
+      "kind": "expression",
+      "text": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!true",
+      "expect": {
+        "tree": {
+          "unary": "!",
+          "operand": {
+            "unary": "!",
+            "operand": {
+              "unary": "!",
+              "operand": {
+                "unary": "!",
+                "operand": {
+                  "unary": "!",
+                  "operand": {
+                    "unary": "!",
+                    "operand": {
+                      "unary": "!",
+                      "operand": {
+                        "unary": "!",
+                        "operand": {
+                          "unary": "!",
+                          "operand": {
+                            "unary": "!",
+                            "operand": {
+                              "unary": "!",
+                              "operand": {
+                                "unary": "!",
+                                "operand": {
+                                  "unary": "!",
+                                  "operand": {
+                                    "unary": "!",
+                                    "operand": {
+                                      "unary": "!",
+                                      "operand": {
+                                        "unary": "!",
+                                        "operand": {
+                                          "unary": "!",
+                                          "operand": {
+                                            "unary": "!",
+                                            "operand": {
+                                              "unary": "!",
+                                              "operand": {
+                                                "unary": "!",
+                                                "operand": {
+                                                  "unary": "!",
+                                                  "operand": {
+                                                    "unary": "!",
+                                                    "operand": {
+                                                      "unary": "!",
+                                                      "operand": {
+                                                        "unary": "!",
+                                                        "operand": {
+                                                          "unary": "!",
+                                                          "operand": {
+                                                            "unary": "!",
+                                                            "operand": {
+                                                              "unary": "!",
+                                                              "operand": {
+                                                                "unary": "!",
+                                                                "operand": {
+                                                                  "unary": "!",
+                                                                  "operand": {
+                                                                    "unary": "!",
+                                                                    "operand": {
+                                                                      "unary": "!",
+                                                                      "operand": {
+                                                                        "unary": "!",
+                                                                        "operand": {
+                                                                          "unary": "!",
+                                                                          "operand": {
+                                                                            "unary": "!",
+                                                                            "operand": {
+                                                                              "unary": "!",
+                                                                              "operand": {
+                                                                                "unary": "!",
+                                                                                "operand": {
+                                                                                  "unary": "!",
+                                                                                  "operand": {
+                                                                                    "unary": "!",
+                                                                                    "operand": {
+                                                                                      "unary": "!",
+                                                                                      "operand": {
+                                                                                        "unary": "!",
+                                                                                        "operand": {
+                                                                                          "unary": "!",
+                                                                                          "operand": {
+                                                                                            "unary": "!",
+                                                                                            "operand": {
+                                                                                              "unary": "!",
+                                                                                              "operand": {
+                                                                                                "unary": "!",
+                                                                                                "operand": {
+                                                                                                  "unary": "!",
+                                                                                                  "operand": {
+                                                                                                    "unary": "!",
+                                                                                                    "operand": {
+                                                                                                      "unary": "!",
+                                                                                                      "operand": {
+                                                                                                        "unary": "!",
+                                                                                                        "operand": {
+                                                                                                          "unary": "!",
+                                                                                                          "operand": {
+                                                                                                            "unary": "!",
+                                                                                                            "operand": {
+                                                                                                              "unary": "!",
+                                                                                                              "operand": {
+                                                                                                                "unary": "!",
+                                                                                                                "operand": {
+                                                                                                                  "unary": "!",
+                                                                                                                  "operand": {
+                                                                                                                    "unary": "!",
+                                                                                                                    "operand": {
+                                                                                                                      "unary": "!",
+                                                                                                                      "operand": {
+                                                                                                                        "unary": "!",
+                                                                                                                        "operand": {
+                                                                                                                          "unary": "!",
+                                                                                                                          "operand": {
+                                                                                                                            "unary": "!",
+                                                                                                                            "operand": {
+                                                                                                                              "unary": "!",
+                                                                                                                              "operand": {
+                                                                                                                                "unary": "!",
+                                                                                                                                "operand": {
+                                                                                                                                  "unary": "!",
+                                                                                                                                  "operand": {
+                                                                                                                                    "unary": "!",
+                                                                                                                                    "operand": {
+                                                                                                                                      "unary": "!",
+                                                                                                                                      "operand": {
+                                                                                                                                        "unary": "!",
+                                                                                                                                        "operand": {
+                                                                                                                                          "literal": true
+                                                                                                                                        }
+                                                                                                                                      }
+                                                                                                                                    }
+                                                                                                                                  }
+                                                                                                                                }
+                                                                                                                              }
+                                                                                                                            }
+                                                                                                                          }
+                                                                                                                        }
+                                                                                                                      }
+                                                                                                                    }
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "depth-over-limit-unary",
+      "kind": "expression",
+      "text": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!true",
+      "expect": {
+        "error": {
+          "offset": 64,
+          "message": "the nesting is too deep"
+        }
+      }
+    },
+    {
+      "name": "depth-at-limit-left-chain",
+      "kind": "expression",
+      "text": "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a",
+      "expect": {
+        "tree": {
+          "binary": "+",
+          "left": {
+            "binary": "+",
+            "left": {
+              "binary": "+",
+              "left": {
+                "binary": "+",
+                "left": {
+                  "binary": "+",
+                  "left": {
+                    "binary": "+",
+                    "left": {
+                      "binary": "+",
+                      "left": {
+                        "binary": "+",
+                        "left": {
+                          "binary": "+",
+                          "left": {
+                            "binary": "+",
+                            "left": {
+                              "binary": "+",
+                              "left": {
+                                "binary": "+",
+                                "left": {
+                                  "binary": "+",
+                                  "left": {
+                                    "binary": "+",
+                                    "left": {
+                                      "binary": "+",
+                                      "left": {
+                                        "binary": "+",
+                                        "left": {
+                                          "binary": "+",
+                                          "left": {
+                                            "binary": "+",
+                                            "left": {
+                                              "binary": "+",
+                                              "left": {
+                                                "binary": "+",
+                                                "left": {
+                                                  "binary": "+",
+                                                  "left": {
+                                                    "binary": "+",
+                                                    "left": {
+                                                      "binary": "+",
+                                                      "left": {
+                                                        "binary": "+",
+                                                        "left": {
+                                                          "binary": "+",
+                                                          "left": {
+                                                            "binary": "+",
+                                                            "left": {
+                                                              "binary": "+",
+                                                              "left": {
+                                                                "binary": "+",
+                                                                "left": {
+                                                                  "binary": "+",
+                                                                  "left": {
+                                                                    "binary": "+",
+                                                                    "left": {
+                                                                      "binary": "+",
+                                                                      "left": {
+                                                                        "binary": "+",
+                                                                        "left": {
+                                                                          "binary": "+",
+                                                                          "left": {
+                                                                            "binary": "+",
+                                                                            "left": {
+                                                                              "binary": "+",
+                                                                              "left": {
+                                                                                "binary": "+",
+                                                                                "left": {
+                                                                                  "binary": "+",
+                                                                                  "left": {
+                                                                                    "binary": "+",
+                                                                                    "left": {
+                                                                                      "binary": "+",
+                                                                                      "left": {
+                                                                                        "binary": "+",
+                                                                                        "left": {
+                                                                                          "binary": "+",
+                                                                                          "left": {
+                                                                                            "binary": "+",
+                                                                                            "left": {
+                                                                                              "binary": "+",
+                                                                                              "left": {
+                                                                                                "binary": "+",
+                                                                                                "left": {
+                                                                                                  "binary": "+",
+                                                                                                  "left": {
+                                                                                                    "binary": "+",
+                                                                                                    "left": {
+                                                                                                      "binary": "+",
+                                                                                                      "left": {
+                                                                                                        "binary": "+",
+                                                                                                        "left": {
+                                                                                                          "binary": "+",
+                                                                                                          "left": {
+                                                                                                            "binary": "+",
+                                                                                                            "left": {
+                                                                                                              "binary": "+",
+                                                                                                              "left": {
+                                                                                                                "binary": "+",
+                                                                                                                "left": {
+                                                                                                                  "binary": "+",
+                                                                                                                  "left": {
+                                                                                                                    "binary": "+",
+                                                                                                                    "left": {
+                                                                                                                      "binary": "+",
+                                                                                                                      "left": {
+                                                                                                                        "binary": "+",
+                                                                                                                        "left": {
+                                                                                                                          "binary": "+",
+                                                                                                                          "left": {
+                                                                                                                            "binary": "+",
+                                                                                                                            "left": {
+                                                                                                                              "binary": "+",
+                                                                                                                              "left": {
+                                                                                                                                "binary": "+",
+                                                                                                                                "left": {
+                                                                                                                                  "binary": "+",
+                                                                                                                                  "left": {
+                                                                                                                                    "binary": "+",
+                                                                                                                                    "left": {
+                                                                                                                                      "binary": "+",
+                                                                                                                                      "left": {
+                                                                                                                                        "binary": "+",
+                                                                                                                                        "left": {
+                                                                                                                                          "path": [
+                                                                                                                                            "a"
+                                                                                                                                          ]
+                                                                                                                                        },
+                                                                                                                                        "right": {
+                                                                                                                                          "path": [
+                                                                                                                                            "a"
+                                                                                                                                          ]
+                                                                                                                                        }
+                                                                                                                                      },
+                                                                                                                                      "right": {
+                                                                                                                                        "path": [
+                                                                                                                                          "a"
+                                                                                                                                        ]
+                                                                                                                                      }
+                                                                                                                                    },
+                                                                                                                                    "right": {
+                                                                                                                                      "path": [
+                                                                                                                                        "a"
+                                                                                                                                      ]
+                                                                                                                                    }
+                                                                                                                                  },
+                                                                                                                                  "right": {
+                                                                                                                                    "path": [
+                                                                                                                                      "a"
+                                                                                                                                    ]
+                                                                                                                                  }
+                                                                                                                                },
+                                                                                                                                "right": {
+                                                                                                                                  "path": [
+                                                                                                                                    "a"
+                                                                                                                                  ]
+                                                                                                                                }
+                                                                                                                              },
+                                                                                                                              "right": {
+                                                                                                                                "path": [
+                                                                                                                                  "a"
+                                                                                                                                ]
+                                                                                                                              }
+                                                                                                                            },
+                                                                                                                            "right": {
+                                                                                                                              "path": [
+                                                                                                                                "a"
+                                                                                                                              ]
+                                                                                                                            }
+                                                                                                                          },
+                                                                                                                          "right": {
+                                                                                                                            "path": [
+                                                                                                                              "a"
+                                                                                                                            ]
+                                                                                                                          }
+                                                                                                                        },
+                                                                                                                        "right": {
+                                                                                                                          "path": [
+                                                                                                                            "a"
+                                                                                                                          ]
+                                                                                                                        }
+                                                                                                                      },
+                                                                                                                      "right": {
+                                                                                                                        "path": [
+                                                                                                                          "a"
+                                                                                                                        ]
+                                                                                                                      }
+                                                                                                                    },
+                                                                                                                    "right": {
+                                                                                                                      "path": [
+                                                                                                                        "a"
+                                                                                                                      ]
+                                                                                                                    }
+                                                                                                                  },
+                                                                                                                  "right": {
+                                                                                                                    "path": [
+                                                                                                                      "a"
+                                                                                                                    ]
+                                                                                                                  }
+                                                                                                                },
+                                                                                                                "right": {
+                                                                                                                  "path": [
+                                                                                                                    "a"
+                                                                                                                  ]
+                                                                                                                }
+                                                                                                              },
+                                                                                                              "right": {
+                                                                                                                "path": [
+                                                                                                                  "a"
+                                                                                                                ]
+                                                                                                              }
+                                                                                                            },
+                                                                                                            "right": {
+                                                                                                              "path": [
+                                                                                                                "a"
+                                                                                                              ]
+                                                                                                            }
+                                                                                                          },
+                                                                                                          "right": {
+                                                                                                            "path": [
+                                                                                                              "a"
+                                                                                                            ]
+                                                                                                          }
+                                                                                                        },
+                                                                                                        "right": {
+                                                                                                          "path": [
+                                                                                                            "a"
+                                                                                                          ]
+                                                                                                        }
+                                                                                                      },
+                                                                                                      "right": {
+                                                                                                        "path": [
+                                                                                                          "a"
+                                                                                                        ]
+                                                                                                      }
+                                                                                                    },
+                                                                                                    "right": {
+                                                                                                      "path": [
+                                                                                                        "a"
+                                                                                                      ]
+                                                                                                    }
+                                                                                                  },
+                                                                                                  "right": {
+                                                                                                    "path": [
+                                                                                                      "a"
+                                                                                                    ]
+                                                                                                  }
+                                                                                                },
+                                                                                                "right": {
+                                                                                                  "path": [
+                                                                                                    "a"
+                                                                                                  ]
+                                                                                                }
+                                                                                              },
+                                                                                              "right": {
+                                                                                                "path": [
+                                                                                                  "a"
+                                                                                                ]
+                                                                                              }
+                                                                                            },
+                                                                                            "right": {
+                                                                                              "path": [
+                                                                                                "a"
+                                                                                              ]
+                                                                                            }
+                                                                                          },
+                                                                                          "right": {
+                                                                                            "path": [
+                                                                                              "a"
+                                                                                            ]
+                                                                                          }
+                                                                                        },
+                                                                                        "right": {
+                                                                                          "path": [
+                                                                                            "a"
+                                                                                          ]
+                                                                                        }
+                                                                                      },
+                                                                                      "right": {
+                                                                                        "path": [
+                                                                                          "a"
+                                                                                        ]
+                                                                                      }
+                                                                                    },
+                                                                                    "right": {
+                                                                                      "path": [
+                                                                                        "a"
+                                                                                      ]
+                                                                                    }
+                                                                                  },
+                                                                                  "right": {
+                                                                                    "path": [
+                                                                                      "a"
+                                                                                    ]
+                                                                                  }
+                                                                                },
+                                                                                "right": {
+                                                                                  "path": [
+                                                                                    "a"
+                                                                                  ]
+                                                                                }
+                                                                              },
+                                                                              "right": {
+                                                                                "path": [
+                                                                                  "a"
+                                                                                ]
+                                                                              }
+                                                                            },
+                                                                            "right": {
+                                                                              "path": [
+                                                                                "a"
+                                                                              ]
+                                                                            }
+                                                                          },
+                                                                          "right": {
+                                                                            "path": [
+                                                                              "a"
+                                                                            ]
+                                                                          }
+                                                                        },
+                                                                        "right": {
+                                                                          "path": [
+                                                                            "a"
+                                                                          ]
+                                                                        }
+                                                                      },
+                                                                      "right": {
+                                                                        "path": [
+                                                                          "a"
+                                                                        ]
+                                                                      }
+                                                                    },
+                                                                    "right": {
+                                                                      "path": [
+                                                                        "a"
+                                                                      ]
+                                                                    }
+                                                                  },
+                                                                  "right": {
+                                                                    "path": [
+                                                                      "a"
+                                                                    ]
+                                                                  }
+                                                                },
+                                                                "right": {
+                                                                  "path": ["a"]
+                                                                }
+                                                              },
+                                                              "right": {
+                                                                "path": ["a"]
+                                                              }
+                                                            },
+                                                            "right": {
+                                                              "path": ["a"]
+                                                            }
+                                                          },
+                                                          "right": {
+                                                            "path": ["a"]
+                                                          }
+                                                        },
+                                                        "right": {
+                                                          "path": ["a"]
+                                                        }
+                                                      },
+                                                      "right": {
+                                                        "path": ["a"]
+                                                      }
+                                                    },
+                                                    "right": {
+                                                      "path": ["a"]
+                                                    }
+                                                  },
+                                                  "right": {
+                                                    "path": ["a"]
+                                                  }
+                                                },
+                                                "right": {
+                                                  "path": ["a"]
+                                                }
+                                              },
+                                              "right": {
+                                                "path": ["a"]
+                                              }
+                                            },
+                                            "right": {
+                                              "path": ["a"]
+                                            }
+                                          },
+                                          "right": {
+                                            "path": ["a"]
+                                          }
+                                        },
+                                        "right": {
+                                          "path": ["a"]
+                                        }
+                                      },
+                                      "right": {
+                                        "path": ["a"]
+                                      }
+                                    },
+                                    "right": {
+                                      "path": ["a"]
+                                    }
+                                  },
+                                  "right": {
+                                    "path": ["a"]
+                                  }
+                                },
+                                "right": {
+                                  "path": ["a"]
+                                }
+                              },
+                              "right": {
+                                "path": ["a"]
+                              }
+                            },
+                            "right": {
+                              "path": ["a"]
+                            }
+                          },
+                          "right": {
+                            "path": ["a"]
+                          }
+                        },
+                        "right": {
+                          "path": ["a"]
+                        }
+                      },
+                      "right": {
+                        "path": ["a"]
+                      }
+                    },
+                    "right": {
+                      "path": ["a"]
+                    }
+                  },
+                  "right": {
+                    "path": ["a"]
+                  }
+                },
+                "right": {
+                  "path": ["a"]
+                }
+              },
+              "right": {
+                "path": ["a"]
+              }
+            },
+            "right": {
+              "path": ["a"]
+            }
+          },
+          "right": {
+            "path": ["a"]
+          }
+        }
+      }
+    },
+    {
+      "name": "depth-over-limit-left-chain",
+      "kind": "expression",
+      "text": "a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a + a",
+      "expect": {
+        "error": {
+          "offset": 258,
+          "message": "the nesting is too deep"
+        }
+      }
+    },
+    {
+      "name": "depth-at-limit-mixed",
+      "kind": "expression",
+      "text": "(((((((((((((((((((((((((((((((--------------------------------a * 2)))))))))))))))))))))))))))))))",
+      "expect": {
+        "tree": {
+          "binary": "*",
+          "left": {
+            "unary": "-",
+            "operand": {
+              "unary": "-",
+              "operand": {
+                "unary": "-",
+                "operand": {
+                  "unary": "-",
+                  "operand": {
+                    "unary": "-",
+                    "operand": {
+                      "unary": "-",
+                      "operand": {
+                        "unary": "-",
+                        "operand": {
+                          "unary": "-",
+                          "operand": {
+                            "unary": "-",
+                            "operand": {
+                              "unary": "-",
+                              "operand": {
+                                "unary": "-",
+                                "operand": {
+                                  "unary": "-",
+                                  "operand": {
+                                    "unary": "-",
+                                    "operand": {
+                                      "unary": "-",
+                                      "operand": {
+                                        "unary": "-",
+                                        "operand": {
+                                          "unary": "-",
+                                          "operand": {
+                                            "unary": "-",
+                                            "operand": {
+                                              "unary": "-",
+                                              "operand": {
+                                                "unary": "-",
+                                                "operand": {
+                                                  "unary": "-",
+                                                  "operand": {
+                                                    "unary": "-",
+                                                    "operand": {
+                                                      "unary": "-",
+                                                      "operand": {
+                                                        "unary": "-",
+                                                        "operand": {
+                                                          "unary": "-",
+                                                          "operand": {
+                                                            "unary": "-",
+                                                            "operand": {
+                                                              "unary": "-",
+                                                              "operand": {
+                                                                "unary": "-",
+                                                                "operand": {
+                                                                  "unary": "-",
+                                                                  "operand": {
+                                                                    "unary": "-",
+                                                                    "operand": {
+                                                                      "unary": "-",
+                                                                      "operand": {
+                                                                        "unary": "-",
+                                                                        "operand": {
+                                                                          "unary": "-",
+                                                                          "operand": {
+                                                                            "path": [
+                                                                              "a"
+                                                                            ]
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "right": {
+            "literal": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "depth-over-limit-mixed",
+      "kind": "expression",
+      "text": "((((((((((((((((((((((((((((((((--------------------------------a * 2))))))))))))))))))))))))))))))))",
+      "expect": {
+        "error": {
+          "offset": 66,
+          "message": "the nesting is too deep"
+        }
+      }
+    }
+  ],
+  "evaluate": [
+    {
+      "name": "path-member",
+      "rule": "path",
+      "expression": "order.total",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "total": 12.5
+          }
+        }
+      },
+      "expect": {
+        "value": 12.5
+      }
+    },
+    {
+      "name": "path-member-holding-null",
+      "rule": "path",
+      "expression": "a",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": null
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-missing-member",
+      "rule": "path",
+      "expression": "missing",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": 1
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-missing-nested",
+      "rule": "path",
+      "expression": "order.missing.x",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "total": 1
+          }
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-through-array",
+      "rule": "path",
+      "expression": "items.length",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": [1, 2]
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-through-string",
+      "rule": "path",
+      "expression": "name.length",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "name": "abc"
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-through-null",
+      "rule": "path",
+      "expression": "a.b",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": null
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-through-number",
+      "rule": "path",
+      "expression": "a.b",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": 1
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-case-sensitive",
+      "rule": "path",
+      "expression": "Status",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "status": "paid"
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-on-array-payload",
+      "rule": "path",
+      "expression": "a",
+      "messageFormat": "json",
+      "value": {
+        "json": [
+          {
+            "a": 1
+          }
+        ]
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-on-string-json-payload",
+      "rule": "path",
+      "expression": "a",
+      "messageFormat": "json",
+      "value": {
+        "json": "a"
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-on-null-json-payload",
+      "rule": "path",
+      "expression": "a",
+      "messageFormat": "json",
+      "value": {
+        "json": null
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-on-text-payload",
+      "rule": "path",
+      "expression": "status",
+      "messageFormat": "text",
+      "value": {
+        "text": "paid"
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-on-text-payload-filter",
+      "rule": "path",
+      "expression": "status == 'paid'",
+      "messageFormat": "text",
+      "value": {
+        "text": "{\"status\":\"paid\"}"
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "path-yields-object",
+      "rule": "value",
+      "expression": "order",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "total": 1,
+            "items": [1]
+          }
+        }
+      },
+      "expect": {
+        "value": {
+          "total": 1,
+          "items": [1]
+        }
+      }
+    },
+    {
+      "name": "path-yields-array",
+      "rule": "value",
+      "expression": "items",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": [1, "a", null]
+        }
+      },
+      "expect": {
+        "value": [1, "a", null]
+      }
+    },
+    {
+      "name": "value-string",
+      "rule": "value",
+      "expression": "'x'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": "x"
+      }
+    },
+    {
+      "name": "value-null",
+      "rule": "value",
+      "expression": "null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "value-number",
+      "rule": "value",
+      "expression": "2.5",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 2.5
+      }
+    },
+    {
+      "name": "value-boolean",
+      "rule": "value",
+      "expression": "false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "value-literal-on-text",
+      "rule": "value",
+      "expression": "1 + 2",
+      "messageFormat": "text",
+      "value": {
+        "text": "anything"
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "name": "value-member-string",
+      "rule": "value",
+      "expression": "status",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "status": "paid"
+        }
+      },
+      "expect": {
+        "value": "paid"
+      }
+    },
+    {
+      "name": "escapes-survive-rendering",
+      "rule": "escape",
+      "expression": "'it\\'s \"q\" \\\\ back\\\\slash\\nline ${x} ` */ \"\"\" \\t'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": "it's \"q\" \\ back\\slash\nline ${x} ` */ \"\"\" \t"
+      }
+    },
+    {
+      "name": "escapes-survive-rendering-double-quoted",
+      "rule": "escape",
+      "expression": "\"it's \\\"q\\\" \\\\ ${x} ` */ \\\"\\\"\\\" '''\"",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": "it's \"q\" \\ ${x} ` */ \"\"\" '''"
+      }
+    },
+    {
+      "name": "number-above-2-53",
+      "rule": "number",
+      "expression": "n == 9007199254740992",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 9007199254740993
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "number-above-2-53-value",
+      "rule": "number",
+      "expression": "n",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 9007199254740993
+        }
+      },
+      "expect": {
+        "value": 9007199254740992
+      }
+    },
+    {
+      "name": "number-above-2-53-literal",
+      "rule": "number",
+      "expression": "9007199254740993 == n",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 9007199254740992
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "number-integer-equals-fraction",
+      "rule": "number",
+      "expression": "n == 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 1.0
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "number-double-addition",
+      "rule": "number",
+      "expression": "0.1 + 0.2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 0.30000000000000004
+      }
+    },
+    {
+      "name": "number-double-addition-not-exact",
+      "rule": "number",
+      "expression": "0.1 + 0.2 == 0.3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "number-leading-zeros",
+      "rule": "number",
+      "expression": "007 == 7",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-null-null",
+      "rule": "equality",
+      "expression": "null == null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-missing-is-null",
+      "rule": "equality",
+      "expression": "missing == null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-member-null-is-null",
+      "rule": "equality",
+      "expression": "a == null",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": null
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-null-false",
+      "rule": "equality",
+      "expression": "null == false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-null-zero",
+      "rule": "equality",
+      "expression": "a == 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": null
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-null-empty-string",
+      "rule": "equality",
+      "expression": "null == ''",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-number-string",
+      "rule": "equality",
+      "expression": "1 == '1'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-boolean-number",
+      "rule": "equality",
+      "expression": "true == 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-strings",
+      "rule": "equality",
+      "expression": "status == 'paid'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "status": "paid"
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-strings-differ",
+      "rule": "equality",
+      "expression": "status == 'paid'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "status": "unpaid"
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-strings-case",
+      "rule": "equality",
+      "expression": "'a' == 'A'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-strings-quote-styles",
+      "rule": "equality",
+      "expression": "'a' == \"a\"",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-strings-no-normalization",
+      "rule": "equality",
+      "expression": "s == 'é'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "s": "é"
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "equal-strings-non-bmp",
+      "rule": "equality",
+      "expression": "s == '😀'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "s": "😀"
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-numbers",
+      "rule": "equality",
+      "expression": "n == 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 2
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-booleans",
+      "rule": "equality",
+      "expression": "flag == true",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "flag": true
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-booleans-differ",
+      "rule": "equality",
+      "expression": "flag == true",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "flag": false
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "not-equal-types",
+      "rule": "equality",
+      "expression": "1 != '1'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "not-equal-null-null",
+      "rule": "equality",
+      "expression": "null != null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "not-equal-strings",
+      "rule": "equality",
+      "expression": "'a' != 'b'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "equal-object-null",
+      "rule": "notComparable",
+      "expression": "order == null",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {}
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "equal-null-object",
+      "rule": "notComparable",
+      "expression": "null == order",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "a": 1
+          }
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "equal-array-number",
+      "rule": "notComparable",
+      "expression": "items == 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": [1]
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "equal-object-object",
+      "rule": "notComparable",
+      "expression": "a == a",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {}
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "not-equal-array-null",
+      "rule": "notComparable",
+      "expression": "items != null",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": []
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "not-equal-string-object",
+      "rule": "notComparable",
+      "expression": "'x' != o",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notComparable"
+      }
+    },
+    {
+      "name": "less-numbers",
+      "rule": "ordering",
+      "expression": "1 < 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "less-numbers-false",
+      "rule": "ordering",
+      "expression": "2 < 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-equal-numbers",
+      "rule": "ordering",
+      "expression": "2 <= 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "greater-numbers",
+      "rule": "ordering",
+      "expression": "order.total > 100",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "total": 150
+          }
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "greater-numbers-false",
+      "rule": "ordering",
+      "expression": "order.total > 100",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "order": {
+            "total": 100
+          }
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "greater-equal-numbers",
+      "rule": "ordering",
+      "expression": "n >= 3",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 2.5
+        }
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-negative",
+      "rule": "ordering",
+      "expression": "-2 < -1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "less-null-number",
+      "rule": "ordering",
+      "expression": "null < 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "greater-number-null",
+      "rule": "ordering",
+      "expression": "1 > null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-equal-null-null",
+      "rule": "ordering",
+      "expression": "null <= null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "greater-missing",
+      "rule": "ordering",
+      "expression": "missing > 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "greater-equal-missing",
+      "rule": "ordering",
+      "expression": "missing >= 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-string-number",
+      "rule": "ordering",
+      "expression": "'1' < 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-boolean-number",
+      "rule": "ordering",
+      "expression": "true < 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-string-boolean",
+      "rule": "ordering",
+      "expression": "'a' >= true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "less-strings",
+      "rule": "notOrdered",
+      "expression": "'a' < 'b'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "less-equal-strings-equal",
+      "rule": "notOrdered",
+      "expression": "s <= 'a'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "s": "a"
+        }
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "greater-booleans",
+      "rule": "notOrdered",
+      "expression": "true > false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "less-object-number",
+      "rule": "notOrdered",
+      "expression": "o < 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "less-null-array",
+      "rule": "notOrdered",
+      "expression": "null < items",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": []
+        }
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "greater-array-string",
+      "rule": "notOrdered",
+      "expression": "items > 'a'",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": [1]
+        }
+      },
+      "expect": {
+        "error": "notOrdered"
+      }
+    },
+    {
+      "name": "times-fixture",
+      "rule": "arithmetic",
+      "expression": "price * quantity",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "price": 2.5,
+          "quantity": 4
+        }
+      },
+      "expect": {
+        "value": 10
+      }
+    },
+    {
+      "name": "plus",
+      "rule": "arithmetic",
+      "expression": "a + 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": 2
+        }
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "name": "minus-negative-result",
+      "rule": "arithmetic",
+      "expression": "5 - 7",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": -2
+      }
+    },
+    {
+      "name": "divide-fraction",
+      "rule": "arithmetic",
+      "expression": "10 / 4",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 2.5
+      }
+    },
+    {
+      "name": "precedence-times-over-plus",
+      "rule": "arithmetic",
+      "expression": "1 + 2 * 3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 7
+      }
+    },
+    {
+      "name": "parentheses-first",
+      "rule": "arithmetic",
+      "expression": "(1 + 2) * 3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 9
+      }
+    },
+    {
+      "name": "minus-left-associative",
+      "rule": "arithmetic",
+      "expression": "10 - 4 - 3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "name": "divide-left-associative",
+      "rule": "arithmetic",
+      "expression": "16 / 4 / 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 2
+      }
+    },
+    {
+      "name": "unary-minus",
+      "rule": "arithmetic",
+      "expression": "-a",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": 3
+        }
+      },
+      "expect": {
+        "value": -3
+      }
+    },
+    {
+      "name": "unary-minus-twice",
+      "rule": "arithmetic",
+      "expression": "- -3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "name": "binary-minus-unary-minus",
+      "rule": "arithmetic",
+      "expression": "1--2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": 3
+      }
+    },
+    {
+      "name": "plus-string",
+      "rule": "notNumber",
+      "expression": "'a' + 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "plus-strings",
+      "rule": "notNumber",
+      "expression": "'a' + 'b'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "plus-null",
+      "rule": "notNumber",
+      "expression": "null + 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "times-missing",
+      "rule": "notNumber",
+      "expression": "missing * 2",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "minus-boolean",
+      "rule": "notNumber",
+      "expression": "true - 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "divide-object",
+      "rule": "notNumber",
+      "expression": "1 / o",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "plus-array",
+      "rule": "notNumber",
+      "expression": "items + 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "items": [1]
+        }
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "unary-minus-string",
+      "rule": "notNumber",
+      "expression": "-'1'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "unary-minus-null",
+      "rule": "notNumber",
+      "expression": "-a",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": null
+        }
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "plus-number-string-member",
+      "rule": "notNumber",
+      "expression": "n + 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": "1"
+        }
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "divide-by-zero",
+      "rule": "notFinite",
+      "expression": "1 / 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "divide-negative-by-zero",
+      "rule": "notFinite",
+      "expression": "-1 / 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "divide-zero-by-zero",
+      "rule": "notFinite",
+      "expression": "0 / 0",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "divide-by-zero-member",
+      "rule": "notFinite",
+      "expression": "a / b",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": 1,
+          "b": 0
+        }
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "times-overflow",
+      "rule": "notFinite",
+      "expression": "n * n",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 1e300
+        }
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "plus-overflow",
+      "rule": "notFinite",
+      "expression": "n + n",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 1.7976931348623157e308
+        }
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "minus-overflow",
+      "rule": "notFinite",
+      "expression": "-n - n",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "n": 1.7976931348623157e308
+        }
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "and-true",
+      "rule": "boolean",
+      "expression": "true && true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "and-false",
+      "rule": "boolean",
+      "expression": "true && false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "or-true",
+      "rule": "boolean",
+      "expression": "false || true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "or-false",
+      "rule": "boolean",
+      "expression": "false || false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "not-true",
+      "rule": "boolean",
+      "expression": "!true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "not-member",
+      "rule": "boolean",
+      "expression": "!flag",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "flag": false
+        }
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "precedence-and-over-or",
+      "rule": "boolean",
+      "expression": "true || false && false",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "precedence-and-over-or-left",
+      "rule": "boolean",
+      "expression": "false && false || true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "precedence-comparison-over-and",
+      "rule": "boolean",
+      "expression": "1 < 2 && 2 < 3",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "precedence-relational-over-equality",
+      "rule": "boolean",
+      "expression": "1 < 2 == true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "precedence-not-over-equality",
+      "rule": "notBoolean",
+      "expression": "!1 == 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "and-number",
+      "rule": "notBoolean",
+      "expression": "1 && true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "and-right-string",
+      "rule": "notBoolean",
+      "expression": "true && 'x'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "or-null",
+      "rule": "notBoolean",
+      "expression": "null || true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "or-right-number",
+      "rule": "notBoolean",
+      "expression": "false || 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "or-missing",
+      "rule": "notBoolean",
+      "expression": "missing || true",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "not-null",
+      "rule": "notBoolean",
+      "expression": "!null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "not-number",
+      "rule": "notBoolean",
+      "expression": "!1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "not-string",
+      "rule": "notBoolean",
+      "expression": "!'true'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "not-object",
+      "rule": "notBoolean",
+      "expression": "!o",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "and-short-circuit",
+      "rule": "shortCircuit",
+      "expression": "false && (1 / 0 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "or-short-circuit",
+      "rule": "shortCircuit",
+      "expression": "true || (1 / 0 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "and-short-circuit-skips-type",
+      "rule": "shortCircuit",
+      "expression": "false && 1",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": false
+      }
+    },
+    {
+      "name": "or-short-circuit-skips-type",
+      "rule": "shortCircuit",
+      "expression": "true || 'x'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "and-evaluates-right-when-true",
+      "rule": "shortCircuit",
+      "expression": "true && (1 / 0 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "left-error-first",
+      "rule": "order",
+      "expression": "('a' + 1) == (1 / 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notNumber"
+      }
+    },
+    {
+      "name": "left-error-first-arithmetic",
+      "rule": "order",
+      "expression": "(1 / 0) + 'a'",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "right-error-after-left",
+      "rule": "order",
+      "expression": "1 + (1 / 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    },
+    {
+      "name": "comparison-operand-error-before-type",
+      "rule": "order",
+      "expression": "o == (1 / 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notFinite"
+      }
+    }
+  ]
+}
