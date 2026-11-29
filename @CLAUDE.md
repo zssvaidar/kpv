@@ -30,6 +30,10 @@ Areas
   tool's own edits, review, apply, snapshots and restore (#43)
 - `agent/internal/codegen/CLAUDE.md` - generating files into `generated/`, the
   manifest, and the boundary with the user's `src/`
+- `agent/internal/codegen/python/CLAUDE.md` - the Python runtime generator:
+  its templates, the emitted files, how its cases and end-to-end test run (#17)
+- `agent/internal/codegen/casetest/CLAUDE.md` - the case runner the three
+  runtime tests share: adaptation, the driver protocol, the comparison
 - `agent/internal/runtimecontract/CLAUDE.md` - the contract the generated
   Python, TypeScript and Go runtimes share: the `KPV_` variables, exit codes,
   step semantics, custom code, logging, start commands, Kafka clients, the

@@ -22,6 +22,16 @@ These rules are tests that read the non-test source, so breaking one fails
   nothing else in the agent, nor `os` or `path/filepath`; `internal/httpapi`,
   `internal/channel`, `internal/projectfs` and `internal/pipeline` do not
   import it (`internal/codegen/source_test.go`)
+- `internal/codegen/python` (#17) imports `internal/codegen`,
+  `internal/pipeline`, `internal/runtimecontract` and `internal/expression`
+  and nothing else in the agent, nor `os`, `path/filepath` or
+  `internal/projectfs` (`internal/codegen/python/source_test.go`): a pure
+  generator, `codegen.Run` writes
+- `internal/codegen/casetest` (#17, shared with #18 and #19) imports at most
+  `internal/pipeline`, `internal/runtimecontract`, `internal/expression` and
+  `internal/codegen` from the agent, nor `os`, `os/exec` or `path/filepath`,
+  and only `_test.go` files import it
+  (`internal/codegen/casetest/source_test.go`)
 - `internal/secrets` imports `internal/projectfs` and nothing else in the
   agent, nor `os` or `path/filepath`; `internal/projectfs`, `internal/pipeline`,
   `internal/codegen` and `internal/channel` do not import it
