@@ -12,7 +12,9 @@ What a later issue may change, and nothing else:
   `newProgram`. `TestEveryProgramInTheTableIsWellFormed` (`programs_test.go`)
   refuses an empty name, a `/` or `\`, a shell name or `-c` from the boundary
   test's `bannedLiterals` (read from that file, so the lists cannot drift),
-  and a timeout or stdout cap of zero or less
+  and a timeout or stdout cap of zero or less. The value may not be
+  `pythonParser`: `TestLookupAnswersOnlyTableEntries` looks it up as the name
+  the table lacks, which is why #38's is `python3Parser`
 - `processImporters` in `internal/projectfs/boundary_test.go`: the package
   that calls `Run` with that `Name`, and the reason. `internal/httpapi` is
   never on it (`internal/httpapi/source_test.go` bans the import beside
@@ -95,7 +97,7 @@ them:
   `Program` variable or a field assignment anywhere else fails
   `TestOnlyProgramsGoBuildsAProgram` (`source_test.go`). The zero `Program`,
   the only one another package can write, is `invalidProgram` and starts
-  nothing. The table's entries are #51's four, for `internal/prereq`, each
+  nothing. #51's four entries, for `internal/prereq`, each
   with fixed arguments, a stdout cap of 4 KiB and a timeout:
   - `DockerInfo`: `docker info --format {{.ServerVersion}}`, 5 s
   - `DockerComposeVersion`: `docker compose version`, 5 s

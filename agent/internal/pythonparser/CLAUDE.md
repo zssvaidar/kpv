@@ -7,7 +7,10 @@ stage for each `confluent-kafka` consumer subscription, a `kafkaDestination`
 stage for each `confluent-kafka` produce call, and everything else as
 unrecognized regions. The stages map through #42's configuration
 (`internal/mapping/CLAUDE.md`). No route serves it: #96 does, and #41 chooses
-the file.
+the file. What every language parser shares (the one export, the import rule,
+the regions, the no-stage and `unparseable` shapes, ASCII topics, the fixture
+tests) is under "Writing a language parser" in `internal/parser/CLAUDE.md`;
+this page holds only what is Python's.
 
 ## How it runs
 
@@ -26,9 +29,6 @@ the file.
   `exec`, `eval`, `compile(`, `os`, `subprocess` or `sys.stdin`
   (`source_test.go`). Stdout carries only the contract document; it exits 0
   whatever the source
-- the package imports `internal/parser` and `internal/process` and nothing
-  else in the agent, nor `os` or `path/filepath`, and `internal/httpapi`
-  neither imports it nor embeds anything (`source_test.go`)
 - with no `python3` on `PATH`, `Parse` answers a `*parser.Error` of kind
   `unavailable` and starts nothing. #96 shows it with #51's `python3`
   `notInstalled` sentence, "python3 is not installed." (`internal/prereq`)
@@ -92,19 +92,11 @@ other step types and splitting regions at statements are #121.
 
 ## What it answers
 
-- `parsed`: the stages, and as unrecognized regions the gaps between them
-  (from the file's start to the first, between each two, after the last) with
-  their leading and trailing ASCII whitespace (space, tab, CR, LF, form feed)
-  trimmed, so every other byte, comments and the text between statements
-  included, lies in exactly one stage or region. `TestEveryFixture` checks
-  this over every fixture
-- no stage recognized: `parsed`, the trimmed text as one region and the
-  warning "No confluent-kafka consumer or producer was recognized." An empty
-  or whitespace-only file has no stages, no regions and that warning
-- `unparseable`: Python's `SyntaxError` (with `IndentationError`) as one
-  warning, `<message> (line <n>)`, the trimmed text as one region, no
-  stages. Any other exception while parsing or walking the tree is
-  `Python could not parse this file (<exception>).` the same way; fixture
+- no stage recognized: the warning is "No confluent-kafka consumer or
+  producer was recognized."
+- `unparseable`: Python's `SyntaxError` (with `IndentationError`) is the
+  `<message> (line <n>)` warning. Any other exception while parsing or walking
+  the tree is `Python could not parse this file (<exception>).`; fixture
   "nesting deep enough to exhaust the parser" (100000 `-` operators, a
   `MemoryError` on 3.10; its warning is compared as a prefix)
 - byte ranges count bytes of the source as given. The script decodes it as
@@ -119,11 +111,6 @@ other step types and splitting regions at statements are #121.
 
 ## Tests
 
-Every fixture states its status, stages (type, topic and the exact text the
-range reads back), regions (the exact text each reads back) and warnings,
-and `TestEveryFixture` asserts all of them, the coverage rule, and that
-`mapping.Map` adds no warning. The tests run the real `python3` through the
-real `PythonParser` entry, so its environment holds only `PATH`; like the git
-tests they skip with a message when `python3` is not on `PATH`, and they log
-the version when it is not 3.10. `TestNoPython3IsUnavailable` sets `PATH` to
-an empty directory.
+As in `internal/parser/CLAUDE.md`. The pinned version they log against is
+`runtimecontract.LowestPython` (3.10); the test is
+`TestNoPython3IsUnavailable`.

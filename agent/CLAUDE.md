@@ -98,18 +98,13 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path
-- `internal/pythonparser` (#38) imports `internal/parser` and
-  `internal/process` and nothing else in the agent, nor `os` or
-  `path/filepath`, exports only `New`, and `internal/httpapi` neither imports
-  it nor embeds anything (`internal/pythonparser/source_test.go`): it embeds
-  its sidecar script and hands it to `python3` on stdin; no route serves it
-  until #96
-- `internal/tsparser` (#39) imports `internal/parser` and `internal/process`
-  and nothing else in the agent, nor `os` or `path/filepath`, exports only
-  `New`, and `internal/httpapi` neither imports it nor embeds anything
-  (`internal/tsparser/source_test.go`): it embeds its sidecar script and the
-  generated `acorn.mjs` and hands them to `node` on stdin; no route serves it
-  until #96
+- `internal/pythonparser` (#38) and `internal/tsparser` (#39) each import
+  `internal/parser` and `internal/process` and nothing else in the agent, nor
+  `os` or `path/filepath`, export only `New`, and `internal/httpapi` neither
+  imports them nor embeds anything (each package's `source_test.go`): they
+  embed a sidecar script and hand it to `python3` or `node` on stdin; no route
+  serves them until #96. A new language parser takes the same rule
+  ("Writing a language parser", `internal/parser/CLAUDE.md`)
 - `internal/prereq` (#51) imports `internal/process` and nothing else in the
   agent, nor `os` or `path/filepath`, and `internal/httpapi` and
   `internal/channel` do not import it (`internal/prereq/source_test.go`): no

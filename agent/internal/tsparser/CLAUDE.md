@@ -7,18 +7,18 @@ file's bytes to a `node` sidecar and answers #37's parser contract
 `@confluentinc/kafka-javascript` consumer subscription, a `kafkaDestination`
 stage for each producer send, and everything else as unrecognized regions.
 The stages map through #42's configuration (`internal/mapping/CLAUDE.md`). No
-route serves it: #96 does, and #41 chooses the file.
+route serves it: #96 does, and #41 chooses the file. What every language
+parser shares (the one export, the import rule, the regions, the no-stage and
+`unparseable` shapes, ASCII topics, the fixture tests) is under "Writing a
+language parser" in `internal/parser/CLAUDE.md`; this page holds only what is
+TypeScript's.
 
 ## How it runs
 
 - `sidecar.mjs` is the sidecar and `acorn.mjs` is acorn's `dist/acorn.mjs`,
-  both embedded with `embed`. `acorn.mjs` is generated: `pnpm generate`
-  (`scripts/generate-schema.mjs`) copies it from the installed package after
-  checking it is the exact version the root `package.json` pins (8.19.0), it
-  is in `generatedPaths` (`scripts/check-generated.mjs`), so `pnpm
-generate:check` catches a hand edit or a stale copy, and `.prettierignore`
-  and the ESLint ignores skip it. Never edit it; change the pin and run
-  `pnpm install` and `pnpm generate`
+  both embedded with `embed`. `acorn.mjs` is generated, at the version the
+  root `package.json` pins (8.19.0): never edit it; how it is regenerated is
+  in `schema/CLAUDE.md`
 - `New` takes `process.NodeParser` from the table (`node --input-type=module
 -`: an ES module read from stdin, nothing but `PATH` passed through, 10 s,
   8 MiB of stdout, no flag that evaluates a string or loads a file) and gives
@@ -43,9 +43,6 @@ generate:check` catches a hand edit or a stale copy, and `.prettierignore`
   `new Function` (`source_test.go`). Stdout carries only the contract document;
   `stripTypeScriptTypes`' experimental warning goes to stderr, which the
   harness drops on exit 0, and it exits 0 whatever the source
-- the package imports `internal/parser` and `internal/process` and nothing
-  else in the agent, nor `os` or `path/filepath`, and `internal/httpapi`
-  neither imports it nor embeds anything (`source_test.go`)
 - with no `node` on `PATH`, `Parse` answers a `*parser.Error` of kind
   `unavailable` and starts nothing. #96 shows it with #51's `node`
   `notInstalled` sentence, "node is not installed." (`internal/prereq`)
@@ -118,18 +115,9 @@ TypeScript through the full compiler and splitting regions at statements are
 
 ## What it answers
 
-- `parsed`: the stages, and as unrecognized regions the gaps between them
-  (from the file's start to the first, between each two, after the last) with
-  their leading and trailing ASCII whitespace (space, tab, CR, LF, form feed)
-  trimmed, so every other byte, comments and the text between statements
-  included, lies in exactly one stage or region. `TestEveryFixture` checks
-  this over every fixture
-- no stage recognized: `parsed`, the trimmed text as one region and the
-  warning "No @confluentinc/kafka-javascript consumer or producer was
-  recognized." An empty or whitespace-only file has no stages, no regions and
-  that warning
-- `unparseable`, with no stages, the trimmed text as one region and one
-  warning: what `stripTypeScriptTypes` refuses, a syntax error (JSX among
+- no stage recognized: the warning is "No @confluentinc/kafka-javascript
+  consumer or producer was recognized."
+- `unparseable`: what `stripTypeScriptTypes` refuses, a syntax error (JSX among
   them) or TypeScript that is not erasable (`enum`, a `namespace` holding
   values, a parameter property, an angle-bracket assertion: what #89's
   TypeScript runtime cannot run either), as `<Node's message> (line <n>)`; a
@@ -156,12 +144,7 @@ TypeScript through the full compiler and splitting regions at statements are
 
 ## Tests
 
-Every fixture states its status, stages (type, topic and the exact text the
-range reads back), regions (the exact text each reads back) and warnings,
-and `TestEveryFixture` asserts all of them, the coverage rule, and that
-`mapping.Map` adds no warning. The tests run the real `node` through the real
-`NodeParser` entry, so its environment holds only `PATH`; like the git tests
-they skip with a message when `node` is not on `PATH`, and they log the
-version when it is not the major of `.nvmrc`. `TestNoNodeIsUnavailable` sets
-`PATH` to an empty directory. `TestTheNodeParserEntryReadsOnlyStdin` reads
-the entry's arguments from `programs.go`.
+As in `internal/parser/CLAUDE.md`. The pinned version they log against is
+the major of `.nvmrc`; the tests are `TestNoNodeIsUnavailable` and
+`TestTheNodeParserEntryReadsOnlyStdin`, which reads the entry's arguments
+from `programs.go`.

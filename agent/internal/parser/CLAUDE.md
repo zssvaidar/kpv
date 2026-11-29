@@ -3,8 +3,9 @@
 The harness every source parser runs in (#37). A parser reports, as contract
 JSON (`schema/parser.schema.json`, generated into `models_gen.go` here), the
 stages it recognized in one source file, the regions it could not, and its
-warnings. The real parsers and their `programs.go` entries are #38, #39 and
-#40; mapping a result onto graph blocks is `internal/mapping` (#42).
+warnings. The real parsers are #38 and #39 (sidecars with `programs.go`
+entries) and #40 (in process); mapping a result onto graph blocks is
+`internal/mapping` (#42).
 
 - one type, `Parser`, with `Parse(ctx, source []byte) (*Result, error)` and two
   basic constructors: `Sidecar(process.Program, Options)` writes the source to the
@@ -75,3 +76,46 @@ len(source)` and starts and ends on a UTF-8 character boundary, no two
   with a failure, a signal, a hang, too much output, a panic). The source is
   `src("é")\nsink()`, so ranges around the two-byte é are checked. The
   sidecar tests are unix-only (`//go:build unix`)
+
+## Writing a language parser (#38, #39, #40 and later)
+
+`internal/pythonparser` and `internal/tsparser` follow one shape; a new
+parser follows it too, and its own page then holds only its patterns,
+fixtures and language-specific answers.
+
+- one exported name, `New(parser.Options) *parser.Parser`, and an import rule
+  in `agent/CLAUDE.md` held by the package's `source_test.go`, which also
+  holds that `internal/httpapi` neither imports it nor embeds anything. No
+  route serves it until #96
+- a sidecar embeds its script with `embed` and hands it to `SidecarScript`
+  with its own `programs.go` entry and a `processImporters` row
+  (`internal/process/CLAUDE.md`), so the script is never written to disk. An
+  in-process parser (#40) uses `InProcess` and needs neither
+- the client it recognizes is its language's row in `internal/manifests`'
+  client table, and a test checks the row. A missing program is
+  `unavailable`, which #96 shows with #51's `notInstalled` sentence
+  (`internal/prereq`)
+- `parsed`: the stages, and as unrecognized regions the gaps between them
+  (file start to the first stage, between each two, after the last), each
+  trimmed of leading and trailing ASCII whitespace (space, tab, CR, LF, form
+  feed), so every other byte lies in exactly one stage or region. With no
+  stage, the trimmed text is one region with the warning
+  `No <client> consumer or producer was recognized.`; an empty or
+  whitespace-only file has no region and only that warning
+- `unparseable`: no stages, the trimmed text as one region, one warning
+  `<message> (line <n>)`, or the package's fixed sentence for any other
+  failure. The sidecar exits 0 whatever the source
+- a stage's configuration is `{"topic": <literal>}` for `kafkaSource` and
+  `kafkaDestination` (`internal/mapping/CLAUDE.md`). The mapping checks it
+  against `pipeline.schema.json` `$defs/kafkaTopic` (`^[A-Za-z0-9._-]+$`, at
+  most 249), so a non-ASCII topic becomes an opaque block plus a mapping
+  warning. Fixtures keep topics ASCII and put non-ASCII text before, on and
+  inside the stage elsewhere (both #38 and #39 had to find this out)
+- tests: `testdata/fixtures.json` states each fixture's status, stages (type,
+  topic, the exact text the range reads back), regions (exact text) and
+  warnings; `TestEveryFixture` asserts them, runs `checkCoverage` (in each
+  package's `helpers_test.go`) and checks that `mapping.Map` adds no warning.
+  They run the real program through the real table entry, skip with a
+  message when it is not on `PATH`, and log its version when it is not the
+  pinned one; `TestNo<Program>IsUnavailable` sets `PATH` to an empty
+  directory
