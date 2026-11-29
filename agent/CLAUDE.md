@@ -52,10 +52,14 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/process` imports no other agent package
   (`internal/process/source_test.go`). Only the packages on
   `processImporters` in `internal/projectfs/boundary_test.go` may import it:
-  after #37, only `internal/parser`
+  `internal/parser` and `internal/prereq`
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path
+- `internal/prereq` (#51) imports `internal/process` and nothing else in the
+  agent, nor `os` or `path/filepath`, and `internal/httpapi` and
+  `internal/channel` do not import it (`internal/prereq/source_test.go`): no
+  route serves its report until #111
 
 Module-wide, in `internal/projectfs/boundary_test.go`:
 

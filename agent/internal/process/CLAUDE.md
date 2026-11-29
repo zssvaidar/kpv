@@ -95,7 +95,16 @@ them:
   `Program` variable or a field assignment anywhere else fails
   `TestOnlyProgramsGoBuildsAProgram` (`source_test.go`). The zero `Program`,
   the only one another package can write, is `invalidProgram` and starts
-  nothing. The table has no entry after #37
+  nothing. The table's entries are #51's four, for `internal/prereq`, each
+  with fixed arguments, a stdout cap of 4 KiB and a timeout:
+  - `DockerInfo`: `docker info --format {{.ServerVersion}}`, 5 s
+  - `DockerComposeVersion`: `docker compose version`, 5 s
+  - `Python3Version`: `python3 --version`, 3 s
+  - `NodeVersion`: `node --version`, 3 s
+
+  The two docker entries pass through `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG`
+  and `DOCKER_CONTEXT`; the other two pass through nothing but `PATH`
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:

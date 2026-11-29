@@ -41,6 +41,8 @@ Areas
   in-process transports, and the validation of the parser contract
 - `agent/internal/mapping/CLAUDE.md` - mapping a parse result onto graph
   blocks: the stage configuration parsers emit, opaque blocks, ids and ranges
+- `agent/internal/prereq/CLAUDE.md` - the prerequisite check: Docker, Compose,
+  `python3` and `node`, their kinds, sentences and programs
 - `packages/web/CLAUDE.md` - the web app, its one agent client, `pnpm dev`
 
 The schema is the source of truth

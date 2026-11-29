@@ -170,6 +170,7 @@ var (
 // #51 and #36 add theirs here rather than making another exception.
 var processImporters = map[string]string{
 	"internal/parser": "runs a parser sidecar (#37, #38, #39)",
+	"internal/prereq": "runs the Docker, Compose, python3 and node probes (#51)",
 }
 
 const processPackage = "github.com/zssvaidar/kpv/agent/internal/process"
