@@ -147,6 +147,15 @@ arrays. The value of an expression may be any of them.
   `path-missing-member`, `path-through-array`, `path-through-string`,
   `path-through-null`, `path-on-text-payload`,
   `path-on-text-payload-filter`, `path-yields-object`
+- a segment names only a member the payload itself holds, never a property a
+  runtime's object inherits: `constructor`, `toString`, `__proto__`,
+  `hasOwnProperty` and `valueOf`, first or later in a path, yield `null` on a
+  payload lacking them, and a payload's own `__proto__` member resolves.
+  Cases: `path-js-constructor`, `path-js-to-string`, `path-js-proto`,
+  `path-js-has-own-property`, `path-js-value-of`,
+  `path-js-constructor-nested`, `path-js-proto-nested`,
+  `path-js-proto-chain`, `path-own-proto-member`,
+  `path-own-proto-member-nested`, `path-own-proto-member-not-inherited`
 - a validation rule's `field` is resolved the same way, and it is present
   (#89) when its last segment names a member, whatever the member holds
   (`Resolve`'s `present`; `fixtures_test.go`)
@@ -178,6 +187,11 @@ arrays. The value of an expression may be any of them.
   Cases: `and-false`, `or-true`, `not-true`, `and-number`, `or-right-number`,
   `not-null`, `and-short-circuit`, `or-short-circuit`,
   `and-short-circuit-skips-type`, `and-evaluates-right-when-true`
+- a left operand of `&&` or `||` that is not a boolean is `notBoolean` before
+  the right operand is evaluated, so an error in the right operand never wins
+  over it: `1 && (1 / 0 > 0)` is `notBoolean`, not `notFinite`. Cases:
+  `and-left-number-right-error`, `or-left-null-right-error`,
+  `and-left-missing-right-error`, `or-left-string-right-error`
 - the left operand is evaluated before the right, and the first error wins;
   an operand's error comes before the operator's own check. Cases:
   `left-error-first`, `right-error-after-left`,

@@ -2501,6 +2501,212 @@
       }
     },
     {
+      "name": "path-js-constructor",
+      "rule": "path",
+      "expression": "constructor",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-to-string",
+      "rule": "path",
+      "expression": "toString",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-proto",
+      "rule": "path",
+      "expression": "__proto__",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-has-own-property",
+      "rule": "path",
+      "expression": "hasOwnProperty",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-value-of",
+      "rule": "path",
+      "expression": "valueOf",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-constructor-nested",
+      "rule": "path",
+      "expression": "a.constructor",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {}
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-to-string-nested",
+      "rule": "path",
+      "expression": "a.toString",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {
+            "b": 1
+          }
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-proto-nested",
+      "rule": "path",
+      "expression": "a.__proto__",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {}
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-has-own-property-nested",
+      "rule": "path",
+      "expression": "a.hasOwnProperty",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {}
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-value-of-nested",
+      "rule": "path",
+      "expression": "a.valueOf",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "a": {}
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-proto-chain",
+      "rule": "path",
+      "expression": "__proto__.constructor",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
+      "name": "path-js-constructor-filter",
+      "rule": "path",
+      "expression": "constructor == null",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "value": true
+      }
+    },
+    {
+      "name": "path-own-proto-member",
+      "rule": "path",
+      "expression": "__proto__",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "__proto__": {
+            "x": 1
+          }
+        }
+      },
+      "expect": {
+        "value": {
+          "x": 1
+        }
+      }
+    },
+    {
+      "name": "path-own-proto-member-nested",
+      "rule": "path",
+      "expression": "__proto__.x",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "__proto__": {
+            "x": 1
+          }
+        }
+      },
+      "expect": {
+        "value": 1
+      }
+    },
+    {
+      "name": "path-own-proto-member-not-inherited",
+      "rule": "path",
+      "expression": "__proto__.constructor",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "__proto__": {
+            "x": 1
+          }
+        }
+      },
+      "expect": {
+        "value": null
+      }
+    },
+    {
       "name": "path-yields-object",
       "rule": "value",
       "expression": "order",
@@ -4000,6 +4206,56 @@
       },
       "expect": {
         "error": "notFinite"
+      }
+    },
+    {
+      "name": "and-left-number-right-error",
+      "rule": "order",
+      "expression": "1 && (1 / 0 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "or-left-null-right-error",
+      "rule": "order",
+      "expression": "null || (1 / 0 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "and-left-missing-right-error",
+      "rule": "order",
+      "expression": "missing && ('a' + 1 > 0)",
+      "messageFormat": "json",
+      "value": {
+        "json": {}
+      },
+      "expect": {
+        "error": "notBoolean"
+      }
+    },
+    {
+      "name": "or-left-string-right-error",
+      "rule": "order",
+      "expression": "'x' || (o == 1)",
+      "messageFormat": "json",
+      "value": {
+        "json": {
+          "o": {}
+        }
+      },
+      "expect": {
+        "error": "notBoolean"
       }
     },
     {
