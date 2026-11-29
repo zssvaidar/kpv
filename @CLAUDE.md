@@ -101,7 +101,7 @@ one file only: Prettier flags the user's untracked root `CLAUDE.md`, which is
 local tool state and not repo content (`.prettierignore` names `@CLAUDE.md`,
 not it). There, `pnpm exec prettier --check . '!CLAUDE.md'` plus `pnpm lint:ts`
 and `pnpm lint:go` stand in for `pnpm lint`; a clean clone and CI run
-`pnpm lint` as it is.
+`pnpm lint` as it is. This is known; a comment need not report it.
 - one Go package: `cd agent && go test ./internal/<pkg>/ -run <TestName>`
 - the security boundary suite alone (#46, `agent/CLAUDE.md`):
   `cd agent && go test ./cmd/agent -run '^TestSecurity' -count=1 -v`. It

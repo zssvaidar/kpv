@@ -131,6 +131,30 @@ The checks every request gets (`guard.go`, `origin.go`, `guard_test.go`,
   ahead of the guard; `bypass_test.go` sends raw requests to keep any request
   shape from getting a `2xx` without the token
 
+Calling the agent by hand (QA)
+
+With no `Origin`, a `curl` gets the uniform `404`, as above. Start the built
+agent with a scratch home, take the base and token from the `open` line, and
+send its own origin. A root must be strictly inside `HOME`, else `403`
+`forbidden` (`internal/projectfs/CLAUDE.md`), so put the project under the
+scratch home:
+
+```sh
+S=$(mktemp -d) && mkdir -p "$S/home/proj" "$S/home/.config"
+HOME=$S/home XDG_CONFIG_HOME=$S/home/.config ./agent >"$S/out" 2>"$S/err" &
+U=$(sed -n 's/^open //p' "$S/out"); B=${U%%/\?*}; T=${U##*token=}
+H=(-H "Authorization: Bearer $T" -H "Origin: $B")
+curl -s "${H[@]}" "$B/api/health"
+curl -s "${H[@]}" -H 'Content-Type: application/json' \
+  -d "{\"path\":\"$S/home/proj\"}" "$B/api/roots"
+curl -s "${H[@]}" -G --data-urlencode "root=$S/home/proj" \
+  --data-urlencode directory=orders "$B/api/pipelines/open"
+```
+
+`./agent` is `go build -o agent ./cmd/agent` run in `agent/`; wait for the
+`open` line before reading it. The bodies each route takes are its row in
+`routeTable` (`agent/cmd/agent/security_routes_test.go`).
+
 The server and the token
 
 - it binds `127.0.0.1` on port 0, and `New` binds before returning, so `Addr`,

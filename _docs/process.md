@@ -4,6 +4,9 @@
 - Every agent starts by reading `@CLAUDE.md`, then the `CLAUDE.md` of each
   area its issue touches. Claude Code does not load `@CLAUDE.md` by itself,
   because of the `@` in its name
+- Read them as `origin/main` has them: the main checkout can be behind, so
+  `git pull` first, or `git fetch && git show origin/main:<path>` (a PM once
+  reported a section missing that a pull would have shown)
 
 Roles
 - PM - grooms a task before anyone implements it, follows _docs/team/pm.md

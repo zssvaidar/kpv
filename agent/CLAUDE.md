@@ -90,6 +90,21 @@ Module-wide, in `internal/projectfs/boundary_test.go`:
   change (an entry in `programs.go` and a row in `processImporters`, never
   `Run`), and what the scans do not see are in `internal/process/CLAUDE.md`
 
+## Tests that run git
+
+The scans above read only non-test files (the walk in `boundary_test.go`
+skips `_test.go`), so a test may run the real `git` with `os/exec`, as
+`internal/gittrack`, `internal/secrets` and `internal/catalog` do
+(`helpers_test.go`, `gitignore_test.go`, `tracking_test.go`). Each gives git
+no user or system config and no repository above its scratch directory:
+`HOME` and `XDG_CONFIG_HOME` set to a `t.TempDir()`,
+`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`,
+`GIT_CEILING_DIRECTORIES` set above the scratch directory; it skips when
+`exec.LookPath("git")` fails. A test that commits also needs
+`GIT_AUTHOR_*`/`GIT_COMMITTER_*`: copy `gitResult` in
+`internal/gittrack/helpers_test.go`. QA building repositories by hand uses
+the same variables.
+
 ## Startup lines
 
 `cmd/agent/main.go` prints three lines to stdout: `kpv agent <version>`,
@@ -109,7 +124,9 @@ given (`spawn` in `packages/web/dev/agent-process.ts`), so unless `HOME` and
 a connection save or a corrupt store moved aside writes, the developer's real
 `~/.config/kpv/roots.json` and `connections.json`. A root must be strictly
 inside `HOME` (`internal/projectfs/CLAUDE.md`), so a manual check that keeps
-the real `HOME` needs its project directories under `~`.
+the real `HOME` needs its project directories under `~`. Calling the agent
+with `curl` is under "Calling the agent by hand" in
+`internal/httpapi/CLAUDE.md`.
 
 ## The security boundary suite (#46)
 

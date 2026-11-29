@@ -52,6 +52,4 @@ untrack. The index file is read in process (`index.go`, after git's
   byte (`leak_test.go`)
 - imports only `internal/projectfs` from the agent and neither `os` nor
   `path/filepath` (`source_test.go`). Tests build every index with real `git`
-  in scratch directories with no user or system config
-  (`GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, scratch `HOME`),
-  as `internal/secrets`' do, and skip when `git` is not installed
+  in scratch directories, as "Tests that run git" in `agent/CLAUDE.md` says
