@@ -12,10 +12,17 @@ untrack. The index file is read in process (`index.go`, after git's
   `Create` hold them; catalog puts the answer on `Document.EnvTracking` and
   `internal/httpapi` maps it onto `pipelineDocument.envTracking`
   (`schema/pipelines.schema.json`)
-- where it looks: a `.git` in the pipeline directory, then in the root; the
-  nearest wins, and the path looked for is `.env` or `<directory>/.env`
-  inside that repository. A repository above the authorized root is never
-  looked for, because the guard forbids reading there: that answers
+- where it looks: a `.git` in the pipeline directory and one in the root;
+  the path looked for is `.env` or `<directory>/.env` inside that
+  repository. When both exist both indexes are read (#115), because a
+  pipeline's own `.git` does not stop the root's repository from committing
+  `<directory>/.env` (`git commit -am` at the root still does, QA of #73
+  found). The answer is `tracked` if either tracks it, else `cannotTell` if
+  either could not be read (the pipeline's reason first), never `notTracked`,
+  else `notTracked` (`both_test.go`). With one repository, or the pipeline
+  as the root itself, it is that repository's answer. A repository above
+  the authorized root is never looked for, because the guard forbids
+  reading there: that answers
   `noRepository`, even when such a repository tracks the file (#113 holds
   that follow-up). Every look is a `projectfs` `Lstat`, `Pin` or `Open`
 - a `.git` that is a regular file (a worktree's or submodule's `gitdir:`

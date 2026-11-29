@@ -3,8 +3,9 @@
 // never runs git: no request may start a process (internal/process), and
 // what git would commit is what its index holds.
 //
-// It looks for a .git directory in the pipeline directory, then in the
-// authorized root that holds it, and nowhere above: the guard forbids
+// It looks for a .git directory in the pipeline directory and in the
+// authorized root that holds it, reading both when both exist (#115), and
+// nowhere above: the guard forbids
 // reading outside the roots, so a repository above the root answers
 // NoRepository. A .git that is a file (a worktree's or submodule's gitdir:
 // line) or a link is never followed.
@@ -105,16 +106,39 @@ func (c *Checker) Check(pipeline, root projectfs.Path, directory string) Answer 
 }
 
 func (c *Checker) check(pipeline, root projectfs.Path, directory string) Answer {
-	if answer, found := look(pipeline, envFile); found {
-		return answer
-	}
+	nearest, nearestFound := look(pipeline, envFile)
 	if directory == "" {
+		if nearestFound {
+			return nearest
+		}
 		return Answer{State: NoRepository}
 	}
-	if answer, found := look(root, directory+"/"+envFile); found {
-		return answer
+	// Both repositories are read (#115): a pipeline's own .git does not stop
+	// the root's repository from committing <directory>/.env, so the nearest
+	// does not win alone.
+	outer, outerFound := look(root, directory+"/"+envFile)
+	return combine(nearest, nearestFound, outer, outerFound)
+}
+
+// combine is the answer for two repositories, the nearest first: Tracked if
+// either tracks the file, else CannotTell if either could not be read (the
+// nearest's reason first), else NotTracked if either was found.
+func combine(nearest Answer, nearestFound bool, outer Answer, outerFound bool) Answer {
+	switch {
+	case !nearestFound && !outerFound:
+		return Answer{State: NoRepository}
+	case !outerFound:
+		return nearest
+	case !nearestFound:
+		return outer
+	case nearest.State == Tracked || outer.State == Tracked:
+		return Answer{State: Tracked}
+	case nearest.State == CannotTell:
+		return nearest
+	case outer.State == CannotTell:
+		return outer
 	}
-	return Answer{State: NoRepository}
+	return Answer{State: NotTracked}
 }
 
 func cannotTell(reason Reason) Answer { return Answer{State: CannotTell, Reason: reason} }

@@ -119,13 +119,39 @@ func TestTheIndexSaysWhetherThePipelineEnvIsTracked(t *testing.T) {
 			add(t, dir, ".env", "pipeline.yaml")
 			return dir
 		}, version: 2, want: tracked},
-		{name: "the nearest repository wins", directory: "billing", build: func(t *testing.T, s *scratch) string {
+		{name: "the root tracks it, the pipeline's own repository does not", directory: "billing", build: func(t *testing.T, s *scratch) string {
 			gitInit(t, s.root)
 			add(t, s.root, "billing/.env")
 			dir := s.in("billing")
 			gitInit(t, dir)
 			add(t, dir, "pipeline.yaml")
 			return dir
+		}, version: 2, want: tracked},
+		{name: "the pipeline's own repository tracks it, the root's does not", directory: "billing", build: func(t *testing.T, s *scratch) string {
+			gitInit(t, s.root)
+			add(t, s.root, "pipeline.yaml")
+			dir := s.in("billing")
+			gitInit(t, dir)
+			add(t, dir, ".env")
+			return dir
+		}, version: 2, want: tracked},
+		{name: "neither repository tracks it", directory: "billing", build: func(t *testing.T, s *scratch) string {
+			gitInit(t, s.root)
+			add(t, s.root, ".env", "billing/a.env")
+			dir := s.in("billing")
+			gitInit(t, dir)
+			add(t, dir, "pipeline.yaml")
+			return dir
+		}, version: 2, want: notTracked},
+		{name: "the pipeline's own repository has no index, the root's has none either", directory: "billing", build: func(t *testing.T, s *scratch) string {
+			gitInit(t, s.root)
+			gitInit(t, s.in("billing"))
+			return ""
+		}, want: notTracked},
+		{name: "only the root's repository, not tracked", directory: "billing", build: func(t *testing.T, s *scratch) string {
+			gitInit(t, s.root)
+			add(t, s.root, "billing/pipeline.yaml")
+			return s.root
 		}, version: 2, want: notTracked},
 		{name: "upper case .ENV", build: func(t *testing.T, s *scratch) string {
 			gitInit(t, s.root)
