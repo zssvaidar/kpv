@@ -43,6 +43,12 @@ Rules a change can break
   `schemaIssues` too (`create-form.ts`) and preselects nothing the schema
   gives no default. Words for every kind are in `pipelines/words.ts`; an
   unavailable root uses the picker's `unavailableWords`
+- an opened pipeline whose answer's `envTracking` is `tracked` shows a
+  warning above the graph (`pipelines/EnvTrackingNotice.tsx`, words in
+  `pipelines/words.ts`): git tracks `.env`, `.gitignore` does not stop a
+  deploy's credentials there being committed, and the person can run
+  `git rm --cached .env` themselves. `cannotTell` is one sentence with the
+  reason in words; `notTracked` and `noRepository` show nothing (#73)
 - the Kafka connection screen (`src/connections/`, #24; not `src/connection/`,
   which is the agent connection's state) is its own screen in the graph area,
   reached from the status bar, never the side panel. Its form checks with

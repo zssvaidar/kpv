@@ -424,6 +424,7 @@ describe('the pipeline methods', () => {
     directory: 'orders',
     pipeline: { id: 'orders' },
     sha256: 'a'.repeat(64),
+    envTracking: { state: 'notTracked' },
   };
 
   it('lists the pipelines with GET /api/pipelines and the generated schema', async () => {

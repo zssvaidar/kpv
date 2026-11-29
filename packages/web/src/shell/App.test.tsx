@@ -106,6 +106,32 @@ describe('the pipeline list as the entry screen', () => {
     expect(html).not.toContain('id="pipelines-heading"');
   });
 
+  it('warns above the graph when git tracks the opened pipeline .env (#73)', async () => {
+    const { agent, controller } = await listedController();
+    const shown = async (name: string) => {
+      controller.open({ root: '/home/user/code/app', directory: 'billing' });
+      const body = pipelinesFixtures.documents.valid.find(
+        (c) => c.name === name,
+      )?.body;
+      agent.next('GET', '/api/pipelines/open').answer(json(200, body));
+      await agent.settle();
+      return renderToStaticMarkup(
+        <Shell
+          state={{ status: 'connected' }}
+          client={null}
+          pipelines={controller}
+        />,
+      );
+    };
+    const tracked = await shown('env-tracked');
+    expect(tracked).toContain('react-flow');
+    expect(tracked).toContain('id="env-tracking-heading"');
+    expect(text(tracked)).toContain('git rm --cached .env');
+    const untracked = await shown('an-opened-pipeline');
+    expect(untracked).toContain('react-flow');
+    expect(untracked).not.toContain('env-tracking');
+  });
+
   it('shows a failed open in place of the graph, and draws nothing', async () => {
     const { agent, controller } = await listedController();
     controller.open({ root: '/home/user/code/app', directory: 'hand-edited' });

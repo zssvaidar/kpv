@@ -193,7 +193,9 @@ export interface AgentClient {
    * One pipeline, by its root and directory as the list gave them:
    * `GET /api/pipelines/open` (#48). The page never builds a path. The
    * answer's `pipeline` is a plain object; the caller parses it with the
-   * pipeline schema before drawing it.
+   * pipeline schema before drawing it. Its `envTracking` says whether git
+   * tracks the pipeline's root `.env` (#73), and the create answer carries
+   * it too.
    */
   openPipeline(
     location: PipelineLocation,

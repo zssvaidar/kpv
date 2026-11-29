@@ -49,15 +49,17 @@ func imports(t *testing.T, directory string) map[string]bool {
 	return out
 }
 
-func TestThisPackageImportsOnlyProjectfsAndPipelineFromTheAgent(t *testing.T) {
+func TestThisPackageImportsOnlyProjectfsPipelineAndGittrackFromTheAgent(t *testing.T) {
 	t.Parallel()
-	allowed := map[string]bool{module + "/internal/projectfs": true, module + "/internal/pipeline": true}
+	allowed := map[string]bool{
+		module + "/internal/projectfs": true, module + "/internal/pipeline": true, module + "/internal/gittrack": true,
+	}
 	found := imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) && !allowed[path] {
 			t.Errorf("internal/catalog imports %s", path)
 		}
-		// The standard library only, apart from the two agent packages.
+		// The standard library only, apart from the agent packages above.
 		if !strings.HasPrefix(path, module) && strings.Contains(strings.SplitN(path, "/", 2)[0], ".") {
 			t.Errorf("internal/catalog imports %s, which is not the standard library", path)
 		}
@@ -78,7 +80,7 @@ func TestThisPackageImportsOnlyProjectfsAndPipelineFromTheAgent(t *testing.T) {
 // pipeline directory by their caller, do not look one up themselves.
 func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	t.Parallel()
-	for _, directory := range []string{"../projectfs", "../pipeline", "../codegen", "../secrets", "../channel"} {
+	for _, directory := range []string{"../projectfs", "../pipeline", "../codegen", "../secrets", "../channel", "../gittrack"} {
 		if imports(t, directory)[module+"/internal/catalog"] {
 			t.Errorf("%s imports internal/catalog", directory)
 		}

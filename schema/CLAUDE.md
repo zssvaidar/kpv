@@ -58,7 +58,9 @@ What a schema change can break without the change looking wrong
   The pairings its descriptions state (a `reason` exactly when unavailable or
   `rootUnavailable`, `id` and `language` exactly when readable, `unreadable`
   exactly when not) are held by `pipelines-fixtures.test.ts` and
-  `httpapi/pipelines_fixtures_test.go`
+  `httpapi/pipelines_fixtures_test.go`. Its `envTracking` (#73) has a
+  `reason` exactly when `cannotTell`, held by the same two tests, and the
+  fixtures hold every state
 - A connection name is written twice, `pipeline.schema.json`
   `$defs/kafkaConnectionName` (the `connection` a Kafka block names) and
   `connection.schema.json` `$defs/connectionName`; generation fails when their

@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zssvaidar/kpv/agent/internal/gittrack"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 )
@@ -154,6 +155,9 @@ type Document struct {
 	JSON []byte
 	// SHA256 is the lowercase hex SHA-256 of the exact bytes read.
 	SHA256 string
+	// EnvTracking is whether git tracks the pipeline's root .env (#73), read
+	// from the repository's index in the pipeline directory or its root.
+	EnvTracking gittrack.Answer
 }
 
 // hooks lets this package's tests act at a point inside an operation, which
@@ -194,6 +198,8 @@ type Catalog struct {
 	// interleave between the hash check and the rename.
 	source sync.Mutex
 	hook   hooks
+	// tracking answers Document.EnvTracking.
+	tracking *gittrack.Checker
 }
 
 // New returns a catalog over roots, reading through guard, which must be the
@@ -206,7 +212,7 @@ func New(roots *projectfs.Roots, guard *projectfs.Guard, logger *slog.Logger) (*
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{roots: roots, guard: guard, logger: logger}, nil
+	return &Catalog{roots: roots, guard: guard, logger: logger, tracking: gittrack.New(logger)}, nil
 }
 
 // validDirectory reports whether name is a single directory name a request

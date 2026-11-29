@@ -79,6 +79,7 @@ import {
   createPipelinesController,
   type PipelinesController,
 } from '../pipelines/controller.ts';
+import { EnvTrackingNotice } from '../pipelines/EnvTrackingNotice.tsx';
 import {
   OpenFailureView,
   pickerAnchor,
@@ -502,6 +503,12 @@ export function Shell(props: {
         </button>
       </div>
     );
+  // Whether git tracks the opened pipeline's .env (#73): a warning when it
+  // does, one sentence when the agent could not tell, nothing otherwise.
+  const envNotice =
+    listed.opened === null ? null : (
+      <EnvTrackingNotice tracking={listed.opened.envTracking} />
+    );
   const reviewPanel =
     review === null || reviewState === null || !reviewState.open ? null : (
       <ReviewPanel
@@ -574,6 +581,7 @@ export function Shell(props: {
                 Back to the pipelines
               </button>
             )}
+            {envNotice}
             {stagedSummary}
             {reviewPanel}
             {graph}
@@ -585,6 +593,7 @@ export function Shell(props: {
         ) : graph !== null && listed.opened !== null ? (
           <>
             {notice}
+            {envNotice}
             {stagedSummary}
             {reviewPanel}
             {graph}

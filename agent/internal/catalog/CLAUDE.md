@@ -62,6 +62,12 @@ Open and create (`open.go`, `create.go`)
   directory is `unreadable`, gone or a link `notFound`, so open and the list
   agree. The JSON is converted from the file's bytes, so
   no default is filled in; `SHA256` is of the exact bytes, for #78
+- `Open` and `Create` also answer `Document.EnvTracking` (#73): whether git
+  tracks the pipeline's `.env`, from `internal/gittrack`, handed the pinned
+  pipeline directory, the pinned root and the directory name. The check is
+  called here rather than through `httpapi`'s `Options` because only here
+  are both directories pinned; `httpapi` maps the answer by its strings and
+  does not import `gittrack`. Tests: `tracking_test.go`
 - `Create` validates and renders with `pipeline.MarshalYAML` before touching
   anything, claims `<root>/<id>` with one `Mkdir` (`0755`, never an existing
   name), pins it, and writes `pipeline.yaml` with `Path.WriteAtomically`

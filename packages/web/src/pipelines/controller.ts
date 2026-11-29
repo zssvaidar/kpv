@@ -15,6 +15,7 @@
 //     connection problem, said in #8's words, and not a list error.
 
 import type {
+  EnvTracking,
   Pipeline,
   PipelineDocument,
   PipelineList,
@@ -38,6 +39,8 @@ export interface OpenedPipeline {
   location: PipelineLocation;
   pipeline: Pipeline;
   sha256: string;
+  /** Whether git tracks the pipeline's root .env (#73). */
+  envTracking: EnvTracking;
 }
 
 /** Why an entry did not open. */
@@ -198,6 +201,7 @@ export function createPipelinesController(
             location,
             pipeline: checked.pipeline,
             sha256: result.value.sha256,
+            envTracking: result.value.envTracking,
           },
         };
       }

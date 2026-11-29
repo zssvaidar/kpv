@@ -189,6 +189,7 @@ func (c *Catalog) fill(request CreateRequest, root projectfs.Path, id string, cl
 	return &Document{
 		Location: Location{Root: request.Root, Directory: id}, Dir: pin.Path().Real(),
 		Pipeline: model, Steps: steps, JSON: encoded, SHA256: digest(data),
+		EnvTracking: c.tracking.Check(pin.Path(), root, id),
 	}, nil
 }
 

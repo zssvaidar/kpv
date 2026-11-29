@@ -136,6 +136,22 @@ describe('the pipeline endpoint shapes in @kpv/schema', () => {
       );
       if (failure.problems !== undefined) expect(failure.error).toBe('invalid');
     }
+    // An opened pipeline's envTracking (#73) has a reason exactly when the
+    // agent could not tell, and the fixtures hold every state.
+    const states = new Set<string>();
+    for (const { body } of fixtures.documents.valid) {
+      const { envTracking } = pipelineDocumentSchema.parse(body);
+      states.add(envTracking.state);
+      expect(envTracking.state === 'cannotTell').toBe(
+        envTracking.reason !== undefined,
+      );
+    }
+    expect([...states].sort()).toEqual([
+      'cannotTell',
+      'noRepository',
+      'notTracked',
+      'tracked',
+    ]);
   });
 
   it('carries an opened pipeline the pipeline schema accepts', () => {

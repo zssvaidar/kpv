@@ -292,7 +292,8 @@
             },
             "runtimeConfiguration": { "networkMode": "docker" }
           },
-          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "envTracking": { "state": "notTracked" }
         }
       },
       {
@@ -311,7 +312,60 @@
             },
             "runtimeConfiguration": { "networkMode": "host" }
           },
-          "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
+          "sha256": "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
+          "envTracking": { "state": "noRepository" }
+        }
+      },
+      {
+        "name": "env-tracked",
+        "why": "git's index holds the pipeline's .env, so the page warns that a deploy's credentials would be committed.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "envTracking": { "state": "tracked" }
+        }
+      },
+      {
+        "name": "env-cannot-tell",
+        "why": "The agent found a repository whose index it could not read, and says why in a kind.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "envTracking": { "state": "cannotTell", "reason": "splitIndex" }
         }
       }
     ],
@@ -333,6 +387,86 @@
           "root": "/home/user/code/app",
           "directory": "billing",
           "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      },
+      {
+        "name": "no-env-tracking",
+        "why": "An opened pipeline always says whether git tracks its .env.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      },
+      {
+        "name": "unknown-env-tracking-state",
+        "why": "The state is one of the four.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "envTracking": { "state": "ignored" }
+        }
+      },
+      {
+        "name": "unknown-env-tracking-reason",
+        "why": "A reason is one of the listed kinds, never free text such as a path.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "envTracking": {
+            "state": "cannotTell",
+            "reason": "/home/user/code/app/.git"
+          }
         }
       }
     ]

@@ -3,6 +3,7 @@
 // list branches on the kind the agent sent, never on its message.
 
 import type {
+  EnvTrackingReason,
   PipelineLocation,
   PipelineRootReason,
   PipelinesErrorKind,
@@ -77,3 +78,40 @@ export const noRootsWords =
   'No project directory is authorized yet, so there are no pipelines to list. Choose one with the directory picker.';
 
 export const emptyRootWords = 'No pipelines here yet.';
+
+/**
+ * Why the agent could not tell whether git tracks the pipeline's .env
+ * (#73), in words.
+ */
+export const envTrackingReasonWords: Record<EnvTrackingReason, string> = {
+  gitFile:
+    '.git is a file pointing at a worktree or submodule repository, which kpv does not follow',
+  gitLink: '.git is a symbolic link, which kpv does not follow',
+  gitUnreadable: 'the .git directory could not be read',
+  indexLink: "the repository's index is a symbolic link, which is never read",
+  indexNotRegular: "the repository's index is not a regular file",
+  indexUnreadable: "the repository's index could not be read",
+  tooLarge: "the repository's index is larger than 64 MiB, so it was not read",
+  unsupportedVersion:
+    "the repository's index has a format version kpv does not read",
+  splitIndex:
+    'the repository uses a split index, whose entries kpv does not read',
+  sparseIndex:
+    'the repository uses a sparse index, which does not list every file',
+  unknownExtension:
+    "the repository's index has an extension kpv does not understand",
+  checksumMismatch:
+    "the repository's index does not match its checksum, as when it is cut short",
+  corrupt: "the repository's index is not in git's index format",
+};
+
+/** What the page says about a tracked .env, or one it could not check. */
+export const envTrackingWords = {
+  trackedTitle: 'git tracks .env',
+  tracked:
+    "git already tracks this pipeline's .env. Listing .env in .gitignore does not stop git from committing a file it already tracks, so the connection credentials a deploy writes there would be committed.",
+  untrack:
+    'To stop tracking it, run git rm --cached .env in the pipeline directory yourself; kpv never runs git.',
+  cannotTell: (reason: EnvTrackingReason) =>
+    `kpv could not check whether git tracks .env: ${envTrackingReasonWords[reason]}.`,
+};

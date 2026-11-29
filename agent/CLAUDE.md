@@ -26,10 +26,17 @@ These rules are tests that read the non-test source, so breaking one fails
   agent, nor `os` or `path/filepath`; `internal/projectfs`, `internal/pipeline`,
   `internal/codegen` and `internal/channel` do not import it
   (`internal/secrets/source_test.go`)
-- `internal/catalog` imports `internal/projectfs` and `internal/pipeline` and
-  nothing else in the agent, nor `os` or `path/filepath`; `internal/projectfs`,
-  `internal/pipeline`, `internal/codegen`, `internal/secrets` and
-  `internal/channel` do not import it (`internal/catalog/source_test.go`).
+- `internal/gittrack` (#73) imports `internal/projectfs` and nothing else in
+  the agent, nor `os`, `path/filepath`, `os/exec` or `syscall`: it reads a
+  repository's index in process, never running git; `internal/projectfs`,
+  `internal/pipeline`, `internal/secrets`, `internal/codegen` and
+  `internal/channel` do not import it (`internal/gittrack/source_test.go`)
+- `internal/catalog` imports `internal/projectfs`, `internal/pipeline` and
+  `internal/gittrack` (whose answer open and create carry) and nothing else in
+  the agent, nor `os` or `path/filepath`; `internal/projectfs`,
+  `internal/pipeline`, `internal/codegen`, `internal/secrets`,
+  `internal/gittrack` and `internal/channel` do not import it
+  (`internal/catalog/source_test.go`).
   `internal/httpapi` holds a `*catalog.Catalog` and never touches the parsed
   model it carries
 - `internal/connections` imports `internal/projectfs`, `internal/secrets` and

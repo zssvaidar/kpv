@@ -69,14 +69,134 @@ func (j *CreatePipelineRequest) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// Whether git already tracks the pipeline's root .env, where a deploy writes
+// connection credentials (#73). The agent reads the repository's index file
+// itself, never running git, and looks for a .git directory in the pipeline
+// directory, then in the authorized root holding it (the nearest wins), never
+// above the root. reason is present exactly when state is cannotTell.
+type EnvTracking struct {
+	// Reason corresponds to the JSON schema field "reason".
+	Reason *EnvTrackingReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
+
+	// State corresponds to the JSON schema field "state".
+	State EnvTrackingState `json:"state" yaml:"state"`
+}
+
+type EnvTrackingReason string
+
+const EnvTrackingReasonChecksumMismatch EnvTrackingReason = "checksumMismatch"
+const EnvTrackingReasonCorrupt EnvTrackingReason = "corrupt"
+const EnvTrackingReasonGitFile EnvTrackingReason = "gitFile"
+const EnvTrackingReasonGitLink EnvTrackingReason = "gitLink"
+const EnvTrackingReasonGitUnreadable EnvTrackingReason = "gitUnreadable"
+const EnvTrackingReasonIndexLink EnvTrackingReason = "indexLink"
+const EnvTrackingReasonIndexNotRegular EnvTrackingReason = "indexNotRegular"
+const EnvTrackingReasonIndexUnreadable EnvTrackingReason = "indexUnreadable"
+const EnvTrackingReasonSparseIndex EnvTrackingReason = "sparseIndex"
+const EnvTrackingReasonSplitIndex EnvTrackingReason = "splitIndex"
+const EnvTrackingReasonTooLarge EnvTrackingReason = "tooLarge"
+const EnvTrackingReasonUnknownExtension EnvTrackingReason = "unknownExtension"
+const EnvTrackingReasonUnsupportedVersion EnvTrackingReason = "unsupportedVersion"
+
+var enumValues_EnvTrackingReason = []interface{}{
+	"gitFile",
+	"gitLink",
+	"gitUnreadable",
+	"indexLink",
+	"indexNotRegular",
+	"indexUnreadable",
+	"tooLarge",
+	"unsupportedVersion",
+	"splitIndex",
+	"sparseIndex",
+	"unknownExtension",
+	"checksumMismatch",
+	"corrupt",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EnvTrackingReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_EnvTrackingReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_EnvTrackingReason, v)
+	}
+	*j = EnvTrackingReason(v)
+	return nil
+}
+
+type EnvTrackingState string
+
+const EnvTrackingStateCannotTell EnvTrackingState = "cannotTell"
+const EnvTrackingStateNoRepository EnvTrackingState = "noRepository"
+const EnvTrackingStateNotTracked EnvTrackingState = "notTracked"
+const EnvTrackingStateTracked EnvTrackingState = "tracked"
+
+var enumValues_EnvTrackingState = []interface{}{
+	"tracked",
+	"notTracked",
+	"noRepository",
+	"cannotTell",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EnvTrackingState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_EnvTrackingState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_EnvTrackingState, v)
+	}
+	*j = EnvTrackingState(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *EnvTracking) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["state"]; raw != nil && !ok {
+		return fmt.Errorf("field state in EnvTracking: required")
+	}
+	type Plain EnvTracking
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = EnvTracking(plain)
+	return nil
+}
+
 // The answer to GET /api/pipelines/open?root=<root>&directory=<directory>
 // (directory left out for a root that is itself the pipeline), and to a successful
 // POST /api/pipelines: one pipeline as a JSON document, and the SHA-256 of the
 // exact bytes of pipeline.yaml it was read from, which a later save compares
-// (#78).
+// (#78), and whether git tracks the pipeline's root .env (#73).
 type PipelineDocument struct {
 	// Directory corresponds to the JSON schema field "directory".
 	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
+
+	// EnvTracking corresponds to the JSON schema field "envTracking".
+	EnvTracking EnvTracking `json:"envTracking" yaml:"envTracking"`
 
 	// The pipeline, which passed the pipeline schema in the agent. It is a
 	// schema/pipeline.schema.json document, which a $ref cannot reach from here, so
@@ -100,6 +220,9 @@ func (j *PipelineDocument) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
+	}
+	if _, ok := raw["envTracking"]; raw != nil && !ok {
+		return fmt.Errorf("field envTracking in PipelineDocument: required")
 	}
 	if _, ok := raw["pipeline"]; raw != nil && !ok {
 		return fmt.Errorf("field pipeline in PipelineDocument: required")

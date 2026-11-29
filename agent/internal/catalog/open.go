@@ -3,6 +3,7 @@ package catalog
 import (
 	"strings"
 
+	"github.com/zssvaidar/kpv/agent/internal/gittrack"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 )
 
@@ -70,6 +71,10 @@ func (c *Catalog) Open(location Location) (*Document, error) {
 	}
 
 	file, problem, modified, err := readIn(dir)
+	var tracking gittrack.Answer
+	if err == nil && problem == nil {
+		tracking = c.tracking.Check(dir, rootPin.Path(), location.Directory)
+	}
 	if fault := c.rootStatus(location.Root); fault != nil {
 		return nil, fault
 	}
@@ -84,6 +89,7 @@ func (c *Catalog) Open(location Location) (*Document, error) {
 	return &Document{
 		Location: location, Dir: dir.Real(), Modified: modified,
 		Pipeline: file.model, Steps: file.steps, JSON: file.json, SHA256: digest(file.data),
+		EnvTracking: tracking,
 	}, nil
 }
 

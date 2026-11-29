@@ -351,5 +351,25 @@ func documentOf(document *catalog.Document) (PipelineDocument, bool) {
 	return PipelineDocument{
 		Root: document.Root, Directory: directoryOf(document.Directory),
 		Pipeline: PipelineDocumentPipeline(object), Sha256: document.SHA256,
+		EnvTracking: envTrackingOf(string(document.EnvTracking.State), string(document.EnvTracking.Reason)),
 	}, true
+}
+
+// envTrackingOf is the catalog's answer for whether git tracks the
+// pipeline's .env (#73) in the schema's shape: a reason exactly when the
+// state is cannotTell. A state or reason the schema does not list, which the
+// catalog never answers, is cannotTell with gitUnreadable rather than a
+// value the page cannot parse.
+func envTrackingOf(state, reason string) EnvTracking {
+	switch EnvTrackingState(state) {
+	case EnvTrackingStateTracked, EnvTrackingStateNotTracked, EnvTrackingStateNoRepository:
+		return EnvTracking{State: EnvTrackingState(state)}
+	}
+	known := EnvTrackingReasonGitUnreadable
+	for _, value := range enumValues_EnvTrackingReason {
+		if value == reason {
+			known = EnvTrackingReason(reason)
+		}
+	}
+	return EnvTracking{State: EnvTrackingStateCannotTell, Reason: &known}
 }

@@ -159,6 +159,42 @@ export const pipelineRootSchema = z
     'One stored project root and the pipelines in it. An unavailable root has a reason and no pipelines: it is never left out, and never shown with the pipelines it had before.',
   );
 
+export const envTrackingStateSchema = z
+  .enum(['tracked', 'notTracked', 'noRepository', 'cannotTell'])
+  .describe(
+    'tracked: the index holds <pipeline path in the repository>/.env, compared ignoring ASCII case, at any stage, intent-to-add included, even when the file is gone from the disk; .gitignore does not untrack it. notTracked: a repository was found and its index does not hold it, or it has no index yet. noRepository: no .git in the pipeline directory or its root (a repository above the authorized root is not looked for). cannotTell: something was found that could not be read, which reason says.',
+  );
+
+export const envTrackingReasonSchema = z
+  .enum([
+    'gitFile',
+    'gitLink',
+    'gitUnreadable',
+    'indexLink',
+    'indexNotRegular',
+    'indexUnreadable',
+    'tooLarge',
+    'unsupportedVersion',
+    'splitIndex',
+    'sparseIndex',
+    'unknownExtension',
+    'checksumMismatch',
+    'corrupt',
+  ])
+  .describe(
+    "Why the agent could not tell. gitFile: .git is a file (a worktree's or submodule's gitdir: line), not followed. gitLink: .git is a symbolic link, not followed. gitUnreadable: .git could not be looked into. indexLink: the index is a symbolic link. indexNotRegular: the index is a directory or another non-regular file. indexUnreadable: the index could not be read. tooLarge: the index is over the size cap (64 MiB) and was not read. unsupportedVersion: an index version other than 2, 3 or 4. splitIndex: a split index, whose entries are in another file. sparseIndex: a sparse index, whose directories stand for files it does not list. unknownExtension: an extension git requires a reader to understand. checksumMismatch: the trailing checksum does not match, as for a truncated index. corrupt: the index does not have git's index format.",
+  );
+
+export const envTrackingSchema = z
+  .object({
+    state: envTrackingStateSchema,
+    reason: envTrackingReasonSchema.optional(),
+  })
+  .strict()
+  .describe(
+    "Whether git already tracks the pipeline's root .env, where a deploy writes connection credentials (#73). The agent reads the repository's index file itself, never running git, and looks for a .git directory in the pipeline directory, then in the authorized root holding it (the nearest wins), never above the root. reason is present exactly when state is cannotTell.",
+  );
+
 export const pipelineDocumentSchema = z
   .object({
     root: z.string().min(1),
@@ -172,10 +208,11 @@ export const pipelineDocumentSchema = z
       .string()
       .regex(new RegExp('^[0-9a-f]{64}$'))
       .describe('The SHA-256 of the bytes of pipeline.yaml, in lowercase hex.'),
+    envTracking: envTrackingSchema,
   })
   .strict()
   .describe(
-    'The answer to GET /api/pipelines/open?root=<root>&directory=<directory> (directory left out for a root that is itself the pipeline), and to a successful POST /api/pipelines: one pipeline as a JSON document, and the SHA-256 of the exact bytes of pipeline.yaml it was read from, which a later save compares (#78).',
+    "The answer to GET /api/pipelines/open?root=<root>&directory=<directory> (directory left out for a root that is itself the pipeline), and to a successful POST /api/pipelines: one pipeline as a JSON document, and the SHA-256 of the exact bytes of pipeline.yaml it was read from, which a later save compares (#78), and whether git tracks the pipeline's root .env (#73).",
   );
 
 export const createPipelineRequestSchema = z

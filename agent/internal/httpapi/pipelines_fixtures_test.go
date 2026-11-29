@@ -155,6 +155,10 @@ func assertPipelinesPairings(t *testing.T, value any) {
 				}
 			}
 		}
+	case *PipelineDocument:
+		if (typed.EnvTracking.State == EnvTrackingStateCannotTell) != (typed.EnvTracking.Reason != nil) {
+			t.Errorf("envTracking is %s with reason %v", typed.EnvTracking.State, typed.EnvTracking.Reason)
+		}
 	case *PipelinesError:
 		if (typed.Error == PipelinesErrorKindRootUnavailable) != (typed.Reason != nil) {
 			t.Errorf("a %s error has reason %v", typed.Error, typed.Reason)
