@@ -39,6 +39,8 @@ export default tseslint.config(
       '**/dist/**',
       '**/node_modules/**',
       'packages/schema/src/generated/**',
+      // acorn's distributed module, copied in by `pnpm generate` (#39).
+      'agent/internal/tsparser/acorn.mjs',
       // Local tool state, never repo content: Claude Code's settings and agent
       // worktrees (full copies of the repo), Serena's and RTK's project state.
       // Flat config does not read .gitignore, so they are named here (#72).

@@ -17,7 +17,8 @@ import { fileURLToPath } from 'node:url';
 const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 // Everything `pnpm run generate` writes, plus the schema it reads: a diff in
-// any of them means the committed tree and the schema disagree.
+// any of them means the committed tree and the schema disagree. The acorn
+// copy the TypeScript parser embeds (#39) is written by the same script.
 const generatedPaths = [
   'schema/pipeline.schema.json',
   'schema/channel.schema.json',
@@ -48,6 +49,7 @@ const generatedPaths = [
   'agent/internal/parser/parser.schema.json',
   'agent/internal/httpapi/workcopies_models_gen.go',
   'agent/internal/httpapi/workcopy.schema.json',
+  'agent/internal/tsparser/acorn.mjs',
 ];
 
 const git = (...args) =>

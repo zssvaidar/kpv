@@ -1,0 +1,1089 @@
+{
+  "fixtures": [
+    {
+      "name": "module level source and destination",
+      "pattern": "source, destination, coverage",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"shipments\", messages: [{ value: \"x\" }] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "shipments",
+          "text": "await producer.send({ topic: \"shipments\", messages: [{ value: \"x\" }] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "subscribe with one topic",
+      "pattern": "source",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topic: 'orders' })\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topic: 'orders' })"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a statement without await",
+      "pattern": "source, destination",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconsumer.subscribe({ topics: [\"orders\"] });\nproducer.send({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a statement over several lines",
+      "pattern": "destination, ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function run() {\n  await producer.send({\n    topic: \"shipments\",\n    messages: [\n      { key: \"k\", value: JSON.stringify({ a: 1 }) },\n    ],\n  });\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "shipments",
+          "text": "await producer.send({\n    topic: \"shipments\",\n    messages: [\n      { key: \"k\", value: JSON.stringify({ a: 1 }) },\n    ],\n  });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function run() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "Kafka destructured from KafkaJS",
+      "pattern": "import",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst { Kafka } = KafkaJS;\nconst kafka = new Kafka({ kafkaJS: { brokers: [\"b:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\n\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst { Kafka } = KafkaJS;\nconst kafka = new Kafka({ kafkaJS: { brokers: [\"b:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "Kafka destructured under another name",
+      "pattern": "import",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst { Kafka: Client } = KafkaJS;\nconst kafka = new Client({});\nconst producer = kafka.producer();\n\nawait producer.send({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst { Kafka: Client } = KafkaJS;\nconst kafka = new Client({});\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "KafkaJS imported as an alias",
+      "pattern": "import",
+      "source": "import { KafkaJS as Confluent } from \"@confluentinc/kafka-javascript\";\nconst kafka = new Confluent.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\n\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS as Confluent } from \"@confluentinc/kafka-javascript\";\nconst kafka = new Confluent.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "nested in an async function and a loop",
+      "pattern": "nesting, binding",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\n\nexport async function main(): Promise<void> {\n  const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"b:9092\"] } });\n  const consumer = kafka.consumer({ kafkaJS: { groupId: \"g\" } });\n  const producer = kafka.producer();\n  for (let i = 0; i < 3; i++) {\n    if (i > 0) {\n      await consumer.subscribe({ topics: [\"orders\"] });\n    }\n    await producer.send({ topic: \"out\", messages: [] });\n  }\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\n\nexport async function main(): Promise<void> {\n  const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"b:9092\"] } });\n  const consumer = kafka.consumer({ kafkaJS: { groupId: \"g\" } });\n  const producer = kafka.producer();\n  for (let i = 0; i < 3; i++) {\n    if (i > 0) {",
+        "}",
+        "}\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "nested in a function",
+      "pattern": "nesting, binding",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction start() {\n  const kafka = new KafkaJS.Kafka({});\n  const consumer = kafka.consumer({});\n  consumer.subscribe({ topic: \"orders\" });\n}\nstart();\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "consumer.subscribe({ topic: \"orders\" });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction start() {\n  const kafka = new KafkaJS.Kafka({});\n  const consumer = kafka.consumer({});",
+        "}\nstart();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a module-level client used in an arrow function",
+      "pattern": "nesting, binding",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst run = async () => {\n  await consumer.subscribe({ topics: [\"orders\"] });\n  while (true) {\n    await producer.send({ topic: \"out\", messages: [] });\n  }\n};\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst run = async () => {",
+        "while (true) {",
+        "}\n};"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a client declared in a block of the same function",
+      "pattern": "binding",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({});\nasync function f() {\n  {\n    const producer = kafka.producer();\n    await producer.send({ topic: \"out\", messages: [] });\n  }\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({});\nasync function f() {\n  {\n    const producer = kafka.producer();",
+        "}\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "comments and code between stages",
+      "pattern": "coverage",
+      "source": "// The service.\n/* block\n   comment */\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet count = 0;\nawait consumer.subscribe({ topics: [\"orders\"] }); // where orders come from\nconsole.log('subscribed');\n\t\f\nawait producer.send({ topic: \"audit\", messages: [] });await producer.send({ topic: \"shipments\", messages: [] });\n/* trailing */\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "audit",
+          "text": "await producer.send({ topic: \"audit\", messages: [] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "shipments",
+          "text": "await producer.send({ topic: \"shipments\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "// The service.\n/* block\n   comment */\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet count = 0;",
+        "// where orders come from\nconsole.log('subscribed');",
+        "/* trailing */"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a hashbang",
+      "pattern": "coverage",
+      "source": "#!/usr/bin/env node\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "#!/usr/bin/env node\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "the client among other imports and exports",
+      "pattern": "import",
+      "source": "import { readFile } from \"node:fs/promises\";\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nimport kafkajs from \"kafkajs\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nexport const consumer = kafka.consumer({});\n\nawait consumer.subscribe({ topics: [\"orders\"] });\nexport default consumer;\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { readFile } from \"node:fs/promises\";\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nimport kafkajs from \"kafkajs\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nexport const consumer = kafka.consumer({});",
+        "export default consumer;"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "plain JavaScript",
+      "pattern": "typescript",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function handle(message) {\n  const value = message.value.toString();\n  return value;\n}\n\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"out\", messages: [{ value: \"done\" }] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [{ value: \"done\" }] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function handle(message) {\n  const value = message.value.toString();\n  return value;\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "TypeScript of the same shape",
+      "pattern": "typescript",
+      "source": "import type { Message } from \"./types.js\";\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\ninterface Order { id: string; total: number }\ntype Total = Order[\"total\"];\nasync function handle(message: Message): Promise<string> {\n  const value = (message.value as Buffer).toString();\n  return value as string;\n}\n\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"out\", messages: [{ value: \"done\" as string }] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [{ value: \"done\" as string }] });"
+        }
+      ],
+      "regions": [
+        "import type { Message } from \"./types.js\";\nimport { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\ninterface Order { id: string; total: number }\ntype Total = Order[\"total\"];\nasync function handle(message: Message): Promise<string> {\n  const value = (message.value as Buffer).toString();\n  return value as string;\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "type annotations on the clients",
+      "pattern": "typescript",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka: KafkaJS.Kafka = new KafkaJS.Kafka({});\nconst consumer: KafkaJS.Consumer = kafka.consumer({});\nconst producer = kafka.producer() as KafkaJS.Producer;\ndeclare const extra: number;\nlet ready!: boolean;\nfunction generic<T>(x: T): T { return x; }\n\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"out\", messages: [] } satisfies object);\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] } satisfies object);"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka: KafkaJS.Kafka = new KafkaJS.Kafka({});\nconst consumer: KafkaJS.Consumer = kafka.consumer({});\nconst producer = kafka.producer() as KafkaJS.Producer;\ndeclare const extra: number;\nlet ready!: boolean;\nfunction generic<T>(x: T): T { return x; }"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII in a string before a stage",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst greeting = \"zażółć gęślą jaźń\";\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst greeting = \"zażółć gęślą jaźń\";"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII in a comment before a stage",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n// Bestellungen für den Versand — ünïcödé\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n// Bestellungen für den Versand — ünïcödé"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII in a type annotation before a stage",
+      "pattern": "ranges, typescript",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet label: \"заказ\" | \"注文\" = \"заказ\";\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet label: \"заказ\" | \"注文\" = \"заказ\";"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII on the stage's line",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst é = \"ü\"; await consumer.subscribe({ topics: [\"orders\"] }); // ← commandes\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst é = \"ü\";",
+        "// ← commandes"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII inside a stage",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait producer.send({ topic: \"zamowienia\", messages: [{ key: \"zamówienia-ü\", value: \"€\" }] }); // é\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "zamowienia",
+          "text": "await producer.send({ topic: \"zamowienia\", messages: [{ key: \"zamówienia-ü\", value: \"€\" }] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();",
+        "// é"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "an emoji before, on and inside a stage",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n// 🚚 shipping 😀\nconst box: \"📦\" = \"📦\"; await producer.send({ topic: /* 🚚 */ \"ship\", messages: [{ value: \"😀\" }] }); // 🎉\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "ship",
+          "text": "await producer.send({ topic: /* 🚚 */ \"ship\", messages: [{ value: \"😀\" }] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n// 🚚 shipping 😀\nconst box: \"📦\" = \"📦\";",
+        "// 🎉"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "CRLF line endings",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\r\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\r\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\r\nconst producer = kafka.producer();\r\n\r\n// é\r\nawait consumer.subscribe({\r\n  topics: [\"orders\"],\r\n});\r\nawait producer.send({ topic: \"out\", messages: [] });\r\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({\r\n  topics: [\"orders\"],\r\n});"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "await producer.send({ topic: \"out\", messages: [] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\r\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\r\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\r\nconst producer = kafka.producer();\r\n\r\n// é"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a UTF-8 byte-order mark",
+      "pattern": "ranges",
+      "source": "﻿import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "﻿import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a byte-order mark and a stage on line 1",
+      "pattern": "ranges",
+      "source": "﻿import { KafkaJS } from \"@confluentinc/kafka-javascript\"; const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } }); const consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } }); const producer = kafka.producer();  await consumer.subscribe({ topics: [\"orders\"] });",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "﻿import { KafkaJS } from \"@confluentinc/kafka-javascript\"; const kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } }); const consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } }); const producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "tabs and a form feed",
+      "pattern": "ranges",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n\t\fawait consumer.subscribe({ topics: [\"orders\"] });\t\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "await consumer.subscribe({ topics: [\"orders\"] });"
+        }
+      ],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "no client",
+      "pattern": "no stage",
+      "source": "import express from \"express\";\nconst app = express();\napp.listen(3000);\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import express from \"express\";\nconst app = express();\napp.listen(3000);"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "only the import and the clients",
+      "pattern": "no stage",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "an empty file",
+      "pattern": "no stage",
+      "source": "",
+      "status": "parsed",
+      "stages": [],
+      "regions": [],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a whitespace-only file",
+      "pattern": "no stage",
+      "source": " \n\t\r\n\f  \n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "only comments",
+      "pattern": "no stage",
+      "source": "// nothing here\n/* or here */\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": ["// nothing here\n/* or here */"],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a syntax error",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst = ;\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst = ;"
+      ],
+      "warnings": [
+        "Unexpected token `=`. Expected yield, an identifier, [ or { (line 6)"
+      ]
+    },
+    {
+      "name": "a redeclaration acorn refuses",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet a = 1;\nlet a = 2;\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nlet a = 1;\nlet a = 2;"
+      ],
+      "warnings": ["Identifier 'a' has already been declared (line 7)"]
+    },
+    {
+      "name": "JSX",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst view = <div>{consumer}</div>;\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst view = <div>{consumer}</div>;"
+      ],
+      "warnings": ["Expression expected (line 6)"]
+    },
+    {
+      "name": "an enum",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nenum Color { Red, Green }\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nenum Color { Red, Green }\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "TypeScript enum is not supported in strip-only mode (line 6)"
+      ]
+    },
+    {
+      "name": "a namespace",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nnamespace Orders { export const topic = \"orders\"; }\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nnamespace Orders { export const topic = \"orders\"; }"
+      ],
+      "warnings": [
+        "TypeScript namespace declaration is not supported in strip-only mode (line 6)"
+      ]
+    },
+    {
+      "name": "a parameter property",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nclass Service {\n  constructor(private readonly name: string) {}\n}\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nclass Service {\n  constructor(private readonly name: string) {}\n}"
+      ],
+      "warnings": [
+        "TypeScript parameter property is not supported in strip-only mode (line 7)"
+      ]
+    },
+    {
+      "name": "an angle-bracket type assertion",
+      "pattern": "unparseable",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst n = <number>value;\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst n = <number>value;"
+      ],
+      "warnings": [
+        "The angle-bracket syntax for type assertions, `<T>expr`, is not supported in type strip mode. Instead, use the 'as' syntax: `expr as T`. (line 6)"
+      ]
+    },
+    {
+      "name": "nesting deep enough to exhaust the parser",
+      "pattern": "unparseable",
+      "generated": {
+        "repeat": "-",
+        "times": 100000,
+        "suffix": "1;"
+      },
+      "status": "unparseable",
+      "stages": [],
+      "regions": [],
+      "warnings": ["Node could not parse this file ("],
+      "warningsArePrefixes": true
+    },
+    {
+      "name": "kafkajs's own Kafka",
+      "pattern": "near miss",
+      "source": "import { Kafka } from \"kafkajs\";\nconst kafka = new Kafka({ brokers: [\"b:9092\"] });\nconst consumer = kafka.consumer({ groupId: \"g\" });\nconst producer = kafka.producer();\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { Kafka } from \"kafkajs\";\nconst kafka = new Kafka({ brokers: [\"b:9092\"] });\nconst consumer = kafka.consumer({ groupId: \"g\" });\nconst producer = kafka.producer();\nawait consumer.subscribe({ topics: [\"orders\"] });\nawait producer.send({ topic: \"out\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "KafkaJS from kafkajs",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"kafkajs\";\nconst kafka = new KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"kafkajs\";\nconst kafka = new KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a require of the client",
+      "pattern": "near miss",
+      "source": "const { KafkaJS } = require(\"@confluentinc/kafka-javascript\");\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "const { KafkaJS } = require(\"@confluentinc/kafka-javascript\");\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a namespace import of the client",
+      "pattern": "near miss",
+      "source": "import * as Confluent from \"@confluentinc/kafka-javascript\";\nconst kafka = new Confluent.KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import * as Confluent from \"@confluentinc/kafka-javascript\";\nconst kafka = new Confluent.KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a consumer declared with let",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nlet consumer = kafka.consumer({});\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nlet consumer = kafka.consumer({});\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a consumer declared with var",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nvar consumer = kafka.consumer({});\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nvar consumer = kafka.consumer({});\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a Kafka declared with let",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nlet kafka = new KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nlet kafka = new KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a consumer reassigned",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nfunction reset() { consumer = kafka.consumer({}); }\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nfunction reset() { consumer = kafka.consumer({}); }\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a producer bound in another function",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nfunction make() {\n  const producer = kafka.producer();\n}\nasync function send() {\n  await producer.send({ topic: \"out\", messages: [] });\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nfunction make() {\n  const producer = kafka.producer();\n}\nasync function send() {\n  await producer.send({ topic: \"out\", messages: [] });\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a producer bound in an enclosing function",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nfunction outer() {\n  const producer = kafka.producer();\n  return async () => {\n    await producer.send({ topic: \"out\", messages: [] });\n  };\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nfunction outer() {\n  const producer = kafka.producer();\n  return async () => {\n    await producer.send({ topic: \"out\", messages: [] });\n  };\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a consumer shadowed by a parameter",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function f(consumer) {\n  await consumer.subscribe({ topics: [\"orders\"] });\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nasync function f(consumer) {\n  await consumer.subscribe({ topics: [\"orders\"] });\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "KafkaJS shadowed in a function",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction f(KafkaJS) {\n  const kafka = new KafkaJS.Kafka({});\n  const consumer = kafka.consumer({});\n  consumer.subscribe({ topics: [\"orders\"] });\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction f(KafkaJS) {\n  const kafka = new KafkaJS.Kafka({});\n  const consumer = kafka.consumer({});\n  consumer.subscribe({ topics: [\"orders\"] });\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "Kafka destructured inside a function",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction f() {\n  const { Kafka } = KafkaJS;\n  const kafka = new Kafka({});\n  const consumer = kafka.consumer({});\n  consumer.subscribe({ topics: [\"orders\"] });\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nfunction f() {\n  const { Kafka } = KafkaJS;\n  const kafka = new Kafka({});\n  const consumer = kafka.consumer({});\n  consumer.subscribe({ topics: [\"orders\"] });\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a topic held in a variable",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst topic = \"orders\";\nawait consumer.subscribe({ topics: [topic] });\nawait producer.send({ topic, messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst topic = \"orders\";\nawait consumer.subscribe({ topics: [topic] });\nawait producer.send({ topic, messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a topic built by a template",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [`orders`] });\nawait producer.send({ topic: `out-${1}`, messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [`orders`] });\nawait producer.send({ topic: `out-${1}`, messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a concatenated topic",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topic: \"ord\" + \"ers\" });\nawait producer.send({ topic: \"o\" + \"ut\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topic: \"ord\" + \"ers\" });\nawait producer.send({ topic: \"o\" + \"ut\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "two topics in one subscribe",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\", \"returns\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\", \"returns\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a topic pattern",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [/orders-.*/] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [/orders-.*/] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "subscribe with another option",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\"], fromBeginning: true });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.subscribe({ topics: [\"orders\"], fromBeginning: true });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "subscribe on a property",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nclass Service {\n  consumer = kafka.consumer({});\n  async start() {\n    await this.consumer.subscribe({ topics: [\"orders\"] });\n  }\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nclass Service {\n  consumer = kafka.consumer({});\n  async start() {\n    await this.consumer.subscribe({ topics: [\"orders\"] });\n  }\n}"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "send on a property",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst clients = { producer };\nawait clients.producer.send({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst clients = { producer };\nawait clients.producer.send({ topic: \"out\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "the node-rdkafka-style API",
+      "pattern": "near miss",
+      "source": "import { KafkaConsumer, Producer } from \"@confluentinc/kafka-javascript\";\nconst consumer = new KafkaConsumer({ \"group.id\": \"g\" }, {});\nconst producer = new Producer({});\nconsumer.subscribe([\"orders\"]);\nproducer.produce(\"out\", null, Buffer.from(\"x\"));\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaConsumer, Producer } from \"@confluentinc/kafka-javascript\";\nconst consumer = new KafkaConsumer({ \"group.id\": \"g\" }, {});\nconst producer = new Producer({});\nconsumer.subscribe([\"orders\"]);\nproducer.produce(\"out\", null, Buffer.from(\"x\"));"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a call that is not its own statement",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst r = await producer.send({ topic: \"out\", messages: [] });\nconst s = consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst r = await producer.send({ topic: \"out\", messages: [] });\nconst s = consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a consumer that sends",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.send({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer.send({ topic: \"out\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a producer that subscribes",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait producer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait producer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "an optional call",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer?.subscribe({ topics: [\"orders\"] });\nawait producer.send?.({ topic: \"out\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait consumer?.subscribe({ topics: [\"orders\"] });\nawait producer.send?.({ topic: \"out\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a spread in send",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst extra = {};\nawait producer.send({ topic: \"out\", ...extra });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst extra = {};\nawait producer.send({ topic: \"out\", ...extra });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "two topics in send",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait producer.send({ topic: \"out\", topic: \"other\", messages: [] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nawait producer.send({ topic: \"out\", topic: \"other\", messages: [] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a computed key in send",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst key = \"topic\";\nawait producer.send({ [key]: \"x\", topic: \"out\" });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nconst producer = kafka.producer();\n\nconst key = \"topic\";\nawait producer.send({ [key]: \"x\", topic: \"out\" });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "a client from a call that is not consumer",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.admin();\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = new KafkaJS.Kafka({ kafkaJS: { brokers: [\"localhost:9092\"] } });\nconst consumer = kafka.admin();\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    },
+    {
+      "name": "Kafka called without new",
+      "pattern": "near miss",
+      "source": "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import { KafkaJS } from \"@confluentinc/kafka-javascript\";\nconst kafka = KafkaJS.Kafka({});\nconst consumer = kafka.consumer({ kafkaJS: { groupId: \"orders\" } });\nawait consumer.subscribe({ topics: [\"orders\"] });"
+      ],
+      "warnings": [
+        "No @confluentinc/kafka-javascript consumer or producer was recognized."
+      ]
+    }
+  ]
+}

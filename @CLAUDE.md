@@ -57,6 +57,10 @@ Areas
 - `agent/internal/pythonparser/CLAUDE.md` - the Python parser sidecar: its
   embedded script, the `confluent-kafka` patterns it recognizes, the regions
   and ranges it answers (#38)
+- `agent/internal/tsparser/CLAUDE.md` - the TypeScript parser sidecar: its
+  embedded script and generated `acorn` copy, the
+  `@confluentinc/kafka-javascript` patterns it recognizes, the regions and
+  ranges it answers (#39)
 - `agent/internal/mapping/CLAUDE.md` - mapping a parse result onto graph
   blocks: the stage configuration parsers emit, opaque blocks, ids and ranges
 - `agent/internal/prereq/CLAUDE.md` - the prerequisite check: Docker, Compose,
@@ -75,6 +79,8 @@ what `generatedPaths` in `scripts/check-generated.mjs` lists, apart from
 - every `agent/internal/**/*models_gen.go` (`pipelines_models_gen.go`,
   `connections_models_gen.go` and `parser/models_gen.go` included)
 - the `*.schema.json` copies under `agent/internal/`
+- `agent/internal/tsparser/acorn.mjs`, acorn's distributed module at the
+  version the root `package.json` pins, copied by the same script (#39)
 
 `pnpm generate:check` (`scripts/check-generated.mjs`, run by CI) regenerates
 and fails on any diff, which catches both a stale schema and a hand edit. It

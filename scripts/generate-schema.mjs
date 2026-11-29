@@ -40,6 +40,11 @@
 // the raw schema as a module, and Go structs plus a copy of the schema the Go
 // module can embed.
 //
+// One artifact is not from a schema: acorn's dist/acorn.mjs, at the exact
+// version the root package.json pins, is copied to
+// agent/internal/tsparser/acorn.mjs, which the TypeScript parser sidecar
+// (#39) embeds and sends to node ahead of its own script.
+//
 // Generators, pinned so the step is reproducible:
 //   - json-schema-to-typescript  -> TypeScript interfaces  (root devDependency)
 //   - json-schema-to-zod         -> Zod schemas            (root devDependency)
@@ -736,6 +741,32 @@ const generate = async (spec, schema, schemaSource) => {
   written.push(goModels);
 };
 
+/**
+ * acorn's distributed ES module, read from the installed package and checked
+ * to be the exact version the root package.json pins, so a stale install
+ * fails here instead of committing another acorn.
+ */
+const acornCopy = () => {
+  const pinned = JSON.parse(
+    readFileSync(join(repoRoot, 'package.json'), 'utf8'),
+  ).devDependencies.acorn;
+  if (!/^\d+\.\d+\.\d+$/.test(pinned ?? '')) {
+    throw new Error(
+      `package.json must pin acorn at an exact version, not ${pinned}`,
+    );
+  }
+  const source = readFileSync(
+    join(repoRoot, 'node_modules', 'acorn', 'dist', 'acorn.mjs'),
+    'utf8',
+  );
+  if (!source.includes(`\nvar version = "${pinned}";\n`)) {
+    throw new Error(
+      `node_modules holds another acorn than ${pinned}; run pnpm install`,
+    );
+  }
+  return source;
+};
+
 const main = async () => {
   // Everything is read and checked before anything is written, so a schema
   // that fails a check leaves the committed output alone.
@@ -756,10 +787,21 @@ const main = async () => {
   assertTheSourceCopiesMatch(byFile);
   assertTheParserStageTypesMatch(byFile);
   assertTheWorkcopyCopiesMatch(byFile);
+  const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {
     await generate(spec, schema, source);
   }
+
+  const acornTarget = join(
+    repoRoot,
+    'agent',
+    'internal',
+    'tsparser',
+    'acorn.mjs',
+  );
+  writeFileSync(acornTarget, acorn);
+  written.push(acornTarget);
 
   for (const filePath of written) {
     process.stdout.write(`generated ${filePath.slice(repoRoot.length + 1)}\n`);

@@ -21,6 +21,11 @@ const (
 	// the call carrying the source. Its value is not "pythonParser", the
 	// name TestLookupAnswersOnlyTableEntries holds absent.
 	PythonParser Name = "python3Parser"
+	// NodeParser runs #39's TypeScript parser sidecar: node reading an ES
+	// module from stdin, where internal/parser's SidecarScript writes
+	// internal/tsparser's embedded script (acorn, then the sidecar) and then
+	// the call carrying the source.
+	NodeParser Name = "nodeParser"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -34,7 +39,8 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 //
 // #38, #39 and #51 each add their own entries here, as a reviewed edit to
 // this one file, with a Name constant above it. The four #51 entries are
-// internal/prereq's probes; PythonParser is internal/pythonparser's (#38).
+// internal/prereq's probes; PythonParser is internal/pythonparser's (#38),
+// NodeParser internal/tsparser's (#39).
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
 // timeout or stdout cap is not positive.
@@ -48,6 +54,8 @@ var programs = map[Name]Program{
 	NodeVersion: newProgram("node", []string{"--version"}, nil,
 		Limits{Timeout: 3 * time.Second, MaxStdout: 4 << 10}),
 	PythonParser: newProgram("python3", []string{"-I", "-"}, nil,
+		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
+	NodeParser: newProgram("node", []string{"--input-type=module", "-"}, nil,
 		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
 }
 

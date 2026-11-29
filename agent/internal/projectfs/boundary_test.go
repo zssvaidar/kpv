@@ -172,6 +172,7 @@ var processImporters = map[string]string{
 	"internal/parser":       "runs a parser sidecar (#37, #38, #39)",
 	"internal/prereq":       "runs the Docker, Compose, python3 and node probes (#51)",
 	"internal/pythonparser": "looks up the PythonParser entry it hands to parser.SidecarScript (#38)",
+	"internal/tsparser":     "looks up the NodeParser entry it hands to parser.SidecarScript (#39)",
 }
 
 const processPackage = "github.com/zssvaidar/kpv/agent/internal/process"

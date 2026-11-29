@@ -110,6 +110,12 @@ them:
   hands it to `parser.SidecarScript`; the script and the source arrive on
   stdin
 
+  #39 adds `NodeParser` (value `nodeParser`): `node --input-type=module -`
+  (an ES module read from stdin), nothing but `PATH`, 10 s and 8 MiB of
+  stdout, for `internal/tsparser`, the same way. No flag evaluates a string or
+  loads a file (`-e`, `--eval`, `-p`, `--print`, `-r`, `--require`,
+  `--import`)
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:

@@ -2,6 +2,9 @@ node_modules/
 dist/
 pnpm-lock.yaml
 
+# acorn's distributed module, copied in by `pnpm generate` (#39)
+agent/internal/tsparser/acorn.mjs
+
 # Prose owned by the team process, not formatted as code
 _docs/
 @CLAUDE.md
