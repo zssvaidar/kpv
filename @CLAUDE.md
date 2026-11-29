@@ -30,6 +30,10 @@ Areas
   tool's own edits, review, apply, snapshots and restore (#43)
 - `agent/internal/codegen/CLAUDE.md` - generating files into `generated/`, the
   manifest, and the boundary with the user's `src/`
+- `agent/internal/runtimecontract/CLAUDE.md` - the contract the generated
+  Python, TypeScript and Go runtimes share: the `KPV_` variables, exit codes,
+  step semantics, custom code, logging, start commands, Kafka clients, the
+  shared cases and the test broker
 - `agent/internal/secrets/CLAUDE.md` - the secret type, and the merged writes
   of `.env` and `.gitignore` at a pipeline root
 - `agent/internal/gittrack/CLAUDE.md` - whether git tracks a pipeline's

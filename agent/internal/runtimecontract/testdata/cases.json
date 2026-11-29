@@ -1,0 +1,6695 @@
+{
+  "description": "The shared runtime cases of #89. agent/internal/runtimecontract/CLAUDE.md says how a runtime runs them; cases_test.go checks their shape and validates every pipeline.",
+  "defaultEnvironment": {
+    "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+    "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+  },
+  "cases": [
+    {
+      "name": "env-bootstrap-only",
+      "rule": "variables",
+      "description": "Only the two bootstrap variables: both sides are PLAINTEXT.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-bootstrap-list-and-ipv6",
+      "rule": "variables",
+      "description": "Bootstrap servers joined by a comma in the record's order; a bracketed IPv6 entry is valid.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "[::1]:9092,broker-1.example:9093,10.0.0.7:9094",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "[::1]:19092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-every-variable-valid",
+      "rule": "variables",
+      "description": "Every variable of the table set and valid: SASL_SSL with SCRAM-SHA-512 and client TLS on the source, SSL with a CA on the destination. The password never reaches a log line.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "broker:9093",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SASL_SSL",
+        "KPV_SOURCE_SASL_MECHANISM": "SCRAM-SHA-512",
+        "KPV_SOURCE_SASL_USERNAME": "kpv",
+        "KPV_SOURCE_SASL_PASSWORD": "kpv-canary-source-password",
+        "KPV_SOURCE_TLS_CA_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+        "KPV_SOURCE_TLS_CLIENT_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==",
+        "KPV_SOURCE_TLS_CLIENT_KEY": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUd0d2RpMWpZWE5sY3kxd2NtbDJZWFJsTFd0bGVRPT0KLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo=",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "broker:9093",
+        "KPV_DESTINATION_SECURITY_PROTOCOL": "SSL",
+        "KPV_DESTINATION_TLS_CA_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg=="
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-sasl-plaintext-plain",
+      "rule": "variables",
+      "description": "SASL_PLAINTEXT with PLAIN on the destination only; the source stays PLAINTEXT.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+        "KPV_DESTINATION_SASL_MECHANISM": "PLAIN",
+        "KPV_DESTINATION_SASL_USERNAME": "kpv",
+        "KPV_DESTINATION_SASL_PASSWORD": "kpv-canary-destination-password"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-source-bootstrap-missing",
+      "rule": "variables",
+      "description": "No KPV_SOURCE_BOOTSTRAP_SERVERS.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-destination-bootstrap-missing",
+      "rule": "variables",
+      "description": "No KPV_DESTINATION_BOOTSTRAP_SERVERS.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_DESTINATION_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-nothing-set",
+      "rule": "variables",
+      "description": "No variable at all: the first in table order is named.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {},
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-present-but-empty",
+      "rule": "variables",
+      "description": "A variable that is present but empty, even an optional one.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_SECURITY_PROTOCOL": ""
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "empty",
+            "variable": "KPV_DESTINATION_SECURITY_PROTOCOL"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-unknown-protocol",
+      "rule": "variables",
+      "description": "A protocol outside the schema's enum, here in the wrong case.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "sasl_ssl"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_SECURITY_PROTOCOL"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-unknown-mechanism",
+      "rule": "variables",
+      "description": "A mechanism outside the schema's enum.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SASL_SSL",
+        "KPV_SOURCE_SASL_MECHANISM": "GSSAPI",
+        "KPV_SOURCE_SASL_USERNAME": "kpv",
+        "KPV_SOURCE_SASL_PASSWORD": "kpv-canary-source-password"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_SASL_MECHANISM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-sasl-field-with-plaintext",
+      "rule": "variables",
+      "description": "A SASL variable with the protocol absent, which is PLAINTEXT.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SASL_USERNAME": "kpv"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "notAllowed",
+            "variable": "KPV_SOURCE_SASL_USERNAME"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-tls-field-with-sasl-plaintext",
+      "rule": "variables",
+      "description": "A TLS variable with SASL_PLAINTEXT, which has no TLS.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+        "KPV_DESTINATION_SASL_MECHANISM": "PLAIN",
+        "KPV_DESTINATION_SASL_USERNAME": "kpv",
+        "KPV_DESTINATION_SASL_PASSWORD": "kpv-canary-destination-password",
+        "KPV_DESTINATION_TLS_CA_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg=="
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "notAllowed",
+            "variable": "KPV_DESTINATION_TLS_CA_CERTIFICATE"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-sasl-password-missing",
+      "rule": "variables",
+      "description": "SASL_SSL with a mechanism and username but no password.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SASL_SSL",
+        "KPV_SOURCE_SASL_MECHANISM": "PLAIN",
+        "KPV_SOURCE_SASL_USERNAME": "kpv"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_SOURCE_SASL_PASSWORD"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-client-key-without-certificate",
+      "rule": "variables",
+      "description": "A client key with no client certificate.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SSL",
+        "KPV_SOURCE_TLS_CLIENT_KEY": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUd0d2RpMWpZWE5sY3kxd2NtbDJZWFJsTFd0bGVRPT0KLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo="
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_SOURCE_TLS_CLIENT_CERTIFICATE"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-client-certificate-without-key",
+      "rule": "variables",
+      "description": "A client certificate with no client key.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SSL",
+        "KPV_SOURCE_TLS_CLIENT_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg=="
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "missing",
+            "variable": "KPV_SOURCE_TLS_CLIENT_KEY"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-bootstrap-not-host-port",
+      "rule": "variables",
+      "description": "A bootstrap entry with no port.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "broker-1:9092,broker-2",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-bootstrap-empty-entry",
+      "rule": "variables",
+      "description": "A trailing comma leaves an empty entry.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "broker:9092,"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_DESTINATION_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-bootstrap-space",
+      "rule": "variables",
+      "description": "A space after the comma is not part of the format.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "a:9092, b:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-bootstrap-duplicate",
+      "rule": "variables",
+      "description": "The same entry twice, compared ignoring letter case.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "Broker:9092,broker:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-pem-not-base64",
+      "rule": "variables",
+      "description": "A PEM variable holding the PEM text itself rather than its base64.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SSL",
+        "KPV_SOURCE_TLS_CA_CERTIFICATE": "-----BEGIN CERTIFICATE-----"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_TLS_CA_CERTIFICATE"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-pem-unpadded-base64",
+      "rule": "variables",
+      "description": "Base64 with its padding left off.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SSL",
+        "KPV_SOURCE_TLS_CA_CERTIFICATE": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJzekNDQVZtZ0F3SUJBZ0lVYTNCMkxXTmhjMlZ6TFdObGNuUnBabWxqWVhSbAotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg"
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_TLS_CA_CERTIFICATE"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "env-pem-not-a-certificate",
+      "rule": "variables",
+      "description": "Base64 that decodes, but to a private key where a certificate belongs.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SSL",
+        "KPV_SOURCE_TLS_CA_CERTIFICATE": "LS0tLS1CRUdJTiBQUklWQVRFIEtFWS0tLS0tCk1DNENBUUF3QlFZREsyVndCQ0lFSUd0d2RpMWpZWE5sY3kxd2NtbDJZWFJsTFd0bGVRPT0KLS0tLS1FTkQgUFJJVkFURSBLRVktLS0tLQo="
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "invalid",
+            "variable": "KPV_SOURCE_TLS_CA_CERTIFICATE"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "consumer-group-default",
+      "rule": "consumer group",
+      "description": "A source with no consumerGroupId joins kpv-<pipeline id>.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "consumer-group-given",
+      "rule": "consumer group",
+      "description": "A given consumerGroupId is used as written.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders",
+          "consumerGroupId": "team.orders_v2"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "team.orders_v2",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "defaults-overridden",
+      "rule": "defaults",
+      "description": "Every defaulted block field given; the startup line reports the values given, and is written at logLevel warn.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders",
+          "autoOffsetReset": "earliest",
+          "messageFormat": "json"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "acks": "0",
+          "preserveKey": true,
+          "messageFormat": "json"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker",
+          "logLevel": "warn"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k"
+            },
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "earliest",
+            "acks": "0",
+            "logLevel": "warn"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "pass-through-keeps-the-record",
+      "rule": "the message",
+      "description": "No steps: key (binary or absent), value, headers in order with a repeated name, a binary value and no value, and the source timestamp all reach the destination; each partition's offset is committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": {
+            "json": {
+              "id": 1,
+              "name": "café"
+            }
+          },
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "a"
+              }
+            },
+            {
+              "name": "trace",
+              "value": {
+                "text": "b"
+              }
+            },
+            {
+              "name": "bin",
+              "value": {
+                "base64": "AP8Q"
+              }
+            },
+            {
+              "name": "no-value",
+              "value": null
+            }
+          ]
+        },
+        {
+          "partition": 1,
+          "offset": 5,
+          "timestamp": 1767225605000,
+          "key": {
+            "base64": "AAEC/w=="
+          },
+          "value": {
+            "json": [1, "two", null]
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": "just a string"
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k-1"
+            },
+            "value": {
+              "json": {
+                "id": 1,
+                "name": "café"
+              }
+            },
+            "headers": [
+              {
+                "name": "trace",
+                "value": {
+                  "text": "a"
+                }
+              },
+              {
+                "name": "trace",
+                "value": {
+                  "text": "b"
+                }
+              },
+              {
+                "name": "bin",
+                "value": {
+                  "base64": "AP8Q"
+                }
+              },
+              {
+                "name": "no-value",
+                "value": null
+              }
+            ],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": {
+              "base64": "AAEC/w=="
+            },
+            "value": {
+              "json": [1, "two", null]
+            },
+            "headers": [],
+            "timestamp": 1767225605000
+          },
+          {
+            "key": null,
+            "value": {
+              "json": "just a string"
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          },
+          {
+            "partition": 1,
+            "offset": 6
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "preserve-key-false",
+      "rule": "the message",
+      "description": "preserveKey false: the destination record has no key; headers and timestamp are kept.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "preserveKey": false
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "a"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [
+              {
+                "name": "trace",
+                "value": {
+                  "text": "a"
+                }
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "json-value-is-reserialized",
+      "rule": "payload formats",
+      "description": "json: the value is parsed before the first step and serialized after the last, so whitespace and escapes do not survive; the value does.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "text": "{ \"a\" : 1,\n  \"b\" : [ true, null ] }"
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "text": "\"caf\\u00e9\""
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "a": 1,
+                "b": [true, null]
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": null,
+            "value": {
+              "json": "café"
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "json-value-does-not-parse",
+      "rule": "payload formats",
+      "description": "A json value that does not parse fails the source block: the pipeline stops, the message is not committed, nothing after it is read.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": {
+            "text": "kpv-canary-key"
+          },
+          "value": {
+            "text": "{not json"
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": 2
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "a": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 70,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "stepFailure",
+            "blockId": "in",
+            "failure": "invalidPayload",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 1
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 70
+          }
+        ]
+      }
+    },
+    {
+      "name": "text-value-passes-as-a-string",
+      "rule": "payload formats",
+      "description": "text on both blocks: the value is passed as a string and produced byte for byte, an empty value included.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders",
+          "messageFormat": "text"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "messageFormat": "text"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "text": "{not json"
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "text": "héllo, wörld 🙂"
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "text": ""
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "text": "{not json"
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": null,
+            "value": {
+              "text": "héllo, wörld 🙂"
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          },
+          {
+            "key": null,
+            "value": {
+              "text": ""
+            },
+            "headers": [],
+            "timestamp": 1767225602000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 3
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "tombstone-skips-the-steps",
+      "rule": "payload formats",
+      "description": "A record with no value (a tombstone) runs no step and is produced with no value, its key and headers kept; the other record is dropped by the filter.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "nothing",
+            "type": "filter",
+            "configuration": {
+              "expression": "false"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": null,
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "a"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k-1"
+            },
+            "value": null,
+            "headers": [
+              {
+                "name": "trace",
+                "value": {
+                  "text": "a"
+                }
+              }
+            ],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "tombstone-in-text",
+      "rule": "payload formats",
+      "description": "A tombstone in a text pipeline stays a tombstone, not an empty string.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders",
+          "messageFormat": "text"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "messageFormat": "text"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": null,
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k-1"
+            },
+            "value": null,
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter-keep-on-match",
+      "rule": "filter",
+      "description": "keepOnMatch left out is true: a match is kept, the rest dropped and committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "paid",
+            "type": "filter",
+            "configuration": {
+              "expression": "status == 'paid'"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "paid"
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "open"
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "status": "paid"
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter-drop-on-match",
+      "rule": "filter",
+      "description": "keepOnMatch false: a match is dropped, the rest kept.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "paid",
+            "type": "filter",
+            "configuration": {
+              "expression": "status == 'paid'",
+              "keepOnMatch": false
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "paid"
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "open"
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "status": "open"
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "filter-only-true-matches",
+      "rule": "filter",
+      "description": "Only a result of exactly true is a match: the string \"true\", the number 1, null and false are not.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "flagged",
+            "type": "filter",
+            "configuration": {
+              "expression": "flag"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "flag": true
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "flag": "true"
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "flag": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 3,
+          "timestamp": 1767225603000,
+          "key": null,
+          "value": {
+            "json": {
+              "other": true
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 4,
+          "timestamp": 1767225604000,
+          "key": null,
+          "value": {
+            "json": {
+              "flag": false
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "flag": true
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 5
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "transform-merges",
+      "rule": "transform",
+      "description": "dropUnmappedFields left out is false: mapped fields are merged into the payload.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "shape",
+            "type": "transform",
+            "configuration": {
+              "mappings": [
+                {
+                  "targetField": "total",
+                  "expression": "price * quantity"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": "a",
+              "price": 2,
+              "quantity": 3
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": "a",
+                "price": 2,
+                "quantity": 3,
+                "total": 6
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "transform-drops-unmapped",
+      "rule": "transform",
+      "description": "dropUnmappedFields true: only the mapped fields are emitted.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "shape",
+            "type": "transform",
+            "configuration": {
+              "mappings": [
+                {
+                  "targetField": "id",
+                  "expression": "id"
+                },
+                {
+                  "targetField": "total",
+                  "expression": "price * quantity"
+                }
+              ],
+              "dropUnmappedFields": true
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": "a",
+              "price": 2,
+              "quantity": 3
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": "a",
+                "total": 6
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "transform-nested-target",
+      "rule": "transform",
+      "description": "A nested targetField creates the objects on its way and keeps the other members of one that exists.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "shape",
+            "type": "transform",
+            "configuration": {
+              "mappings": [
+                {
+                  "targetField": "customer.name",
+                  "expression": "name"
+                },
+                {
+                  "targetField": "meta.seen",
+                  "expression": "true"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "name": "Ada",
+              "meta": {
+                "source": "web"
+              }
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "name": "Ada",
+                "meta": {
+                  "source": "web",
+                  "seen": true
+                },
+                "customer": {
+                  "name": "Ada"
+                }
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "transform-nested-target-drops-unmapped",
+      "rule": "transform",
+      "description": "A nested targetField with dropUnmappedFields true: only the path's objects and the mapped value.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "shape",
+            "type": "transform",
+            "configuration": {
+              "mappings": [
+                {
+                  "targetField": "customer.name",
+                  "expression": "name"
+                }
+              ],
+              "dropUnmappedFields": true
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "name": "Ada",
+              "meta": {
+                "source": "web"
+              }
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "customer": {
+                  "name": "Ada"
+                }
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "transform-reads-the-input",
+      "rule": "transform",
+      "description": "Every mapping's expression reads the payload as it entered the step, so two mappings can swap fields.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "shape",
+            "type": "transform",
+            "configuration": {
+              "mappings": [
+                {
+                  "targetField": "a",
+                  "expression": "b"
+                },
+                {
+                  "targetField": "b",
+                  "expression": "a"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": 1,
+              "b": 2
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "a": 2,
+                "b": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-required-drop",
+      "rule": "validate",
+      "description": "required left out is true: a message without the field is invalid, and onInvalid drop drops it and commits it.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "id"
+                }
+              ],
+              "onInvalid": "drop"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "other": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-not-required",
+      "rule": "validate",
+      "description": "required false: an absent field is valid; a present one is still checked against fieldType.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "note",
+                  "required": false,
+                  "fieldType": "string"
+                }
+              ],
+              "onInvalid": "drop"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {}
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "note": "x"
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "note": 5
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {}
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "note": "x"
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 3
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-field-types",
+      "rule": "validate",
+      "description": "Every fieldType, each matched and each failed once: an integer is a number, an array is not an object, an object is not an array.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "s",
+                  "fieldType": "string"
+                },
+                {
+                  "field": "n",
+                  "fieldType": "number"
+                },
+                {
+                  "field": "b",
+                  "fieldType": "boolean"
+                },
+                {
+                  "field": "o",
+                  "fieldType": "object"
+                },
+                {
+                  "field": "a",
+                  "fieldType": "array"
+                }
+              ],
+              "onInvalid": "drop"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": 1.5,
+              "b": false,
+              "o": {},
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": 2,
+              "b": false,
+              "o": {},
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": 1,
+              "n": 1.5,
+              "b": false,
+              "o": {},
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 3,
+          "timestamp": 1767225603000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": "1",
+              "b": false,
+              "o": {},
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 4,
+          "timestamp": 1767225604000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": 1.5,
+              "b": "false",
+              "o": {},
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 5,
+          "timestamp": 1767225605000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": 1.5,
+              "b": false,
+              "o": [],
+              "a": []
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 6,
+          "timestamp": 1767225606000,
+          "key": null,
+          "value": {
+            "json": {
+              "s": "x",
+              "n": 1.5,
+              "b": false,
+              "o": {},
+              "a": {}
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "s": "x",
+                "n": 1.5,
+                "b": false,
+                "o": {},
+                "a": []
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "s": "x",
+                "n": 2,
+                "b": false,
+                "o": {},
+                "a": []
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 7
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-null-field",
+      "rule": "validate",
+      "description": "A field holding null is present, so it satisfies required; null has no fieldType, so it fails any.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "a"
+                },
+                {
+                  "field": "b",
+                  "required": false,
+                  "fieldType": "string"
+                }
+              ],
+              "onInvalid": "drop"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": null
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "a": null,
+              "b": null
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "b": "x"
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "a": null
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 3
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-dead-letter",
+      "rule": "validate",
+      "description": "onInvalid deadLetter: the invalid message, as it entered the step and with its key whatever preserveKey says, goes to deadLetterTopic with two headers added, and is committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "preserveKey": false
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "customer.id",
+                  "fieldType": "number"
+                }
+              ],
+              "onInvalid": "deadLetter",
+              "deadLetterTopic": "orders-invalid"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k-0"
+          },
+          "value": {
+            "json": {
+              "customer": {
+                "id": 7
+              }
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": {
+            "json": {
+              "customer": {}
+            }
+          },
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "t-1"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "customer": {
+                  "id": 7
+                }
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [
+          {
+            "topic": "orders-invalid",
+            "key": {
+              "text": "k-1"
+            },
+            "value": {
+              "json": {
+                "customer": {}
+              }
+            },
+            "headers": [
+              {
+                "name": "trace",
+                "value": {
+                  "text": "t-1"
+                }
+              },
+              {
+                "name": "kpv-dead-letter-step",
+                "value": {
+                  "text": "check"
+                }
+              },
+              {
+                "name": "kpv-dead-letter-field",
+                "value": {
+                  "text": "customer.id"
+                }
+              }
+            ],
+            "timestamp": 1767225601000
+          }
+        ],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "warn",
+            "event": "deadLettered",
+            "pipelineId": "orders",
+            "blockId": "check",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 1,
+            "deadLetterTopic": "orders-invalid"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "validate-fail",
+      "rule": "validate",
+      "description": "onInvalid fail stops the pipeline on the invalid message, which is not committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "id",
+                  "fieldType": "number"
+                }
+              ],
+              "onInvalid": "fail"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": {
+            "text": "kpv-canary-key"
+          },
+          "value": {
+            "json": {
+              "id": "one"
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 70,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "stepFailure",
+            "blockId": "check",
+            "failure": "validationFailed",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 1
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 70
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-changes-the-message",
+      "rule": "custom code",
+      "description": "The entrypoint gets the message, changes its value and headers in place and returns it.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    message.value[\"enriched\"] = True\n    message.headers.append((\"x-enriched\", b\"1\"))\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message {\n  (message.value as Record<string, unknown>).enriched = true;\n  message.headers.push({ name: \"x-enriched\", value: new TextEncoder().encode(\"1\") });\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tm.Value.(map[string]any)[\"enriched\"] = true\n\tm.Headers = append(m.Headers, kpv.Header{Name: \"x-enriched\", Value: []byte(\"1\")})\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k-1"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "t"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "k-1"
+            },
+            "value": {
+              "json": {
+                "id": 1,
+                "enriched": true
+              }
+            },
+            "headers": [
+              {
+                "name": "trace",
+                "value": {
+                  "text": "t"
+                }
+              },
+              {
+                "name": "x-enriched",
+                "value": {
+                  "text": "1"
+                }
+              }
+            ],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-returns-nothing",
+      "rule": "custom code",
+      "description": "Returning nothing drops the message, which is committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    if message.value[\"id\"] == 2:\n        return None\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message | undefined {\n  if ((message.value as { id: number }).id === 2) {\n    return undefined;\n  }\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tif m.Value.(map[string]any)[\"id\"] == float64(2) {\n\t\treturn nil, nil\n\t}\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 2
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-raises",
+      "rule": "custom code",
+      "description": "An entrypoint that raises, throws or returns an error stops the pipeline: one line names the step and the kind, never the error's text, and no line holds the passwords, the key, the value or the header value.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "environment": {
+        "KPV_SOURCE_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_SOURCE_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+        "KPV_SOURCE_SASL_MECHANISM": "SCRAM-SHA-512",
+        "KPV_SOURCE_SASL_USERNAME": "kpv",
+        "KPV_SOURCE_SASL_PASSWORD": "kpv-canary-source-password",
+        "KPV_DESTINATION_BOOTSTRAP_SERVERS": "localhost:9092",
+        "KPV_DESTINATION_SECURITY_PROTOCOL": "SASL_PLAINTEXT",
+        "KPV_DESTINATION_SASL_MECHANISM": "SCRAM-SHA-256",
+        "KPV_DESTINATION_SASL_USERNAME": "kpv",
+        "KPV_DESTINATION_SASL_PASSWORD": "kpv-canary-destination-password"
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    raise ValueError(\"refused \" + message.value[\"secret\"])\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message {\n  throw new Error(\"refused \" + (message.value as { secret: string }).secret);\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\"fmt\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\treturn nil, fmt.Errorf(\"refused %v\", m.Value.(map[string]any)[\"secret\"])\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "kpv-canary-key"
+          },
+          "value": {
+            "json": {
+              "secret": "kpv-canary-value"
+            }
+          },
+          "headers": [
+            {
+              "name": "h",
+              "value": {
+                "text": "kpv-canary-header"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 70,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "stepFailure",
+            "blockId": "enrich",
+            "failure": "raised",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 0
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 70
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-timeout",
+      "rule": "custom code",
+      "description": "An entrypoint still running after timeoutMs stops the pipeline without waiting for it.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich",
+              "timeoutMs": 200
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "import time\n\n\ndef Enrich(message):\n    time.sleep(5)\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport async function Enrich(message: Message): Promise<Message> {\n  await new Promise((resolve) => setTimeout(resolve, 5000));\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\"time\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\ttime.Sleep(5 * time.Second)\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 70,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "stepFailure",
+            "blockId": "enrich",
+            "failure": "timeout",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 0
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 70
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-entrypoint-not-symbol",
+      "rule": "custom code",
+      "description": "The runtime calls configuration.entrypoint; customCode.symbol is where an editor opens the file and is never called.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Process"
+            },
+            "customCode": {
+              "path": "src/steps.py",
+              "symbol": "Helper"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Helper(message):\n    raise RuntimeError(\"the symbol is never called\")\n\n\ndef Process(message):\n    message.value[\"by\"] = \"Process\"\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Helper(message: Message): Message {\n  throw new Error(\"the symbol is never called\");\n}\n\nexport function Process(message: Message): Message {\n  (message.value as Record<string, unknown>).by = \"Process\";\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\"errors\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Helper(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\treturn nil, errors.New(\"the symbol is never called\")\n}\n\nfunc Process(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tm.Value.(map[string]any)[\"by\"] = \"Process\"\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1,
+                "by": "Process"
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-key-survives-preserve-key-false",
+      "rule": "custom code",
+      "description": "preserveKey false drops the source key, not a key custom code set.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "preserveKey": false
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    if message.value[\"rekey\"]:\n        message.key = b\"new\"\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message {\n  if ((message.value as { rekey: boolean }).rekey) {\n    message.key = new TextEncoder().encode(\"new\");\n  }\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tif m.Value.(map[string]any)[\"rekey\"] == true {\n\t\tm.Key = []byte(\"new\")\n\t}\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "old"
+          },
+          "value": {
+            "json": {
+              "rekey": true
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": {
+            "text": "old"
+          },
+          "value": {
+            "json": {
+              "rekey": false
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": {
+              "text": "new"
+            },
+            "value": {
+              "json": {
+                "rekey": true
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          },
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "rekey": false
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-replaces-headers-and-timestamp",
+      "rule": "custom code",
+      "description": "Headers and timestamp custom code replaced are the ones produced.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    message.headers = [(\"only\", b\"1\")]\n    message.timestamp = 1700000000000\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message {\n  message.headers = [{ name: \"only\", value: new TextEncoder().encode(\"1\") }];\n  message.timestamp = 1700000000000;\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\"time\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tm.Headers = []kpv.Header{{Name: \"only\", Value: []byte(\"1\")}}\n\tm.Timestamp = time.UnixMilli(1700000000000)\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": [
+            {
+              "name": "trace",
+              "value": {
+                "text": "t"
+              }
+            },
+            {
+              "name": "trace",
+              "value": {
+                "text": "u"
+              }
+            }
+          ]
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [
+              {
+                "name": "only",
+                "value": {
+                  "text": "1"
+                }
+              }
+            ],
+            "timestamp": 1700000000000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-invalid-result",
+      "rule": "custom code",
+      "description": "A returned message the destination cannot take (a number as a text value) fails the step that returned it.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders",
+          "messageFormat": "text"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out",
+          "messageFormat": "text"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def Enrich(message):\n    message.value = 42\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function Enrich(message: Message): Message {\n  message.value = 42;\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        },
+        "go": {
+          "src/steps.go": "package src\n\nimport (\n\t\"context\"\n\t\n\t\"kpv.local/runtime/kpv\"\n)\n\nfunc Enrich(ctx context.Context, m *kpv.Message) (*kpv.Message, error) {\n\tm.Value = 42\n\treturn m, nil\n}\n",
+          "go.mod": "module kpv.local/user\n\ngo 1.27.3\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "text": "hello"
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 70,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "stepFailure",
+            "blockId": "enrich",
+            "failure": "invalidResult",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 0
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 70
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-reference-on-a-filter",
+      "rule": "custom code",
+      "description": "A customCode reference on a filter, transform or validate step is not loaded or called: the step runs from its configuration, even with no such file.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "all",
+            "type": "filter",
+            "configuration": {
+              "expression": "true"
+            },
+            "customCode": {
+              "path": "src/never_written.py",
+              "symbol": "keep"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {},
+        "typescript": {},
+        "go": {}
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-file-missing",
+      "rule": "custom code",
+      "description": "A custom-code step whose file is not there is a configuration error naming the step, before any variable is read. Go cannot build without the file, so the Go runtime is held by its build instead.",
+      "languages": ["python", "typescript"],
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/absent.py"
+            }
+          }
+        ]
+      },
+      "environment": {},
+      "files": {
+        "python": {},
+        "typescript": {
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "customCodeMissing",
+            "blockId": "enrich"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "custom-code-entrypoint-missing",
+      "rule": "custom code",
+      "description": "A file with no function named entrypoint (names are case-sensitive) is a configuration error naming the step. Go is held by its build.",
+      "languages": ["python", "typescript"],
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.py"
+            }
+          }
+        ]
+      },
+      "files": {
+        "python": {
+          "src/steps.py": "def enrich(message):\n    return message\n"
+        },
+        "typescript": {
+          "src/steps.ts": "import type { Message } from \"../generated/kpv.ts\";\n\nexport function enrich(message: Message): Message {\n  return message;\n}\n",
+          "package.json": "{ \"type\": \"module\", \"private\": true }\n"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": {
+            "text": "k"
+          },
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 78,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "configurationError",
+            "failure": "entrypointMissing",
+            "blockId": "enrich"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 78
+          }
+        ]
+      }
+    },
+    {
+      "name": "produce-refused",
+      "rule": "failure",
+      "description": "A produce the broker refuses stops the pipeline; the message is not committed.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        }
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 1
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 2
+            }
+          },
+          "headers": [],
+          "produceRefused": true
+        },
+        {
+          "partition": 0,
+          "offset": 2,
+          "timestamp": 1767225602000,
+          "key": null,
+          "value": {
+            "json": {
+              "id": 3
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "id": 1
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225600000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 1
+          }
+        ],
+        "exitCode": 69,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "kafkaFailure",
+            "blockId": "out",
+            "failure": "produceRefused",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 1
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 69
+          }
+        ]
+      }
+    },
+    {
+      "name": "dead-letter-refused",
+      "rule": "failure",
+      "description": "A dead letter the broker refuses is a Kafka client failure named by the validate step.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "id"
+                }
+              ],
+              "onInvalid": "deadLetter",
+              "deadLetterTopic": "orders-invalid"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {}
+          },
+          "headers": [],
+          "produceRefused": true
+        }
+      ],
+      "expect": {
+        "destination": [],
+        "deadLetters": [],
+        "commits": [],
+        "exitCode": 69,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "info"
+          },
+          {
+            "pipelineId": "orders",
+            "level": "error",
+            "event": "kafkaFailure",
+            "blockId": "check",
+            "failure": "produceRefused",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 0
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 69
+          }
+        ]
+      }
+    },
+    {
+      "name": "log-level-debug",
+      "rule": "logging",
+      "description": "At logLevel debug a drop and a produce each write a line, naming the block and the source record, never its contents.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker",
+          "logLevel": "debug"
+        },
+        "processingSteps": [
+          {
+            "id": "paid",
+            "type": "filter",
+            "configuration": {
+              "expression": "status == 'paid'"
+            }
+          }
+        ]
+      },
+      "input": [
+        {
+          "partition": 0,
+          "offset": 0,
+          "timestamp": 1767225600000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "open"
+            }
+          },
+          "headers": []
+        },
+        {
+          "partition": 0,
+          "offset": 1,
+          "timestamp": 1767225601000,
+          "key": null,
+          "value": {
+            "json": {
+              "status": "paid"
+            }
+          },
+          "headers": []
+        }
+      ],
+      "expect": {
+        "destination": [
+          {
+            "key": null,
+            "value": {
+              "json": {
+                "status": "paid"
+              }
+            },
+            "headers": [],
+            "timestamp": 1767225601000
+          }
+        ],
+        "deadLetters": [],
+        "commits": [
+          {
+            "partition": 0,
+            "offset": 2
+          }
+        ],
+        "exitCode": 0,
+        "logs": [
+          {
+            "level": "info",
+            "event": "startup",
+            "pipelineId": "orders",
+            "sourceBlockId": "in",
+            "sourceTopic": "orders",
+            "destinationBlockId": "out",
+            "destinationTopic": "orders-out",
+            "consumerGroup": "kpv-orders",
+            "autoOffsetReset": "latest",
+            "acks": "all",
+            "logLevel": "debug"
+          },
+          {
+            "level": "debug",
+            "event": "dropped",
+            "pipelineId": "orders",
+            "blockId": "paid",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 0
+          },
+          {
+            "level": "debug",
+            "event": "produced",
+            "pipelineId": "orders",
+            "topic": "orders",
+            "partition": 0,
+            "offset": 1
+          },
+          {
+            "level": "info",
+            "event": "stopping",
+            "pipelineId": "orders",
+            "signal": "SIGTERM"
+          },
+          {
+            "level": "info",
+            "event": "stopped",
+            "pipelineId": "orders",
+            "exitCode": 0
+          }
+        ]
+      }
+    }
+  ],
+  "generationRefusals": [
+    {
+      "name": "refuse-custom-code-step-without-reference",
+      "description": "A custom-code step with no customCode.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-path-under-generated",
+      "description": "A customCode.path whose first segment is generated.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "generated/steps.py"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-path-under-generated-any-case",
+      "description": "The first segment compared ignoring case.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "GeneRated/steps.py"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-path-pipeline-yaml",
+      "description": "A customCode.path that is pipeline.yaml, ignoring case.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "Pipeline.YAML"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-extension-other",
+      "description": "An extension that is not the pipeline language's.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.js"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-extension-case",
+      "description": "The extension is compared exactly.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "Enrich"
+            },
+            "customCode": {
+              "path": "src/steps.PY"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    },
+    {
+      "name": "refuse-reference-on-a-filter-under-generated",
+      "description": "The path rules hold for the customCode of every step type, not only custom-code steps.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "paid",
+            "type": "filter",
+            "configuration": {
+              "expression": "true"
+            },
+            "customCode": {
+              "path": "generated/filter.py"
+            }
+          }
+        ]
+      },
+      "stepId": "paid"
+    },
+    {
+      "name": "refuse-dead-letter-without-topic",
+      "description": "onInvalid deadLetter with no deadLetterTopic, which the schema allows.",
+      "pipeline": {
+        "id": "orders",
+        "language": "python",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "check",
+            "type": "validate",
+            "configuration": {
+              "rules": [
+                {
+                  "field": "id"
+                }
+              ],
+              "onInvalid": "deadLetter"
+            }
+          }
+        ]
+      },
+      "stepId": "check"
+    },
+    {
+      "name": "refuse-go-entrypoint-not-exported",
+      "description": "Go only: an entrypoint that does not start with an upper-case letter cannot be called from the generated package.",
+      "languages": ["go"],
+      "pipeline": {
+        "id": "orders",
+        "language": "go",
+        "source": {
+          "id": "in",
+          "type": "kafkaSource",
+          "topic": "orders"
+        },
+        "destination": {
+          "id": "out",
+          "type": "kafkaDestination",
+          "topic": "orders-out"
+        },
+        "runtimeConfiguration": {
+          "networkMode": "docker"
+        },
+        "processingSteps": [
+          {
+            "id": "enrich",
+            "type": "customCode",
+            "configuration": {
+              "entrypoint": "enrich"
+            },
+            "customCode": {
+              "path": "src/steps.go"
+            }
+          }
+        ]
+      },
+      "stepId": "enrich"
+    }
+  ],
+  "partitioning": [
+    {
+      "key": {
+        "text": "21"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "21"
+      },
+      "partitions": 7,
+      "partition": 3
+    },
+    {
+      "key": {
+        "text": "foobar"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "foobar"
+      },
+      "partitions": 7,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "a-little-bit-long-string"
+      },
+      "partitions": 3,
+      "partition": 2
+    },
+    {
+      "key": {
+        "text": "a-little-bit-long-string"
+      },
+      "partitions": 7,
+      "partition": 1
+    },
+    {
+      "key": {
+        "text": "a-little-bit-longer-string"
+      },
+      "partitions": 3,
+      "partition": 2
+    },
+    {
+      "key": {
+        "text": "a-little-bit-longer-string"
+      },
+      "partitions": 7,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8"
+      },
+      "partitions": 3,
+      "partition": 2
+    },
+    {
+      "key": {
+        "text": "lkjh234lh9fiuh90y23oiuhsafujhadof229phr9h19h89h8"
+      },
+      "partitions": 7,
+      "partition": 3
+    },
+    {
+      "key": {
+        "text": "abc"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "abc"
+      },
+      "partitions": 7,
+      "partition": 4
+    },
+    {
+      "key": {
+        "text": "order-1"
+      },
+      "partitions": 3,
+      "partition": 1
+    },
+    {
+      "key": {
+        "text": "order-1"
+      },
+      "partitions": 7,
+      "partition": 4
+    },
+    {
+      "key": {
+        "text": "order-2"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "order-2"
+      },
+      "partitions": 7,
+      "partition": 1
+    },
+    {
+      "key": {
+        "text": "order-3"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "order-3"
+      },
+      "partitions": 7,
+      "partition": 4
+    },
+    {
+      "key": {
+        "text": "é"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "é"
+      },
+      "partitions": 7,
+      "partition": 4
+    },
+    {
+      "key": {
+        "text": "🙂"
+      },
+      "partitions": 3,
+      "partition": 0
+    },
+    {
+      "key": {
+        "text": "🙂"
+      },
+      "partitions": 7,
+      "partition": 4
+    },
+    {
+      "key": {
+        "base64": "AAEC/w=="
+      },
+      "partitions": 7,
+      "partition": 6
+    }
+  ]
+}

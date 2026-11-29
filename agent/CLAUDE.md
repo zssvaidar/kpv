@@ -54,6 +54,11 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)
+- `internal/runtimecontract` (#89) imports nothing from the agent and only
+  the standard library, and no file, process or network package
+  (`internal/runtimecontract/source_test.go`): it is the leaf every generator
+  (#17-#20) and #68's mapping take the `KPV_` variable names and exit codes
+  from, so any package may import it
 - `internal/projectfs` and `internal/pipeline` import no other agent package.
   No test holds this; it is true today (`go list -f '{{.Imports}}' ./...`)
 - `internal/process` imports no other agent package

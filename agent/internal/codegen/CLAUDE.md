@@ -8,8 +8,9 @@ model; nothing in the running agent calls it yet (the first caller is deploy,
 - a `Generator` is a pure function: `*pipeline.Pipeline` in, `[]File` (paths
   relative to `generated/`, bytes) out. It never touches the filesystem; `Run`
   decides whether each path may be written, so the boundary does not depend on
-  a generator behaving. The real generators are #17-#19; the tests use a fake
-  single-file one (`fake` in `helpers_test.go`)
+  a generator behaving. The real generators are #17-#19, which follow the runtime
+  contract in `internal/runtimecontract/CLAUDE.md` (#89), refusals included;
+  the tests use a fake single-file one (`fake` in `helpers_test.go`)
 - `Run(ctx, dir, model, generators...)` takes the pipeline directory as a
   `projectfs.Path`; it does not decide where a pipeline lives (#48). Only
   `dir/generated/` is ever created, changed or removed. Every test compares the
