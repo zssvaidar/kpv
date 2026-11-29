@@ -44,6 +44,9 @@ Areas
 - `agent/internal/manifests/CLAUDE.md` - which dependency manifests a
   directory holds, the names they declare, and the recognized Kafka client
   table (#22)
+- `agent/internal/detect/CLAUDE.md` - the languages a project directory
+  holds and its ranked candidate entry points: the walk, its exclusions and
+  limits, the import markers and the ranking (#41)
 - `agent/internal/httpapi/CLAUDE.md` - the local HTTP API: token, origin,
   routes
 - `agent/internal/channel/CLAUDE.md` - the WebSocket push channel

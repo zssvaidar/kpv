@@ -36,7 +36,13 @@ These rules are tests that read the non-test source, so breaking one fails
   `internal/process`, and logs nothing; `internal/projectfs`,
   `internal/pipeline`, `internal/codegen` and `internal/channel` do not
   import it (`internal/manifests/source_test.go`): no route serves its report
-  until #41 and #96
+  until #96
+- `internal/detect` (#41) imports `internal/projectfs` and
+  `internal/manifests` and nothing else in the agent, nor `os`,
+  `path/filepath`, `os/exec`, `syscall` or `internal/process`, and logs
+  nothing; `internal/projectfs`, `internal/manifests`, `internal/pipeline`,
+  `internal/codegen`, `internal/channel` and `internal/httpapi` do not import
+  it (`internal/detect/source_test.go`): no route serves its report until #96
 - `internal/catalog` imports `internal/projectfs`, `internal/pipeline`,
   `internal/gittrack` (whose answer open and create carry) and
   `internal/secrets` (create writes the `.gitignore` block after
