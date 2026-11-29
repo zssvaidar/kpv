@@ -74,13 +74,23 @@ Open and create (`open.go`, `create.go`)
   (`0644`). The id is `deriveID` of the name, then `-2`, `-3`... for an id a
   name in the root or any listed pipeline (ignoring case) has. Creates are
   serialized by a mutex
+- after `pipeline.yaml`, and before the `EnvTracking` check, `Create` writes
+  `internal/secrets`' `.gitignore` block (`.env`, `..env.tmp-*`) into the new
+  directory with `(*secrets.Files).WriteGitignore`, handed `pin.Path().Real()`
+  (#74), so a `.env` written there by hand is ignored by git from the start.
+  The `Files` is built in `New` with `secrets.New(guard, logger)`; `secrets`
+  is reached only through `WriteGitignore`. A refused or failed write does not
+  fail the create and leaves the directory and `pipeline.yaml` in place: it is
+  logged as one line `a pipeline's .gitignore was not written` with the first
+  problem's kind only. Open and the list never write it. Tests:
+  `gitignore_test.go` (real git, hook `beforeGitignore`)
 - after a failure past the `Mkdir`, the directory is removed only when it is
   empty and the same inode as the pin (`sameFile`, by reflection on
   `Sys()`, because `os` may not be imported); `DirectoryLeftBehind` says which
 - errors are `*Error`, a kind plus the document's problems, never a path or
   an underlying error's text; logs carry kinds and counts
 - tests reach inside an operation through `Catalog.hook` (`afterMkdir`,
-  `beforeWrite`, `scanning`, `beforePin`, `midSourceWrite`,
+  `beforeWrite`, `beforeGitignore`, `scanning`, `beforePin`, `midSourceWrite`,
   `beforeSourcePin`); every test uses a scratch home and roots store
 
 Source files (`source.go`, #87)

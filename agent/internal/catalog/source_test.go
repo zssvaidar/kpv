@@ -49,10 +49,11 @@ func imports(t *testing.T, directory string) map[string]bool {
 	return out
 }
 
-func TestThisPackageImportsOnlyProjectfsPipelineAndGittrackFromTheAgent(t *testing.T) {
+func TestThisPackageImportsOnlyProjectfsPipelineGittrackAndSecretsFromTheAgent(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{
 		module + "/internal/projectfs": true, module + "/internal/pipeline": true, module + "/internal/gittrack": true,
+		module + "/internal/secrets": true,
 	}
 	found := imports(t, ".")
 	for path := range found {

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"reflect"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
 )
 
 // dirMode is the mode of a pipeline directory Create makes.
@@ -66,6 +68,11 @@ func (r CreateRequest) model(id string) *pipeline.Pipeline {
 // on. The new directory is pinned and pipeline.yaml written in it by its
 // single name with Path.WriteAtomically (0644). A directory replaced between
 // the Mkdir and the pin is refused KindChanged and nothing is written.
+//
+// After pipeline.yaml, the directory gets internal/secrets' .gitignore block
+// (#74), so a .env written there by hand is ignored by git from the start. A
+// refused or failed .gitignore write does not fail the create: it is logged
+// with its kind and the pipeline is answered as written.
 //
 // If anything fails after the Mkdir, the directory is removed only when it is
 // shown to be still the empty directory this create made, and the error's
@@ -186,11 +193,32 @@ func (c *Catalog) fill(request CreateRequest, root projectfs.Path, id string, cl
 	if err != nil {
 		return nil, &Error{Kind: KindIO}
 	}
+	if c.hook.beforeGitignore != nil {
+		c.hook.beforeGitignore(id)
+	}
+	c.writeGitignore(pin.Path().Real())
 	return &Document{
 		Location: Location{Root: request.Root, Directory: id}, Dir: pin.Path().Real(),
 		Pipeline: model, Steps: steps, JSON: encoded, SHA256: digest(data),
 		EnvTracking: c.tracking.Check(pin.Path(), root, id),
 	}, nil
+}
+
+// writeGitignore writes the .gitignore block into the new pipeline directory
+// dir, its real path. The directory was made by this create, so nothing else
+// holds its lock and no deadline is needed. A refusal is logged with its kind
+// only, never a path or a line, and does not fail the create.
+func (c *Catalog) writeGitignore(dir string) {
+	_, err := c.secrets.WriteGitignore(context.Background(), dir)
+	if err == nil {
+		return
+	}
+	kind := string(secrets.KindRefused)
+	var refused *secrets.Error
+	if errors.As(err, &refused) && len(refused.Problems) > 0 {
+		kind = string(refused.Problems[0].Kind)
+	}
+	c.logger.Warn("a pipeline's .gitignore was not written", "kind", kind)
 }
 
 // removeIfOwn removes the directory named id in root only when it is still

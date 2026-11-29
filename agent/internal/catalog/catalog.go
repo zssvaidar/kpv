@@ -29,6 +29,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/gittrack"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
 )
 
 // FileName is the name of the file that makes a directory a pipeline.
@@ -176,6 +177,9 @@ type hooks struct {
 	// beforeWrite is called right before Create writes pipeline.yaml in the
 	// pinned directory.
 	beforeWrite func(name string)
+	// beforeGitignore is called with the new directory's name after Create
+	// wrote pipeline.yaml and right before it writes the .gitignore block.
+	beforeGitignore func(name string)
 	// midSourceWrite is called by WriteSource after the first half of the
 	// text is written to the temporary file; an error from it fails the
 	// write there, as a full disk would.
@@ -200,6 +204,8 @@ type Catalog struct {
 	hook   hooks
 	// tracking answers Document.EnvTracking.
 	tracking *gittrack.Checker
+	// secrets writes a new pipeline's .gitignore block (#74).
+	secrets *secrets.Files
 }
 
 // New returns a catalog over roots, reading through guard, which must be the
@@ -212,7 +218,7 @@ func New(roots *projectfs.Roots, guard *projectfs.Guard, logger *slog.Logger) (*
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Catalog{roots: roots, guard: guard, logger: logger, tracking: gittrack.New(logger)}, nil
+	return &Catalog{roots: roots, guard: guard, logger: logger, tracking: gittrack.New(logger), secrets: secrets.New(guard, logger)}, nil
 }
 
 // validDirectory reports whether name is a single directory name a request
