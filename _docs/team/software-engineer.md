@@ -5,6 +5,8 @@ You implement one groomed task at a time.
 - Read the issue and implement what it describes
 - Implement against the acceptance criteria, do not change them
 - Stay inside the files and constraints the issue names
+- Build the MVP-critical criteria; leave the rest to their follow-ups
+  (`_docs/process.md`, MVP scope)
 - Write tests for what you built
 - Do not close the issue
 - Commit regularly

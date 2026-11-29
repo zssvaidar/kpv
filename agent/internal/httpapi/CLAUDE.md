@@ -10,16 +10,28 @@ Adding a route
   it wrapped in the one `guard`. Request-and-answer routes that read nothing
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
-  `/api/pipelines/source` and `/api/connections` are registered in
-  `newHandler` itself, because the row tests hold every row to answering
-  `200` with a JSON object
+  `/api/pipelines/source`, `/api/connections` and `/api/workcopies` are
+  registered in `newHandler` itself, because the row tests hold every row to
+  answering `200` with a JSON object. Register one as the others are: a
+  `mux.Handle` statement directly in `newHandler` with a pattern constant or
+  literal that is a method and a literal path (no wildcard) and a
+  `g.<name>Route()` handler. The security suite reads
+  `newHandler` statement by statement and fails on any other shape (a
+  helper handed the mux, a second loop, a method value, a built table)
+  (`TestSecurityRouteDiscoveryResolvesEveryRegistrationShape`)
+- every route needs a row in `routeTable` in
+  `agent/cmd/agent/security_routes_test.go`: its inputs, body cap, path and
+  string inputs, refusal kinds and a valid request.
+  `TestSecurityTableHasARowForEveryRegisteredRoute` fails,
+  naming the route, until it has one; the row then gets every attack corpus
+  (`agent/CLAUDE.md`, the security boundary suite)
 - `TestOnlyNewHandlerBuildsAMuxAndItWrapsIt`,
   `TestTheServedHandlerIsExactlyTheGuardedOne` (`source_test.go`) and
   `TestANewlyAddedRouteCannotSkipTheChecks` (`guard_test.go`) fail a route
   registered any other way; `channel_test.go` fails when something is
   registered that no test covers. A new endpoint gets its own rejection matrix
   test, as `directories_test.go`, `roots_test.go`, `pipelines_test.go`,
-  `connections_test.go` and `sources_test.go` have
+  `connections_test.go`, `sources_test.go` and `workcopies_test.go` have
 - an error answers a kind and a fixed sentence from the table in its handler
   file (`directories.go`, `roots.go`, `pipelines.go`, `connections.go`,
   `sources.go`, which also hold the status per kind), never text from the

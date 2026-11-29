@@ -26,6 +26,8 @@ Areas
   record and its rules, the credential store, the reference check
 - `agent/internal/projectfs/CLAUDE.md` - the path guard and authorized project
   roots
+- `agent/internal/workcopy/CLAUDE.md` - the managed working copy: staging the
+  tool's own edits, review, apply, snapshots and restore (#43)
 - `agent/internal/codegen/CLAUDE.md` - generating files into `generated/`, the
   manifest, and the boundary with the user's `src/`
 - `agent/internal/secrets/CLAUDE.md` - the secret type, and the merged writes

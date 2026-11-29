@@ -18,14 +18,25 @@ QA and the accelerator as subagents. It does not groom, implement or test itself
 
 Lifecycle
 
-1. Pick the next open issue from the backlog whose `## Depends on` issues are
-   closed
+1. Pick the lowest-numbered open issue labelled `mvp` whose `## Depends on`
+   issues are closed (see MVP scope below)
 2. PM grooms it
 3. Engineer implements it
 4. QA verifies it
 5. On FAIL, back to step 3 with the QA comment as input
 6. On PASS, the orchestrator closes the issue
 7. Repeat until the backlog is empty
+
+MVP scope (the user's rule, 2026-11-29)
+
+- Only issues labelled `mvp` are worked on: those needed for the MVP in
+  `_docs/outdated/plan.md` §13. Unlabelled issues wait
+- Inside an `mvp` issue, only what the MVP needs is built. A criterion that is
+  not MVP-critical is moved by the PM to an unlabelled follow-up issue, listed
+  under out of scope
+- The engineer builds the MVP-critical criteria
+- QA fails a verdict only on an MVP-critical criterion, and lists everything
+  else it finds under "Follow-ups (non-critical)" in the verdict
 
 Rules
 - You can work on 2 issues at the time

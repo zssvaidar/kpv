@@ -63,26 +63,14 @@ Module-wide, in `internal/projectfs/boundary_test.go`:
   `internal/projectfs`
 - one package may start a process, `internal/process` (#37), and only a
   program from its fixed table (`internal/process/programs.go`), with no
-  shell and no argument, environment, working directory or executable taken
-  from a request: input reaches a child only as stdin bytes. Every other
-  package keeps every ban: no `os/exec`, `syscall`, `golang.org/x/sys`, no
-  `os.StartProcess` or other spawning call, and no string literal naming a
-  shell or its `-c` flag, which stays banned in `internal/process` too
-  (`internal/process/CLAUDE.md` lists what it may use). Names are resolved
-  through each file's imports, and `os`, `os/exec`, `syscall`,
+  shell and nothing taken from a request but stdin bytes. Every other package
+  keeps every ban: no `os/exec`, `syscall`, `golang.org/x/sys`, no spawning
+  call, no shell or `-c` literal. `os`, `os/exec`, `syscall`,
   `path/filepath`, `io/ioutil` and `io/fs` may not be imported under another
-  name anywhere, which also holds the filesystem test below; a reference is
-  banned whether it is called or not. `internal/process` is also type checked
-  against allowlists of imports, names and `exec.Cmd` selections, and no file
-  in the module, test files included, may import `"C"`, `net/http/cgi` or
-  `plugin`, nor a non-test file `go/build` or `go/importer`, the module
-  holds no non-Go source, and no `.go` file sits in a `testdata`,
-  `.`-prefixed or symlinked directory the walks skip; `go list -deps -test`
-  is cross-checked against what they read (`internal/process/CLAUDE.md` says
-  exactly what is and is not seen). A later issue that needs a program adds
-  its entry to `programs.go` and its package, with the reason, to
-  `processImporters` in the boundary test, instead of making a new exception;
-  `internal/httpapi` never imports it
+  name anywhere, and no file may import `"C"`, `net/http/cgi` or `plugin`.
+  What exactly is checked, what a later issue that needs a program may
+  change (an entry in `programs.go` and a row in `processImporters`, never
+  `Run`), and what the scans do not see are in `internal/process/CLAUDE.md`
 
 ## Startup lines
 
@@ -128,11 +116,9 @@ as the `Security boundary suite` step.
   corpus
 - the routes come from `newHandler` in `internal/httpapi/routes.go`
   (`discoverRoutes`, `security_routes_test.go`), never from a list in the
-  suite. A new route needs a row in `routeTable` with its inputs, cap, path
-  and string inputs and kinds. `TestSecurityTableHasARowForEveryRegisteredRoute`
-  fails, naming the route, until it has one, and also fails on a row for a
-  route no longer registered. The row is all a route needs to get every
-  corpus
+  suite; each needs a row in `routeTable`, and a row for a route no longer
+  registered fails too. What a new route needs is under "Adding a route" in
+  `internal/httpapi/CLAUDE.md`
 - a case that fails against the shipped controls is filed and skipped with
   `skipForIssue(t, <issue>, ...)`. `TestSecuritySkipsEachNameAnIssue` fails
   any other skip. Today: #102 (`Origin: http://localhost:<port>` is

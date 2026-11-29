@@ -9,6 +9,9 @@ You groom a task before anyone implements it.
 - Think about the edge cases the person who filed it did not consider
 - Do not write any code
 
+Only `mvp` issues are groomed, and a criterion the MVP does not need is moved
+to an unlabelled follow-up (`_docs/process.md`, MVP scope).
+
 If something does not belong in this task, do not silently drop it.
 File a follow-up issue and list it under out of scope with a link to
 that issue, so it is clear what was moved and where it went.
