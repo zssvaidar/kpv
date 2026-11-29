@@ -8,6 +8,44 @@ import "reflect"
 import "regexp"
 import "unicode/utf8"
 
+// A region of the source a mapped pipeline was made from, as integer byte offsets
+// into its exact UTF-8 bytes: start inclusive, end exclusive, the same counting as
+// parser.schema.json's parserRange.
+type BlockRange struct {
+	// The byte offset just past the region's last byte.
+	End int `json:"end" yaml:"end"`
+
+	// The byte offset of the region's first byte.
+	Start int `json:"start" yaml:"start"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *BlockRange) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["end"]; raw != nil && !ok {
+		return fmt.Errorf("field end in BlockRange: required")
+	}
+	if _, ok := raw["start"]; raw != nil && !ok {
+		return fmt.Errorf("field start in BlockRange: required")
+	}
+	type Plain BlockRange
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.End {
+		return fmt.Errorf("field %s: must be >= %v", "end", 0)
+	}
+	if 0 > plain.Start {
+		return fmt.Errorf("field %s: must be >= %v", "start", 0)
+	}
+	*j = BlockRange(plain)
+	return nil
+}
+
 type CustomCodeConfiguration struct {
 	// Name of the function the generated runtime calls for each message.
 	Entrypoint string `json:"entrypoint" yaml:"entrypoint"`
@@ -319,6 +357,10 @@ func (j *FilterStep) UnmarshalJSON(value []byte) error {
 	*j = FilterStep(plain)
 	return nil
 }
+
+// Any block a mapped pipeline can hold: the six pipeline blocks and the opaque
+// unsupported-code block. A closed discriminated union on type.
+type GraphBlock interface{}
 
 // A stable, human-readable identifier, unique among its siblings: starts with a
 // letter, then letters, digits, hyphens or underscores.
@@ -664,6 +706,114 @@ func (j *Language) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One block of a mapped pipeline and the byte range of the source it came from,
+// which is the only part of the source an edit to this block rewrites (#97).
+type MappedBlock struct {
+	// Block corresponds to the JSON schema field "block".
+	Block GraphBlock `json:"block" yaml:"block"`
+
+	// Range corresponds to the JSON schema field "range".
+	Range BlockRange `json:"range" yaml:"range"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MappedBlock) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["block"]; raw != nil && !ok {
+		return fmt.Errorf("field block in MappedBlock: required")
+	}
+	if _, ok := raw["range"]; raw != nil && !ok {
+		return fmt.Errorf("field range in MappedBlock: required")
+	}
+	type Plain MappedBlock
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MappedBlock(plain)
+	return nil
+}
+
+// A parsed source file mapped onto graph blocks (#42), which is what the graph
+// draws for an imported pipeline. Unlike a Pipeline it may lack a source or a
+// destination and may hold opaque unsupported-code blocks, so it is never written
+// as a pipeline.yaml. The rules a schema cannot state are the mapping's
+// (agent/internal/mapping): block ids are unique, blocks are in source order and
+// their ranges do not overlap, and every opaque block's sourceText is exactly the
+// source bytes of its range.
+type MappedPipeline struct {
+	// Every block, in source order. Empty when the source could not be parsed at all.
+	Blocks []MappedBlock `json:"blocks" yaml:"blocks"`
+
+	// Language corresponds to the JSON schema field "language".
+	Language Language `json:"language" yaml:"language"`
+
+	// The parser's warnings, unchanged and in order, then the mapping's own.
+	Warnings []MappedWarning `json:"warnings" yaml:"warnings"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MappedPipeline) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["blocks"]; raw != nil && !ok {
+		return fmt.Errorf("field blocks in MappedPipeline: required")
+	}
+	if _, ok := raw["language"]; raw != nil && !ok {
+		return fmt.Errorf("field language in MappedPipeline: required")
+	}
+	if _, ok := raw["warnings"]; raw != nil && !ok {
+		return fmt.Errorf("field warnings in MappedPipeline: required")
+	}
+	type Plain MappedPipeline
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = MappedPipeline(plain)
+	return nil
+}
+
+// Something to tell a person about the mapping. The parser's warnings come first,
+// unchanged and in their order; then the mapping's own, each naming the opaque
+// block a stage became and why (blockId).
+type MappedWarning struct {
+	// The block the warning is about. Only the mapping's own warnings have one.
+	BlockID *Identifier `json:"blockId,omitempty,omitzero" yaml:"blockId,omitempty"`
+
+	// The warning, for a person to read.
+	Message string `json:"message" yaml:"message"`
+
+	// Range corresponds to the JSON schema field "range".
+	Range *BlockRange `json:"range,omitempty,omitzero" yaml:"range,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *MappedWarning) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in MappedWarning: required")
+	}
+	type Plain MappedWarning
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = MappedWarning(plain)
+	return nil
+}
+
 type MessageFormat string
 
 const MessageFormatJson MessageFormat = "json"
@@ -983,6 +1133,84 @@ func (j *TransformStep) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = TransformStep(plain)
+	return nil
+}
+
+// The opaque block (#42): a region of an imported source file that maps onto no
+// block, kept as its exact text so nothing is lost. It is drawn as the dashed
+// unsupported-code node (#10). It exists only in a mappedPipeline: processingStep
+// does not include it, so a pipeline.yaml, code generation and deploy never meet
+// one. It is not a stage a parser reports, so parser.schema.json's parserStageType
+// leaves it out.
+type UnsupportedCodeBlock struct {
+	// ID corresponds to the JSON schema field "id".
+	ID Identifier `json:"id" yaml:"id"`
+
+	// Why the region was not mapped onto a block, for a person to read: the parser's
+	// reason for an unrecognized region, when it gave one.
+	Reason *string `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
+
+	// The source bytes of the block's range, byte for byte as UTF-8 text: never
+	// normalized, re-encoded or trimmed.
+	SourceText string `json:"sourceText" yaml:"sourceText"`
+
+	// Type discriminator. Exactly one value, so a block of another type matches no
+	// branch of the union.
+	Type UnsupportedCodeBlockType `json:"type" yaml:"type"`
+}
+
+type UnsupportedCodeBlockType string
+
+const UnsupportedCodeBlockTypeUnsupportedCode UnsupportedCodeBlockType = "unsupportedCode"
+
+var enumValues_UnsupportedCodeBlockType = []interface{}{
+	"unsupportedCode",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *UnsupportedCodeBlockType) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_UnsupportedCodeBlockType {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_UnsupportedCodeBlockType, v)
+	}
+	*j = UnsupportedCodeBlockType(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *UnsupportedCodeBlock) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in UnsupportedCodeBlock: required")
+	}
+	if _, ok := raw["sourceText"]; raw != nil && !ok {
+		return fmt.Errorf("field sourceText in UnsupportedCodeBlock: required")
+	}
+	if _, ok := raw["type"]; raw != nil && !ok {
+		return fmt.Errorf("field type in UnsupportedCodeBlock: required")
+	}
+	type Plain UnsupportedCodeBlock
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.SourceText)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "sourceText", 1)
+	}
+	*j = UnsupportedCodeBlock(plain)
 	return nil
 }
 

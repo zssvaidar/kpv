@@ -18,7 +18,11 @@ const blocks: DrawableBlock[] = [
   ...placedBlocks(graphFixtures['every-block-type']).map(
     (placed) => placed.block,
   ),
-  { type: 'unsupportedCode', id: 'legacy-enrichment' },
+  {
+    type: 'unsupportedCode',
+    id: 'legacy-enrichment',
+    sourceText: 'enrich(message)',
+  },
 ];
 
 const variants: { name: string; draw: (block: DrawableBlock) => ReactNode }[] =

@@ -61,7 +61,7 @@ describe('the parser contract in @kpv/schema', () => {
     });
   });
 
-  it('names exactly the step types of the pipeline schema', () => {
+  it('names exactly the step types of the pipeline schema, but the opaque block', () => {
     const defs = pipelineJsonSchema['$defs'] as Record<
       string,
       { properties?: { type?: { enum?: unknown[] } } }
@@ -69,7 +69,10 @@ describe('the parser contract in @kpv/schema', () => {
     const discriminators = Object.values(defs)
       .map((node) => node.properties?.type?.enum)
       .filter((values) => values?.length === 1)
-      .map((values) => values?.[0]);
+      .map((values) => values?.[0])
+      // The opaque block (#42) is what the mapping makes of an unrecognized
+      // region, never a stage a parser reports.
+      .filter((discriminator) => discriminator !== 'unsupportedCode');
     expect([...parserStageTypeSchema.options].sort()).toEqual(
       [...discriminators].sort(),
     );

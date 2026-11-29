@@ -44,6 +44,9 @@ These rules are tests that read the non-test source, so breaking one fails
   `path/filepath`; no lower package imports it, and `internal/httpapi`, which
   holds a `*workcopy.Store`, names no staging method
   (`internal/workcopy/source_test.go`)
+- `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
+  and nothing else in the agent, and no file, process or HTTP package: it is a
+  pure transform (`internal/mapping/source_test.go`)
 - `internal/projectfs` and `internal/pipeline` import no other agent package.
   No test holds this; it is true today (`go list -f '{{.Imports}}' ./...`)
 - `internal/process` imports no other agent package

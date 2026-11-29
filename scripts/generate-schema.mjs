@@ -82,6 +82,9 @@ const schemas = [
     rawConst: 'pipelineJsonSchema',
     goPackage: 'pipeline',
     goDir: join('agent', 'internal', 'pipeline'),
+    // The mapped pipeline (#42) and its opaque block are definitions a
+    // Pipeline does not refer to, and the graph needs their types.
+    unreachableDefinitions: true,
   },
   {
     file: 'channel.schema.json',
@@ -562,6 +565,9 @@ const assertTheWorkcopyCopiesMatch = (byFile) => {
  */
 const assertTheParserStageTypesMatch = (byFile) => {
   const defs = byFile['pipeline.schema.json']?.$defs ?? {};
+  // The opaque unsupportedCode block (#42) is pinned the same way, but it is
+  // what the mapping makes of a region no parser recognized, never a stage a
+  // parser reports, so it is left out.
   const discriminators = Object.values(defs)
     .filter(
       (node) =>
@@ -569,7 +575,8 @@ const assertTheParserStageTypesMatch = (byFile) => {
         node.properties.type.enum.length === 1 &&
         (node.required ?? []).includes('type'),
     )
-    .map((node) => node.properties.type.enum[0]);
+    .map((node) => node.properties.type.enum[0])
+    .filter((discriminator) => discriminator !== 'unsupportedCode');
   const copied = byFile['parser.schema.json']?.$defs?.parserStageType?.enum;
   if (discriminators.length === 0 || !Array.isArray(copied)) {
     throw new Error(

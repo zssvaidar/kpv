@@ -1,0 +1,186 @@
+{
+  "$comment": "Shared fixtures for schema/pipeline.schema.json $defs/mappedPipeline (#42), the parse of a source file mapped onto graph blocks. Both toolchains read this file: agent/internal/mapping/fixtures_test.go and packages/schema/src/mapped-fixtures.test.ts. Each invalid case names the JSON Pointer into the document where it fails.",
+  "valid": [
+    {
+      "name": "fully-recognized",
+      "why": "A source, a step and a destination, each the block of its type with its range.",
+      "mapped": {
+        "language": "python",
+        "blocks": [
+          {
+            "block": {
+              "type": "kafkaSource",
+              "id": "kafkaSource-1",
+              "topic": "orders"
+            },
+            "range": { "start": 0, "end": 15 }
+          },
+          {
+            "block": {
+              "type": "filter",
+              "id": "filter-1",
+              "configuration": { "expression": "paid" }
+            },
+            "range": { "start": 16, "end": 28 }
+          },
+          {
+            "block": {
+              "type": "kafkaDestination",
+              "id": "kafkaDestination-1",
+              "topic": "billing"
+            },
+            "range": { "start": 29, "end": 43 }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "opaque-and-recognized",
+      "why": "An opaque block keeps its text and reason, and a mapping warning names the block it is about.",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": {
+              "type": "unsupportedCode",
+              "id": "unsupportedCode-1",
+              "sourceText": "import x\n",
+              "reason": "an import"
+            },
+            "range": { "start": 0, "end": 9 }
+          },
+          {
+            "block": {
+              "type": "unsupportedCode",
+              "id": "unsupportedCode-2",
+              "sourceText": "filter()"
+            },
+            "range": { "start": 9, "end": 17 }
+          }
+        ],
+        "warnings": [
+          { "message": "from the parser", "range": { "start": 0, "end": 9 } },
+          {
+            "message": "The filter stage makes no valid filter block",
+            "range": { "start": 9, "end": 17 },
+            "blockId": "unsupportedCode-2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unparseable",
+      "why": "A file that could not be parsed has no blocks, only warnings, and no source or destination.",
+      "mapped": {
+        "language": "typescript",
+        "blocks": [],
+        "warnings": [{ "message": "syntax error" }]
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing-blocks",
+      "why": "blocks is required, even when empty.",
+      "instanceLocation": "",
+      "mapped": { "language": "go", "warnings": [] }
+    },
+    {
+      "name": "opaque-block-without-text",
+      "why": "An opaque block always holds its source text.",
+      "instanceLocation": "/blocks/0/block",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": { "type": "unsupportedCode", "id": "unsupportedCode-1" },
+            "range": { "start": 0, "end": 1 }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "block-without-range",
+      "why": "Every block carries the byte range it came from.",
+      "instanceLocation": "/blocks/0",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": {
+              "type": "unsupportedCode",
+              "id": "unsupportedCode-1",
+              "sourceText": "x"
+            }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "unknown-block-type",
+      "why": "The block union is closed.",
+      "instanceLocation": "/blocks/0/block",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": { "type": "mystery", "id": "mystery-1" },
+            "range": { "start": 0, "end": 1 }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "block-id-not-an-identifier",
+      "why": "Every block id is one the schema's identifier accepts.",
+      "instanceLocation": "/blocks/0/block",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": {
+              "type": "unsupportedCode",
+              "id": "1-opaque",
+              "sourceText": "x"
+            },
+            "range": { "start": 0, "end": 1 }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "negative-range",
+      "why": "A range counts byte offsets from 0.",
+      "instanceLocation": "/blocks/0/range/start",
+      "mapped": {
+        "language": "go",
+        "blocks": [
+          {
+            "block": {
+              "type": "unsupportedCode",
+              "id": "unsupportedCode-1",
+              "sourceText": "x"
+            },
+            "range": { "start": -1, "end": 1 }
+          }
+        ],
+        "warnings": []
+      }
+    },
+    {
+      "name": "warning-without-message",
+      "why": "A warning always says something.",
+      "instanceLocation": "/warnings/0",
+      "mapped": {
+        "language": "go",
+        "blocks": [],
+        "warnings": [{ "message": "" }]
+      }
+    }
+  ]
+}

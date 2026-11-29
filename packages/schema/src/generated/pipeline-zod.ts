@@ -279,6 +279,101 @@ export const processingStepSchema = z
     'One processing block between source and destination. A closed discriminated union on type: an unknown type matches no branch and fails validation instead of parsing as a partial object.',
   );
 
+export const unsupportedCodeBlockSchema = z
+  .object({
+    id: identifierSchema,
+    type: z
+      .literal('unsupportedCode')
+      .describe(
+        'Type discriminator. Exactly one value, so a block of another type matches no branch of the union.',
+      ),
+    sourceText: z
+      .string()
+      .min(1)
+      .describe(
+        "The source bytes of the block's range, byte for byte as UTF-8 text: never normalized, re-encoded or trimmed.",
+      ),
+    reason: z
+      .string()
+      .describe(
+        "Why the region was not mapped onto a block, for a person to read: the parser's reason for an unrecognized region, when it gave one.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "The opaque block (#42): a region of an imported source file that maps onto no block, kept as its exact text so nothing is lost. It is drawn as the dashed unsupported-code node (#10). It exists only in a mappedPipeline: processingStep does not include it, so a pipeline.yaml, code generation and deploy never meet one. It is not a stage a parser reports, so parser.schema.json's parserStageType leaves it out.",
+  );
+
+export const graphBlockSchema = z
+  .discriminatedUnion('type', [
+    kafkaSourceBlockSchema,
+    filterStepSchema,
+    transformStepSchema,
+    validateStepSchema,
+    customCodeStepSchema,
+    kafkaDestinationBlockSchema,
+    unsupportedCodeBlockSchema,
+  ])
+  .describe(
+    'Any block a mapped pipeline can hold: the six pipeline blocks and the opaque unsupported-code block. A closed discriminated union on type.',
+  );
+
+export const blockRangeSchema = z
+  .object({
+    start: z
+      .number()
+      .int()
+      .gte(0)
+      .describe("The byte offset of the region's first byte."),
+    end: z
+      .number()
+      .int()
+      .gte(0)
+      .describe("The byte offset just past the region's last byte."),
+  })
+  .strict()
+  .describe(
+    "A region of the source a mapped pipeline was made from, as integer byte offsets into its exact UTF-8 bytes: start inclusive, end exclusive, the same counting as parser.schema.json's parserRange.",
+  );
+
+export const mappedBlockSchema = z
+  .object({ block: graphBlockSchema, range: blockRangeSchema })
+  .strict()
+  .describe(
+    'One block of a mapped pipeline and the byte range of the source it came from, which is the only part of the source an edit to this block rewrites (#97).',
+  );
+
+export const mappedWarningSchema = z
+  .object({
+    message: z.string().min(1).describe('The warning, for a person to read.'),
+    range: blockRangeSchema.optional(),
+    blockId: identifierSchema.optional(),
+  })
+  .strict()
+  .describe(
+    "Something to tell a person about the mapping. The parser's warnings come first, unchanged and in their order; then the mapping's own, each naming the opaque block a stage became and why (blockId).",
+  );
+
+export const mappedPipelineSchema = z
+  .object({
+    language: languageSchema,
+    blocks: z
+      .array(mappedBlockSchema)
+      .describe(
+        'Every block, in source order. Empty when the source could not be parsed at all.',
+      ),
+    warnings: z
+      .array(mappedWarningSchema)
+      .describe(
+        "The parser's warnings, unchanged and in order, then the mapping's own.",
+      ),
+  })
+  .strict()
+  .describe(
+    "A parsed source file mapped onto graph blocks (#42), which is what the graph draws for an imported pipeline. Unlike a Pipeline it may lack a source or a destination and may hold opaque unsupported-code blocks, so it is never written as a pipeline.yaml. The rules a schema cannot state are the mapping's (agent/internal/mapping): block ids are unique, blocks are in source order and their ranges do not overlap, and every opaque block's sourceText is exactly the source bytes of its range.",
+  );
+
 export const runtimeConfigurationSchema = z
   .object({
     networkMode: z

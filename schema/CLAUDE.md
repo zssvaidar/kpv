@@ -94,7 +94,22 @@ What a schema change can break without the change looking wrong
   discriminators of `pipeline.schema.json` (every definition whose required
   `type` is pinned to one value: `kafkaSource`, `filter`, `transform`,
   `validate`, `customCode`, `kafkaDestination`); generation fails when the
-  two sets differ, so a new block type needs its stage type too
+  two sets differ, so a new block type needs its stage type to. The
+  opaque `unsupportedCodeBlock` (#42) is pinned the same way but left out of
+  that check (`generate-schema.mjs`, `parser-fixtures.test.ts`): it is what the
+  mapping makes of a region no parser recognized, never a stage a parser
+  reports
+- `pipeline.schema.json` also holds `$defs/mappedPipeline` (#42): a parse
+  mapped onto graph blocks, with `graphBlock` (the six blocks and the opaque
+  `unsupportedCodeBlock`), `mappedBlock` (a block and its `blockRange`) and
+  `mappedWarning`. `Pipeline` does not refer to them, so the pipeline row sets
+  `unreachableDefinitions`, which also makes `json-schema-to-typescript` emit
+  structural duplicates such as `KafkaSourceBlock1`. A Pipeline never accepts
+  an opaque step (`pipelines.json` `opaque-block-as-a-step`). Its shared
+  fixtures are `fixtures/mapped-pipelines.json`, held by
+  `mapped-fixtures.test.ts` and `mapping/fixtures_test.go`; the rules it
+  states in words (unique ids, source order, opaque text equal to its range)
+  are `agent/internal/mapping`'s
 - A parser range counts integer byte offsets into the exact bytes the parser
   was given (UTF-8, as `catalog.ReadSource` answers them), `start` inclusive
   and `end` exclusive, never characters or UTF-16 units. In the source

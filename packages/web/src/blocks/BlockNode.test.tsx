@@ -29,16 +29,17 @@ import {
 
 // One block of every type, straight from the pipeline model: the shared
 // every-block-type fixture, validated by @kpv/schema. The unsupported-code
-// block is not in the model yet (#42), so it is made here.
+// block is only ever in a mapped pipeline (#42), so it is made here.
 const modelBlocks = placedBlocks(graphFixtures['every-block-type']).map(
   (placed) => placed.block,
 );
 const blockOf = <Kind extends BlockKind>(kind: Kind) => {
   if (kind === 'unsupportedCode') {
-    return { type: 'unsupportedCode', id: 'legacy-enrichment' } as Extract<
-      DrawableBlock,
-      { type: Kind }
-    >;
+    return {
+      type: 'unsupportedCode',
+      id: 'legacy-enrichment',
+      sourceText: 'enrich(message)',
+    } as Extract<DrawableBlock, { type: Kind }>;
   }
   const found = modelBlocks.find((block) => block.type === kind);
   if (found === undefined) throw new Error(`no ${kind} block in the fixture`);
@@ -103,7 +104,7 @@ describe('the block node components', () => {
         expect(html).toContain(
           `<span class="block-type">${blockKindLabel[kind]}</span>`,
         );
-        const name = blockOf(kind).id as string;
+        const name = blockOf(kind).id;
         expect(html).toContain(`title="${name}">${name}</span>`);
         expect(html).toContain('<svg');
         expect(html).toMatchSnapshot();
@@ -195,7 +196,9 @@ describe('a block with no name', () => {
 
   it('covers an unsupported-code block without an id', () => {
     const html = renderToStaticMarkup(
-      <UnsupportedCodeNode block={{ type: 'unsupportedCode' }} />,
+      <UnsupportedCodeNode
+        block={{ type: 'unsupportedCode', id: '', sourceText: 'legacy()' }}
+      />,
     );
     expect(html).toContain('>Unnamed unsupported code</span>');
   });

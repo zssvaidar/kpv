@@ -37,6 +37,8 @@ Areas
   process: the fixed program table, `Run` and its bounds
 - `agent/internal/parser/CLAUDE.md` - the parser harness: sidecar and
   in-process transports, and the validation of the parser contract
+- `agent/internal/mapping/CLAUDE.md` - mapping a parse result onto graph
+  blocks: the stage configuration parsers emit, opaque blocks, ids and ranges
 - `packages/web/CLAUDE.md` - the web app, its one agent client, `pnpm dev`
 
 The schema is the source of truth

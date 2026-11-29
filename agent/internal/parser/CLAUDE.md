@@ -4,7 +4,7 @@ The harness every source parser runs in (#37). A parser reports, as contract
 JSON (`schema/parser.schema.json`, generated into `models_gen.go` here), the
 stages it recognized in one source file, the regions it could not, and its
 warnings. The real parsers and their `programs.go` entries are #38, #39 and
-#40; mapping a result onto a pipeline is #42.
+#40; mapping a result onto graph blocks is `internal/mapping` (#42).
 
 - one type, `Parser`, with `Parse(ctx, source []byte) (*Result, error)` and two
   constructors: `Sidecar(process.Program, Options)` writes the source to the

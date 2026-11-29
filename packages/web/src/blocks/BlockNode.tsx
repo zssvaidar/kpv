@@ -35,6 +35,7 @@ import type {
   KafkaDestinationBlock,
   KafkaSourceBlock,
   TransformStep,
+  UnsupportedCodeBlock,
   ValidateStep,
 } from '@kpv/schema';
 
@@ -43,18 +44,10 @@ import type { CodeView } from './source-buffer.ts';
 import { codeWords } from './source-buffer.ts';
 
 /**
- * The opaque block an imported pipeline wraps unrecognised code in, keeping
- * the code as it was. The pipeline model does not have it yet: mapping a
- * parse into a model is #42, and that is where it joins the schema. Until
- * then this is the least a node needs to draw one: the block's id when it
- * has one.
+ * Any block a node can draw: the six pipeline blocks and the opaque
+ * unsupported-code block a mapped pipeline (#42, `$defs/mappedPipeline`)
+ * wraps code it cannot map in, keeping the code as it was.
  */
-export interface UnsupportedCodeBlock {
-  type: 'unsupportedCode';
-  id?: string;
-}
-
-/** Any block a node can draw. */
 export type DrawableBlock =
   | KafkaSourceBlock
   | FilterStep

@@ -287,6 +287,38 @@
       }
     },
     {
+      "name": "opaque-block-as-a-step",
+      "why": "The opaque unsupportedCode block (#42) exists only in a mapped pipeline: processingStep does not accept it, so a pipeline.yaml, code generation and deploy never meet one.",
+      "errors": [
+        {
+          "instanceLocation": "/processingSteps/0",
+          "keywordLocation": "/$defs/processingStep/oneOf"
+        }
+      ],
+      "pipeline": {
+        "id": "orders-to-billing",
+        "language": "python",
+        "source": {
+          "id": "orders",
+          "type": "kafkaSource",
+          "topic": "orders.v1"
+        },
+        "processingSteps": [
+          {
+            "id": "unsupportedCode-1",
+            "type": "unsupportedCode",
+            "sourceText": "legacy()"
+          }
+        ],
+        "destination": {
+          "id": "billing",
+          "type": "kafkaDestination",
+          "topic": "billing.v1"
+        },
+        "runtimeConfiguration": { "networkMode": "docker" }
+      }
+    },
+    {
       "name": "duplicate-step-identifiers",
       "why": "Two steps sharing an identifier, which the x-kpv-uniqueBy annotation on processingSteps rejects.",
       "errors": [

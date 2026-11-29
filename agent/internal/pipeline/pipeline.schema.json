@@ -360,6 +360,112 @@
         "customCode": { "$ref": "#/$defs/customCodeReference" }
       }
     },
+    "unsupportedCodeBlock": {
+      "title": "UnsupportedCodeBlock",
+      "description": "The opaque block (#42): a region of an imported source file that maps onto no block, kept as its exact text so nothing is lost. It is drawn as the dashed unsupported-code node (#10). It exists only in a mappedPipeline: processingStep does not include it, so a pipeline.yaml, code generation and deploy never meet one. It is not a stage a parser reports, so parser.schema.json's parserStageType leaves it out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type", "sourceText"],
+      "properties": {
+        "id": { "$ref": "#/$defs/identifier" },
+        "type": {
+          "type": "string",
+          "enum": ["unsupportedCode"],
+          "description": "Type discriminator. Exactly one value, so a block of another type matches no branch of the union."
+        },
+        "sourceText": {
+          "description": "The source bytes of the block's range, byte for byte as UTF-8 text: never normalized, re-encoded or trimmed.",
+          "type": "string",
+          "minLength": 1
+        },
+        "reason": {
+          "description": "Why the region was not mapped onto a block, for a person to read: the parser's reason for an unrecognized region, when it gave one.",
+          "type": "string"
+        }
+      }
+    },
+    "graphBlock": {
+      "title": "GraphBlock",
+      "description": "Any block a mapped pipeline can hold: the six pipeline blocks and the opaque unsupported-code block. A closed discriminated union on type.",
+      "oneOf": [
+        { "$ref": "#/$defs/kafkaSourceBlock" },
+        { "$ref": "#/$defs/filterStep" },
+        { "$ref": "#/$defs/transformStep" },
+        { "$ref": "#/$defs/validateStep" },
+        { "$ref": "#/$defs/customCodeStep" },
+        { "$ref": "#/$defs/kafkaDestinationBlock" },
+        { "$ref": "#/$defs/unsupportedCodeBlock" }
+      ]
+    },
+    "blockRange": {
+      "title": "BlockRange",
+      "description": "A region of the source a mapped pipeline was made from, as integer byte offsets into its exact UTF-8 bytes: start inclusive, end exclusive, the same counting as parser.schema.json's parserRange.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": {
+          "description": "The byte offset of the region's first byte.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "end": {
+          "description": "The byte offset just past the region's last byte.",
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    },
+    "mappedBlock": {
+      "title": "MappedBlock",
+      "description": "One block of a mapped pipeline and the byte range of the source it came from, which is the only part of the source an edit to this block rewrites (#97).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block", "range"],
+      "properties": {
+        "block": { "$ref": "#/$defs/graphBlock" },
+        "range": { "$ref": "#/$defs/blockRange" }
+      }
+    },
+    "mappedWarning": {
+      "title": "MappedWarning",
+      "description": "Something to tell a person about the mapping. The parser's warnings come first, unchanged and in their order; then the mapping's own, each naming the opaque block a stage became and why (blockId).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["message"],
+      "properties": {
+        "message": {
+          "description": "The warning, for a person to read.",
+          "type": "string",
+          "minLength": 1
+        },
+        "range": { "$ref": "#/$defs/blockRange" },
+        "blockId": {
+          "$ref": "#/$defs/identifier",
+          "description": "The block the warning is about. Only the mapping's own warnings have one."
+        }
+      }
+    },
+    "mappedPipeline": {
+      "title": "MappedPipeline",
+      "description": "A parsed source file mapped onto graph blocks (#42), which is what the graph draws for an imported pipeline. Unlike a Pipeline it may lack a source or a destination and may hold opaque unsupported-code blocks, so it is never written as a pipeline.yaml. The rules a schema cannot state are the mapping's (agent/internal/mapping): block ids are unique, blocks are in source order and their ranges do not overlap, and every opaque block's sourceText is exactly the source bytes of its range.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["language", "blocks", "warnings"],
+      "properties": {
+        "language": { "$ref": "#/$defs/language" },
+        "blocks": {
+          "description": "Every block, in source order. Empty when the source could not be parsed at all.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mappedBlock" }
+        },
+        "warnings": {
+          "description": "The parser's warnings, unchanged and in order, then the mapping's own.",
+          "type": "array",
+          "items": { "$ref": "#/$defs/mappedWarning" }
+        }
+      }
+    },
     "runtimeConfiguration": {
       "title": "RuntimeConfiguration",
       "description": "How the pipeline's own container is run. Values of secrets are never stored here, only the names of the variables the agent injects.",
