@@ -54,6 +54,9 @@ Areas
   process: the fixed program table, `Run` and its bounds
 - `agent/internal/parser/CLAUDE.md` - the parser harness: sidecar and
   in-process transports, and the validation of the parser contract
+- `agent/internal/pythonparser/CLAUDE.md` - the Python parser sidecar: its
+  embedded script, the `confluent-kafka` patterns it recognizes, the regions
+  and ranges it answers (#38)
 - `agent/internal/mapping/CLAUDE.md` - mapping a parse result onto graph
   blocks: the stage configuration parsers emit, opaque blocks, ids and ranges
 - `agent/internal/prereq/CLAUDE.md` - the prerequisite check: Docker, Compose,

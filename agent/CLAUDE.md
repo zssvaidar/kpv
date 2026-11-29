@@ -83,10 +83,16 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/process` imports no other agent package
   (`internal/process/source_test.go`). Only the packages on
   `processImporters` in `internal/projectfs/boundary_test.go` may import it:
-  `internal/parser` and `internal/prereq`
+  `internal/parser`, `internal/prereq` and `internal/pythonparser`
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path
+- `internal/pythonparser` (#38) imports `internal/parser` and
+  `internal/process` and nothing else in the agent, nor `os` or
+  `path/filepath`, exports only `New`, and `internal/httpapi` neither imports
+  it nor embeds anything (`internal/pythonparser/source_test.go`): it embeds
+  its sidecar script and hands it to `python3` on stdin; no route serves it
+  until #96
 - `internal/prereq` (#51) imports `internal/process` and nothing else in the
   agent, nor `os` or `path/filepath`, and `internal/httpapi` and
   `internal/channel` do not import it (`internal/prereq/source_test.go`): no

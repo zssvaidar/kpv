@@ -105,6 +105,11 @@ them:
   The two docker entries pass through `HOME`, `DOCKER_HOST`, `DOCKER_CONFIG`
   and `DOCKER_CONTEXT`; the other two pass through nothing but `PATH`
 
+  #38 adds `PythonParser` (value `python3Parser`): `python3 -I -`, nothing
+  but `PATH`, 10 s and 8 MiB of stdout, for `internal/pythonparser`, which
+  hands it to `parser.SidecarScript`; the script and the source arrive on
+  stdin
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:

@@ -15,6 +15,12 @@ const (
 	Python3Version Name = "python3Version"
 	// NodeVersion asks node for its version (#51).
 	NodeVersion Name = "nodeVersion"
+	// PythonParser runs #38's Python parser sidecar: python3 in isolated
+	// mode reading its program from stdin, where internal/parser's
+	// SidecarScript writes internal/pythonparser's embedded script and then
+	// the call carrying the source. Its value is not "pythonParser", the
+	// name TestLookupAnswersOnlyTableEntries holds absent.
+	PythonParser Name = "python3Parser"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -28,9 +34,10 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 //
 // #38, #39 and #51 each add their own entries here, as a reviewed edit to
 // this one file, with a Name constant above it. The four #51 entries are
-// internal/prereq's probes. TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an
-// entry whose executable is empty, holds a / or a \, or names a shell, and one
-// whose timeout or stdout cap is not positive.
+// internal/prereq's probes; PythonParser is internal/pythonparser's (#38).
+// TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
+// whose executable is empty, holds a / or a \, or names a shell, and one whose
+// timeout or stdout cap is not positive.
 var programs = map[Name]Program{
 	DockerInfo: newProgram("docker", []string{"info", "--format", "{{.ServerVersion}}"}, dockerEnv,
 		Limits{Timeout: 5 * time.Second, MaxStdout: 4 << 10}),
@@ -40,6 +47,8 @@ var programs = map[Name]Program{
 		Limits{Timeout: 3 * time.Second, MaxStdout: 4 << 10}),
 	NodeVersion: newProgram("node", []string{"--version"}, nil,
 		Limits{Timeout: 3 * time.Second, MaxStdout: 4 << 10}),
+	PythonParser: newProgram("python3", []string{"-I", "-"}, nil,
+		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
 }
 
 // Lookup answers the table's entry for name.

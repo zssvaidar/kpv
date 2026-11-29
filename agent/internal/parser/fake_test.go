@@ -11,6 +11,7 @@ package parser_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"io"
@@ -89,9 +90,21 @@ func (b behaviour) flooded() []byte {
 }
 
 // fakeSidecar is the sidecar side of a behaviour, or, with "emit" and a hex
-// argument, writes exactly those bytes.
+// argument, writes exactly those bytes. With "frame", a SHA-256 in hex and a
+// hex output, it writes that output only when its stdin hashes to that
+// SHA-256, and otherwise exits 3 (script_test.go).
 func fakeSidecar(args []string) int {
-	_, _ = io.ReadAll(os.Stdin)
+	stdin, _ := io.ReadAll(os.Stdin)
+	if args[0] == "frame" {
+		sum := sha256.Sum256(stdin)
+		if hex.EncodeToString(sum[:]) != args[1] {
+			_, _ = os.Stderr.WriteString("the framed stdin differs")
+			return 3
+		}
+		output, _ := hex.DecodeString(args[2])
+		_, _ = os.Stdout.Write(output)
+		return 0
+	}
 	if args[0] == "emit" {
 		output, _ := hex.DecodeString(args[1])
 		_, _ = os.Stdout.Write(output)

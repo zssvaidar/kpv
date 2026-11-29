@@ -22,6 +22,7 @@ import (
 	"bytes"
 	"context"
 	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"time"
@@ -81,6 +82,7 @@ type InProcessFunc func(ctx context.Context, source []byte) ([]byte, error)
 type Parser struct {
 	options   Options
 	sidecar   *process.Program
+	script    []byte
 	inProcess InProcessFunc
 }
 
@@ -88,6 +90,35 @@ type Parser struct {
 // reading the result from its stdout.
 func Sidecar(program process.Program, options Options) *Parser {
 	return &Parser{options: options.withDefaults(), sidecar: &program}
+}
+
+// ScriptEntry is the function a SidecarScript script defines: its stdin's
+// last line calls it with the source as one base64 string literal. The call
+// reads the same in Python and JavaScript, so #38 and #39 share it.
+const ScriptEntry = "kpv_parse"
+
+// SidecarScript is a sidecar whose program reads its own code from stdin
+// (python3 -I -, node -): its stdin is script, a newline, and one final line
+// ScriptEntry("<the source in standard base64>") ending in a newline. The
+// base64 alphabet holds no quote, backslash or newline, so no source can end
+// the literal. Everything else is Sidecar's: the size and validity checks,
+// the timeout, the output cap, Validate and the kinds all apply to the source
+// as given, never to the framed stdin.
+func SidecarScript(program process.Program, script []byte, options Options) *Parser {
+	return &Parser{options: options.withDefaults(), sidecar: &program, script: append(make([]byte, 0, len(script)), script...)}
+}
+
+// framed is what a SidecarScript writes to stdin for source.
+func framed(script, source []byte) []byte {
+	encoded := base64.StdEncoding.EncodeToString(source)
+	out := make([]byte, 0, len(script)+len(ScriptEntry)+len(encoded)+6)
+	out = append(out, script...)
+	out = append(out, '\n')
+	out = append(out, ScriptEntry...)
+	out = append(out, "(\""...)
+	out = append(out, encoded...)
+	out = append(out, "\")\n"...)
+	return out
 }
 
 // InProcess is a parser that calls parse in this process.
@@ -113,7 +144,11 @@ func (p *Parser) Parse(ctx context.Context, source []byte) (*Result, error) {
 	var output []byte
 	var failed *Error
 	if p.sidecar != nil {
-		output, failed = runSidecar(ctx, *p.sidecar, source)
+		stdin := source
+		if p.script != nil {
+			stdin = framed(p.script, source)
+		}
+		output, failed = runSidecar(ctx, *p.sidecar, stdin)
 	} else {
 		output, failed = runInProcess(ctx, p.inProcess, source)
 	}
@@ -134,8 +169,8 @@ func (p *Parser) Parse(ctx context.Context, source []byte) (*Result, error) {
 // kinds. Only a child that exited 0 has its stdout looked at, so a valid
 // result from a child that then failed is never validated or returned, and
 // stderr from a child that exited 0 is dropped.
-func runSidecar(ctx context.Context, program process.Program, source []byte) ([]byte, *Error) {
-	output, err := process.Run(ctx, program, source)
+func runSidecar(ctx context.Context, program process.Program, stdin []byte) ([]byte, *Error) {
+	output, err := process.Run(ctx, program, stdin)
 	if err == nil {
 		return output.Stdout, nil
 	}

@@ -7,10 +7,22 @@ warnings. The real parsers and their `programs.go` entries are #38, #39 and
 #40; mapping a result onto graph blocks is `internal/mapping` (#42).
 
 - one type, `Parser`, with `Parse(ctx, source []byte) (*Result, error)` and two
-  constructors: `Sidecar(process.Program, Options)` writes the source to the
+  basic constructors: `Sidecar(process.Program, Options)` writes the source to the
   program's stdin and reads the result from its stdout; `InProcess(func,
 Options)` calls a function that returns the same contract bytes. `Result` is
   the generated `ParserResult`
+- a third constructor, `SidecarScript(process.Program, script []byte,
+Options)` (#38, reused by #39), is for a program that reads its own code
+  from stdin (`python3 -I -`, `node -`): its stdin is the script, a newline,
+  and one final line `kpv_parse("<the source in standard base64>")` and a
+  newline (`ScriptEntry`; the call reads the same in Python and JavaScript).
+  The base64 alphabet has no quote, backslash or newline, so no source ends
+  the literal. Everything else is `Sidecar`'s: `MaxSource`, `invalidSource`,
+  the timeout, the output cap, `Validate` and the kinds apply to the source as
+  given, never to the framed stdin, so a source of exactly 1 MiB passes and
+  ranges are checked against the source's length (`script_test.go`, through
+  the fake's `frame` mode, which answers only when its stdin hashes to the
+  expected framing). The script is copied
 - the harness takes bytes and never a path: it imports no agent package but
   `internal/process`, and neither `os` nor `path/filepath`
   (`source_test.go`). The caller reads the source through the path guard

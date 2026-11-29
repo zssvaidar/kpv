@@ -1,0 +1,737 @@
+{
+  "fixtures": [
+    {
+      "name": "module level source and destination",
+      "pattern": "source, destination",
+      "source": "from confluent_kafka import Consumer, Producer\n\nconsumer = Consumer({\"group.id\": \"g\"})\nconsumer.subscribe([\"orders\"])\nproducer = Producer({})\nproducer.produce(\"paid\", value=b\"x\")\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "consumer.subscribe([\"orders\"])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "paid",
+          "text": "producer.produce(\"paid\", value=b\"x\")"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\n\nconsumer = Consumer({\"group.id\": \"g\"})",
+        "producer = Producer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "from import with aliases",
+      "pattern": "import",
+      "source": "from confluent_kafka import Consumer as KC, Producer as KP, KafkaError\nc = KC({})\nc.subscribe(['in'])\np = KP({})\np.produce('out')\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe(['in'])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "p.produce('out')"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer as KC, Producer as KP, KafkaError\nc = KC({})",
+        "p = KP({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "import confluent_kafka",
+      "pattern": "import",
+      "source": "import confluent_kafka\nc = confluent_kafka.Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": ["import confluent_kafka\nc = confluent_kafka.Consumer({})"],
+      "warnings": []
+    },
+    {
+      "name": "import confluent_kafka as an alias",
+      "pattern": "import",
+      "source": "import confluent_kafka as ck\np = ck.Producer({})\np.produce(topic=\"out\", key=b\"k\", value=b\"v\")\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "p.produce(topic=\"out\", key=b\"k\", value=b\"v\")"
+        }
+      ],
+      "regions": ["import confluent_kafka as ck\np = ck.Producer({})"],
+      "warnings": []
+    },
+    {
+      "name": "a one-element tuple",
+      "pattern": "source",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe((\"orders\",))\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "c.subscribe((\"orders\",))"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "nested in a function and a loop",
+      "pattern": "source, destination, nesting",
+      "source": "from confluent_kafka import Consumer, Producer\n\n\ndef main():\n    consumer = Consumer({})\n    consumer.subscribe([\"in\"])\n    producer = Producer({})\n    while True:\n        message = consumer.poll(1.0)\n        if message is None:\n            continue\n        for _ in range(2):\n            producer.produce(\"out\", message.value())\n\n\nif __name__ == \"__main__\":\n    main()\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "consumer.subscribe([\"in\"])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "producer.produce(\"out\", message.value())"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\n\n\ndef main():\n    consumer = Consumer({})",
+        "producer = Producer({})\n    while True:\n        message = consumer.poll(1.0)\n        if message is None:\n            continue\n        for _ in range(2):",
+        "if __name__ == \"__main__\":\n    main()"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a module-level client used in a function",
+      "pattern": "binding",
+      "source": "from confluent_kafka import Consumer, Producer\nproducer = Producer({})\n\ndef send(value):\n    producer.produce(\"out\", value)\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "producer.produce(\"out\", value)"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nproducer = Producer({})\n\ndef send(value):"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "an annotated assignment",
+      "pattern": "binding",
+      "source": "from confluent_kafka import Consumer, Producer\nc: Consumer = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc: Consumer = Consumer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a statement over several lines",
+      "pattern": "destination",
+      "source": "from confluent_kafka import Consumer, Producer\np = Producer({})\np.produce(\n    \"out\",\n    value=b\"v\",  # the payload\n)\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "p.produce(\n    \"out\",\n    value=b\"v\",  # the payload\n)"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\np = Producer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "two stages on one line",
+      "pattern": "source, destination",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({}); p = Producer({})\nc.subscribe([\"a\"]); p.produce(\"b\")\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "a",
+          "text": "c.subscribe([\"a\"])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "b",
+          "text": "p.produce(\"b\")"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({}); p = Producer({})",
+        ";"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "comments and text between statements",
+      "pattern": "coverage",
+      "source": "# a header comment\nfrom confluent_kafka import Consumer, Producer\n\n# the consumer\nc = Consumer({})  # trailing\n\n\nc.subscribe([\"in\"])  # after the stage\nprint(\"done\")\n# the end\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "# a header comment\nfrom confluent_kafka import Consumer, Producer\n\n# the consumer\nc = Consumer({})  # trailing",
+        "# after the stage\nprint(\"done\")\n# the end"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII before a stage",
+      "pattern": "ranges",
+      "source": "# Grüße, 注文\nfrom confluent_kafka import Consumer, Producer\ngreeting = \"héllo wörld 🎉\"\nc = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "# Grüße, 注文\nfrom confluent_kafka import Consumer, Producer\ngreeting = \"héllo wörld 🎉\"\nc = Consumer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII on the stage's line",
+      "pattern": "ranges",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nlabel = \"ünïcode\"; c.subscribe([\"in\"])  # 注文 🎉\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nlabel = \"ünïcode\";",
+        "# 注文 🎉"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII inside a stage",
+      "pattern": "ranges",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([  # заказы\n    \"orders\"])\np = Producer({})\np.produce(\"out\", value=\"ü🎉\".encode())\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "c.subscribe([  # заказы\n    \"orders\"])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "p.produce(\"out\", value=\"ü🎉\".encode())"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})",
+        "p = Producer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "CRLF line endings",
+      "pattern": "ranges",
+      "source": "from confluent_kafka import Consumer, Producer\r\nc = Consumer({})\r\n# é\r\nc.subscribe([\"in\"])\r\np = Producer({})\r\np.produce(\r\n    \"out\")\r\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "p.produce(\r\n    \"out\")"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\r\nc = Consumer({})\r\n# é",
+        "p = Producer({})"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a UTF-8 byte-order mark",
+      "pattern": "ranges",
+      "source": "﻿from confluent_kafka import Consumer, Producer\nc = Consumer({}); c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "﻿from confluent_kafka import Consumer, Producer\nc = Consumer({});"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a byte-order mark with a stage on line 1",
+      "pattern": "ranges",
+      "source": "﻿import confluent_kafka; c = confluent_kafka.Consumer({}); c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": ["﻿import confluent_kafka; c = confluent_kafka.Consumer({});"],
+      "warnings": []
+    },
+    {
+      "name": "tabs",
+      "pattern": "ranges",
+      "source": "from confluent_kafka import Consumer, Producer\ndef main():\n\tc = Consumer({})\n\tif True:\n\t\tc.subscribe([\"in\"])\t# é\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\ndef main():\n\tc = Consumer({})\n\tif True:",
+        "# é"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a coding line",
+      "pattern": "ranges",
+      "source": "# -*- coding: latin-1 -*-\nfrom confluent_kafka import Consumer, Producer\nname = \"café\"\nc = Consumer({})\nc.subscribe([\"cafe\"])  # café\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "cafe",
+          "text": "c.subscribe([\"cafe\"])"
+        }
+      ],
+      "regions": [
+        "# -*- coding: latin-1 -*-\nfrom confluent_kafka import Consumer, Producer\nname = \"café\"\nc = Consumer({})",
+        "# café"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a form feed and a vertical tab",
+      "pattern": "coverage",
+      "source": "from confluent_kafka import Consumer, Producer\n\f\nc = Consumer({})  # \u000b\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c.subscribe([\"in\"])"
+        }
+      ],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\n\f\nc = Consumer({})  # \u000b"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "no client",
+      "pattern": "no stage",
+      "source": "import json\n\nprint(json.dumps({}))\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": ["import json\n\nprint(json.dumps({}))"],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "an empty file",
+      "pattern": "no stage",
+      "source": "",
+      "status": "parsed",
+      "stages": [],
+      "regions": [],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a whitespace-only file",
+      "pattern": "no stage",
+      "source": " \n\t\r\n\f \n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "only comments",
+      "pattern": "no stage",
+      "source": "# nothing here\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": ["# nothing here"],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "kafka-python's KafkaConsumer",
+      "pattern": "near miss",
+      "source": "from kafka import KafkaConsumer, KafkaProducer\nc = KafkaConsumer()\nc.subscribe([\"in\"])\np = KafkaProducer()\np.produce(\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from kafka import KafkaConsumer, KafkaProducer\nc = KafkaConsumer()\nc.subscribe([\"in\"])\np = KafkaProducer()\np.produce(\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "kafka.KafkaConsumer",
+      "pattern": "near miss",
+      "source": "import kafka\nc = kafka.KafkaConsumer()\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "import kafka\nc = kafka.KafkaConsumer()\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a Consumer from another module",
+      "pattern": "near miss",
+      "source": "from other import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"in\"])\np = Producer({})\np.produce(\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from other import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"in\"])\np = Producer({})\np.produce(\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a relative import of confluent_kafka",
+      "pattern": "near miss",
+      "source": "from .confluent_kafka import Consumer\nc = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from .confluent_kafka import Consumer\nc = Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "Consumer rebound after the import",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nfrom other import Consumer\nc = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nfrom other import Consumer\nc = Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a star import",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import *\nc = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import *\nc = Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a topic held in a variable",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\ntopic = \"in\"\nc = Consumer({})\nc.subscribe([topic])\np = Producer({})\np.produce(topic)\np.produce(topic=topic)\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\ntopic = \"in\"\nc = Consumer({})\nc.subscribe([topic])\np = Producer({})\np.produce(topic)\np.produce(topic=topic)"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a topic built by an f-string",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nn = 1\nc = Consumer({})\nc.subscribe([f\"in-{n}\"])\np = Producer({})\np.produce(f\"out-{n}\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nn = 1\nc = Consumer({})\nc.subscribe([f\"in-{n}\"])\np = Producer({})\np.produce(f\"out-{n}\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a concatenated topic",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"in\" + \"-1\"])\nc.subscribe([\"in\" \"-1\"])\np = Producer({})\np.produce(\"out\"\n    \"-1\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"in\" + \"-1\"])\nc.subscribe([\"in\" \"-1\"])\np = Producer({})\np.produce(\"out\"\n    \"-1\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a bytes topic",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\np = Producer({})\np.produce(b\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\np = Producer({})\np.produce(b\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "two topics in one subscribe",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"a\", \"b\"])\nc.subscribe([])\nc.subscribe(\"a\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"a\", \"b\"])\nc.subscribe([])\nc.subscribe(\"a\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "subscribe with more arguments",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"a\"], on_assign=print)\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.subscribe([\"a\"], on_assign=print)"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "produce with an ambiguous topic",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\np = Producer({})\np.produce(\"a\", topic=\"b\")\np.produce(*[\"a\"])\np.produce(\"a\", **{})\np.produce()\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\np = Producer({})\np.produce(\"a\", topic=\"b\")\np.produce(*[\"a\"])\np.produce(\"a\", **{})\np.produce()"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client assigned twice",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc = Consumer({\"a\": 1})\nc.subscribe([\"in\"])\np = Producer({})\np += 1\np.produce(\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc = Consumer({\"a\": 1})\nc.subscribe([\"in\"])\np = Producer({})\np += 1\np.produce(\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client bound in another function",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\ndef make():\n    c = Consumer({})\n\ndef use():\n    c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\ndef make():\n    c = Consumer({})\n\ndef use():\n    c.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a module client rebound by a global",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\n\ndef reset():\n    global c\n    c = None\n\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\n\ndef reset():\n    global c\n    c = None\n\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client shadowed in the function",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\n\ndef use(c):\n    c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\n\ndef use(c):\n    c.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client from a chained assignment",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\na = c = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\na = c = Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client bound by a for loop",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nfor c in [Consumer({})]:\n    c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nfor c in [Consumer({})]:\n    c.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a consumer that produces",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.produce(\"out\")\np = Producer({})\np.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nc.produce(\"out\")\np = Producer({})\np.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a client on an attribute",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nclass Worker:\n    def __init__(self):\n        self.consumer = Consumer({})\n        self.consumer.subscribe([\"in\"])\n        self.producer = Producer({})\n        self.producer.produce(\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nclass Worker:\n    def __init__(self):\n        self.consumer = Consumer({})\n        self.consumer.subscribe([\"in\"])\n        self.producer = Producer({})\n        self.producer.produce(\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "an import inside a function",
+      "pattern": "near miss",
+      "source": "def main():\n    from confluent_kafka import Consumer\n    c = Consumer({})\n    c.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "def main():\n    from confluent_kafka import Consumer\n    c = Consumer({})\n    c.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "an import inside a try",
+      "pattern": "near miss",
+      "source": "try:\n    from confluent_kafka import Consumer\nexcept ImportError:\n    Consumer = None\nc = Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "try:\n    from confluent_kafka import Consumer\nexcept ImportError:\n    Consumer = None\nc = Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "an import inside a try with no rebinding",
+      "pattern": "near miss",
+      "source": "try:\n    import confluent_kafka\nexcept ImportError:\n    pass\nc = confluent_kafka.Consumer({})\nc.subscribe([\"in\"])\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "try:\n    import confluent_kafka\nexcept ImportError:\n    pass\nc = confluent_kafka.Consumer({})\nc.subscribe([\"in\"])"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a call that is not its own statement",
+      "pattern": "near miss",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nx = c.subscribe([\"in\"])\np = Producer({})\nprint(p.produce(\"out\"))\nresult = p.produce(\"out\")\n",
+      "status": "parsed",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({})\nx = c.subscribe([\"in\"])\np = Producer({})\nprint(p.produce(\"out\"))\nresult = p.produce(\"out\")"
+      ],
+      "warnings": ["No confluent-kafka consumer or producer was recognized."]
+    },
+    {
+      "name": "a syntax error",
+      "pattern": "unparseable",
+      "source": "from confluent_kafka import Consumer, Producer\nc = Consumer({)\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [
+        "from confluent_kafka import Consumer, Producer\nc = Consumer({)"
+      ],
+      "warnings": [
+        "closing parenthesis ')' does not match opening parenthesis '{' (line 2)"
+      ]
+    },
+    {
+      "name": "an unterminated string",
+      "pattern": "unparseable",
+      "source": "x = \"abc\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": ["x = \"abc"],
+      "warnings": ["unterminated string literal (detected at line 1) (line 1)"]
+    },
+    {
+      "name": "an indentation error",
+      "pattern": "unparseable",
+      "source": "def f():\nreturn 1\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": ["def f():\nreturn 1"],
+      "warnings": [
+        "expected an indented block after function definition on line 1 (line 2)"
+      ]
+    },
+    {
+      "name": "nesting deep enough to exhaust the parser",
+      "pattern": "unparseable",
+      "generated": {
+        "repeat": "-",
+        "times": 100000,
+        "suffix": "1"
+      },
+      "status": "unparseable",
+      "stages": [],
+      "regions": null,
+      "warnings": ["Python could not parse this file ("],
+      "warningsArePrefixes": true
+    }
+  ]
+}
