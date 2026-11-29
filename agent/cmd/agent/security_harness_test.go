@@ -115,17 +115,13 @@ var (
 )
 
 // agentBinary builds agent/cmd/agent once per test process with the go
-// command on the test's own PATH. The binary sits in a directory of its own
-// that the process removes on exit.
+// command on the test's own PATH, into the first caller's temporary
+// directory, which the testing package removes when that test ends. The one
+// caller is TestSecurityBoundary, whose restart runs inside it.
 func agentBinary(t *testing.T) string {
 	t.Helper()
 	buildOnce.Do(func() {
-		dir, err := os.MkdirTemp("", "kpv-security-agent-")
-		if err != nil {
-			buildErr = err
-			return
-		}
-		builtBinary = filepath.Join(dir, "agent")
+		builtBinary = filepath.Join(t.TempDir(), "agent")
 		command := exec.Command("go", "build", "-o", builtBinary, ".")
 		output, err := command.CombinedOutput()
 		if err != nil {

@@ -117,64 +117,12 @@ func discoverRoutesIn(dir string) ([]registeredRoute, []string) {
 	}
 
 	var patterns []string
-	tableLoops := 0
-	ast.Inspect(newHandler.Body, func(node ast.Node) bool {
-		call, ok := node.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		selector, ok := call.Fun.(*ast.SelectorExpr)
-		if !ok || (selector.Sel.Name != "Handle" && selector.Sel.Name != "HandleFunc") || len(call.Args) != 2 {
-			return true
-		}
-		if pattern, ok := resolve(call.Args[0]); ok {
-			patterns = append(patterns, pattern)
-			return true
-		}
-		// The one registration that is not a pattern is the loop over the
-		// table newHandler is handed: r.pattern of a range over routes.
-		if field, ok := call.Args[0].(*ast.SelectorExpr); ok && field.Sel.Name == "pattern" {
-			tableLoops++
-			return true
-		}
-		fail("newHandler registers %s with a pattern the suite cannot resolve to a method and path", selector.Sel.Name)
-		return true
-	})
-	if tableLoops != 1 {
-		fail("newHandler registers the table it is handed %d times, want once", tableLoops)
-	}
-	rows := 0
-	ast.Inspect(apiRoutes.Body, func(node ast.Node) bool {
-		literal, ok := node.(*ast.CompositeLit)
-		if !ok {
-			return true
-		}
-		if _, isArray := literal.Type.(*ast.ArrayType); isArray {
-			for _, element := range literal.Elts {
-				row, ok := element.(*ast.CompositeLit)
-				if !ok || len(row.Elts) == 0 {
-					fail("an apiRoutes row is not a route literal")
-					continue
-				}
-				first := row.Elts[0]
-				if pair, ok := first.(*ast.KeyValueExpr); ok {
-					first = pair.Value
-				}
-				pattern, ok := resolve(first)
-				if !ok {
-					fail("an apiRoutes row has a pattern the suite cannot resolve")
-					continue
-				}
-				patterns = append(patterns, pattern)
-				rows++
-			}
-			return false
-		}
-		return true
-	})
-	if rows == 0 {
-		fail("apiRoutes has no rows the suite can read")
-	}
+	newHandlerPatterns, handlerProblems := readNewHandler(newHandler, resolve)
+	patterns = append(patterns, newHandlerPatterns...)
+	problems = append(problems, handlerProblems...)
+	tablePatterns, tableProblems := readAPIRoutes(apiRoutes, resolve)
+	patterns = append(patterns, tablePatterns...)
+	problems = append(problems, tableProblems...)
 
 	var out []registeredRoute
 	seen := map[string]bool{}
@@ -192,6 +140,160 @@ func discoverRoutesIn(dir string) ([]registeredRoute, []string) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].pattern < out[j].pattern })
 	return out, problems
+}
+
+// readNewHandler reads newHandler statement by statement, and accepts only
+// the shapes it can resolve: the one mux := http.NewServeMux(), one loop
+// "for _, r := range routes { mux.Handle(r.pattern, r.handler) }" over the
+// table it is handed, mux.Handle or mux.HandleFunc calls whose pattern is a
+// string or a constant and whose handler does not name the mux or the
+// table, and the return of g.wrap(mux). Any other statement, or the mux
+// named anywhere else, is a problem, so a route registered some other way
+// (h := mux.Handle; h(...), a helper handed the mux) fails the suite rather
+// than going unattacked.
+func readNewHandler(newHandler *ast.FuncDecl, resolve func(ast.Expr) (string, bool)) ([]string, []string) {
+	var patterns, problems []string
+	fail := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
+	params := newHandler.Type.Params.List
+	if len(params) != 2 || len(params[1].Names) != 1 {
+		return nil, []string{"newHandler does not take (guard, routes), so the suite cannot read it"}
+	}
+	table := params[1].Names[0].Name
+	isIdent := func(e ast.Expr, name string) bool {
+		ident, ok := e.(*ast.Ident)
+		return ok && ident.Name == name
+	}
+	names := func(node ast.Node, name string) bool {
+		found := false
+		ast.Inspect(node, func(n ast.Node) bool {
+			if ident, ok := n.(*ast.Ident); ok && ident.Name == name {
+				found = true
+			}
+			return !found
+		})
+		return found
+	}
+	// handle reads mux.Handle(a, b) or mux.HandleFunc(a, b).
+	handle := func(stmt ast.Stmt) (*ast.CallExpr, bool) {
+		expression, ok := stmt.(*ast.ExprStmt)
+		if !ok {
+			return nil, false
+		}
+		call, ok := expression.X.(*ast.CallExpr)
+		if !ok || len(call.Args) != 2 {
+			return nil, false
+		}
+		selector, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !isIdent(selector.X, "mux") || (selector.Sel.Name != "Handle" && selector.Sel.Name != "HandleFunc") {
+			return nil, false
+		}
+		return call, true
+	}
+	muxes, loops, returns := 0, 0, 0
+	for i, stmt := range newHandler.Body.List {
+		switch statement := stmt.(type) {
+		case *ast.AssignStmt:
+			call, ok := singleCall(statement)
+			if ok && i == 0 && statement.Tok == token.DEFINE && isIdent(statement.Lhs[0], "mux") && len(call.Args) == 0 && isSelector(call.Fun, "http", "NewServeMux") {
+				muxes++
+				continue
+			}
+		case *ast.RangeStmt:
+			if isIdent(statement.X, table) && isIdent(statement.Key, "_") && statement.Value != nil && len(statement.Body.List) == 1 {
+				row, _ := statement.Value.(*ast.Ident)
+				call, ok := handle(statement.Body.List[0])
+				if row != nil && ok && isSelector(call.Args[0], row.Name, "pattern") && isSelector(call.Args[1], row.Name, "handler") {
+					loops++
+					continue
+				}
+			}
+		case *ast.ExprStmt:
+			if call, ok := handle(statement); ok {
+				pattern, resolved := resolve(call.Args[0])
+				switch {
+				case !resolved:
+					fail("newHandler registers a pattern the suite cannot resolve to a method and path")
+				case names(call.Args[1], "mux") || names(call.Args[1], table):
+					fail("newHandler hands the mux or the table to the handler for %s, which could register what the suite does not see", pattern)
+				default:
+					patterns = append(patterns, pattern)
+				}
+				continue
+			}
+		case *ast.ReturnStmt:
+			if i == len(newHandler.Body.List)-1 && len(statement.Results) == 1 {
+				if call, ok := statement.Results[0].(*ast.CallExpr); ok && isSelector(call.Fun, "g", "wrap") && len(call.Args) == 1 && isIdent(call.Args[0], "mux") {
+					returns++
+					continue
+				}
+			}
+		}
+		fail("newHandler's statement %d is not a registration shape the suite reads (mux := http.NewServeMux(), the loop over %s, mux.Handle with a constant pattern, return g.wrap(mux)), so a route it adds would go unattacked", i+1, table)
+	}
+	if muxes != 1 || loops != 1 || returns != 1 {
+		fail("newHandler makes %d muxes, loops %d times over its table and returns %d times, want one of each", muxes, loops, returns)
+	}
+	return patterns, problems
+}
+
+// readAPIRoutes reads apiRoutes, which must be exactly one return of a
+// []route literal whose rows each start with a pattern the suite resolves.
+// Anything else (a row in a variable, append, a loop) is a problem.
+func readAPIRoutes(apiRoutes *ast.FuncDecl, resolve func(ast.Expr) (string, bool)) ([]string, []string) {
+	refuse := []string{"apiRoutes is not exactly one return of a []route literal, so a row it adds another way would go unattacked"}
+	if len(apiRoutes.Body.List) != 1 {
+		return nil, refuse
+	}
+	statement, ok := apiRoutes.Body.List[0].(*ast.ReturnStmt)
+	if !ok || len(statement.Results) != 1 {
+		return nil, refuse
+	}
+	literal, ok := statement.Results[0].(*ast.CompositeLit)
+	if !ok {
+		return nil, refuse
+	}
+	if _, isArray := literal.Type.(*ast.ArrayType); !isArray {
+		return nil, refuse
+	}
+	var patterns, problems []string
+	for _, element := range literal.Elts {
+		row, ok := element.(*ast.CompositeLit)
+		if !ok || len(row.Elts) == 0 {
+			problems = append(problems, "an apiRoutes row is not a route literal")
+			continue
+		}
+		first := row.Elts[0]
+		if pair, ok := first.(*ast.KeyValueExpr); ok {
+			first = pair.Value
+		}
+		pattern, ok := resolve(first)
+		if !ok {
+			problems = append(problems, "an apiRoutes row has a pattern the suite cannot resolve")
+			continue
+		}
+		patterns = append(patterns, pattern)
+	}
+	if len(patterns) == 0 {
+		problems = append(problems, "apiRoutes has no rows the suite can read")
+	}
+	return patterns, problems
+}
+
+func singleCall(statement *ast.AssignStmt) (*ast.CallExpr, bool) {
+	if len(statement.Lhs) != 1 || len(statement.Rhs) != 1 {
+		return nil, false
+	}
+	call, ok := statement.Rhs[0].(*ast.CallExpr)
+	return call, ok
+}
+
+func isSelector(e ast.Expr, x, name string) bool {
+	selector, ok := e.(*ast.SelectorExpr)
+	if !ok || selector.Sel.Name != name {
+		return false
+	}
+	ident, ok := selector.X.(*ast.Ident)
+	return ok && ident.Name == x
 }
 
 // routeRow is what one route takes. Every corpus is applied through it:
@@ -484,6 +586,30 @@ func TestSecurityRouteDiscoveryResolvesEveryRegistrationShape(t *testing.T) {
 	_, problems = plant(t, table+"func newHandler(g *guard, routes []route) http.Handler {\n\tmux := http.NewServeMux()\n\tmux.Handle(\"GET /api/{name}\", x)\n\treturn g.wrap(mux)\n}\n")
 	if len(problems) < 2 {
 		t.Errorf("a wildcard pattern and a missing table loop were not both reported: %v", problems)
+	}
+	// Registrations in shapes the suite does not read are refused, never
+	// left out: each of these serves a route with no row.
+	const handler = "func newHandler(g *guard, routes []route) http.Handler {\n\tmux := http.NewServeMux()\n\tfor _, r := range routes { mux.Handle(r.pattern, r.handler) }\n%s\n\treturn g.wrap(mux)\n}\n"
+	for name, body := range map[string]string{
+		"a method value":        "\th := mux.Handle\n\th(\"GET /api/extra\", x)",
+		"a helper handed mux":   "\tregisterMore(mux)",
+		"a handler handed mux":  "\tmux.Handle(healthPattern, more(mux))",
+		"a deferred register":   "\tdefer mux.Handle(\"GET /api/extra\", x)",
+		"a register in a block": "\tif true {\n\t\tmux.Handle(\"GET /api/extra\", x)\n\t}",
+		"a second loop":         "\tfor _, r := range routes { mux.Handle(r.pattern, r.handler) }",
+	} {
+		if _, problems := plant(t, table+fmt.Sprintf(handler, body)); len(problems) == 0 {
+			t.Errorf("newHandler registering with %s was not refused", name)
+		}
+	}
+	for name, rows := range map[string]string{
+		"a row in a variable appended": "func apiRoutes() []route {\n\textra := route{\"GET /api/extra\", h}\n\treturn append([]route{{healthPattern, h}}, extra)\n}\n",
+		"a table built in a loop":      "func apiRoutes() []route {\n\tvar out []route\n\tfor _, p := range []string{\"GET /api/extra\"} { out = append(out, route{p, h}) }\n\treturn out\n}\n",
+		"a table from a function":      "func apiRoutes() []route { return more() }\n",
+	} {
+		if _, problems := plant(t, rows+fmt.Sprintf(handler, "")); len(problems) == 0 {
+			t.Errorf("apiRoutes with %s was not refused", name)
+		}
 	}
 
 	routes := discoverRoutes(t)

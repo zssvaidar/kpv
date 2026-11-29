@@ -45,7 +45,11 @@ func (f *fixture) bodyCorpus(t *testing.T, route attackRoute, marker string) []b
 	substituted := func(raw string) []byte {
 		return bytes.Replace(template, []byte(placeholder), []byte(raw), 1)
 	}
-	over := substituted(marker + strings.Repeat("a", route.row.cap+1-len(template)+len(placeholder)-len(marker)))
+	// One byte over the cap, and otherwise the route's valid body: padded
+	// with JSON whitespace, so the size is the only thing wrong with it and
+	// a raised cap shows. paddedToCap holds that the same body at the cap
+	// is accepted.
+	over := paddedTo(valid, route.row.cap+1)
 	inner := valid[1 : len(valid)-1]
 	field := func(json string) []byte { return []byte("{" + json + "," + string(inner) + "}") }
 	cases := []bodyCase{
@@ -80,6 +84,38 @@ func (f *fixture) bodyCorpus(t *testing.T, route attackRoute, marker string) []b
 		cases = append(cases, bodyCase{name: "a text over 1 MiB", body: body, tooLarge: true})
 	}
 	return cases
+}
+
+// paddedTo is body with spaces after its opening brace until it is size
+// bytes, which leaves the JSON it holds unchanged.
+func paddedTo(body []byte, size int) []byte {
+	if len(body) >= size {
+		return body
+	}
+	return append(append([]byte("{"), bytes.Repeat([]byte(" "), size-len(body))...), body[1:]...)
+}
+
+// paddedToCap sends each body-taking route its valid body padded to exactly
+// its cap, with Content-Length and chunked: the route reads it, so it is
+// not refused invalid. Together with the over-the-cap case, which is the
+// same body one byte longer, this pins the cap from both sides.
+func (f *fixture) paddedToCap(t *testing.T) {
+	for _, route := range f.routes {
+		if !route.takesBody() {
+			continue
+		}
+		invalid := f.invalidAnswer(t, route)
+		target, valid := route.build(t, route.row.valid(f))
+		for _, chunked := range []bool{false, true} {
+			header := f.a.authorized()
+			header.Set("Content-Type", "application/json")
+			got := f.a.send(request{method: route.method, target: target, body: paddedTo(valid, route.row.cap), header: header, chunked: chunked})
+			if got.status >= 500 || (errorKind(got) == "invalid" && messageOf(got) == messageOf(invalid)) {
+				t.Errorf("%s refused its valid body padded to exactly its cap of %d bytes (chunked %v): %d %s", route.pattern, route.row.cap, chunked, got.status, shortPath(string(got.body)))
+			}
+		}
+		f.restoreRoots(t)
+	}
 }
 
 func quote(text string) string {
@@ -164,6 +200,8 @@ func (f *fixture) bodiesAndHeaders(t *testing.T) {
 		})
 	}
 	unchanged(t, "the body corpus", before, f.s.base, f.s.markers)
+	// After the snapshot: a body at the cap is read and acted on.
+	t.Run("a valid body padded to the cap", f.paddedToCap)
 
 	t.Run("headers over the cap", f.headersOverTheCap)
 	t.Run("headers slower than the timeout", f.slowHeaders)
