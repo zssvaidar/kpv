@@ -4,7 +4,7 @@
 // entry, or creating a pipeline, draws it (#9), and the side panel shows
 // which block is selected in it, with the controls to edit the chain (#11),
 // and the form that configures it: for the Kafka source or destination (#12),
-// and for a filter, transform or validate step (#13). An entry that did not
+// and for a processing step of any type (#13, #88). An entry that did not
 // open says why in place of the graph. Edits are kept here, in memory, as the pipeline the
 // graph draws; saving them is #3. So is what was typed into a form and not
 // yet saved into that pipeline, per block, so selecting another block keeps
@@ -400,7 +400,7 @@ export function Shell(props: {
     const draft = current?.drafts[role];
     return draft !== undefined && 'role' in draft ? draft : null;
   };
-  // The filter, transform or validate step the selection is, if it is one.
+  // The processing step the selection is, if it is one.
   const placed = pipeline === null ? null : blockForNode(pipeline, selected);
   const stepId =
     placed?.role === 'step' &&

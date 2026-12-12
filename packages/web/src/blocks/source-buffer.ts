@@ -11,6 +11,8 @@
 //     own line ending, so a CRLF file stays CRLF and a missing final newline
 //     stays missing
 //   - what the node says for each state, and for each refusal kind #87 has
+//   - whether the agent will read a path at all, which the panel asks before
+//     it saves a step's reference (#88)
 //
 // The editor (CodeMirror) splits a document on \r\n, \r and \n and gives its
 // text back joined by \n, so the buffer holds that normalized text and the
@@ -308,6 +310,27 @@ export function edited(buffer: LoadedSource, text: string): LoadedSource {
 }
 
 // What the node says.
+
+/**
+ * Whether the agent will read and write this path (#87). The schema's
+ * pattern (`customCodeReference`'s `path`) lets through what
+ * sourceRefusalWords.invalid refuses: an empty, "." or ".." segment, a
+ * segment starting with ".", and a trailing "/", which is an empty last
+ * segment. The agent's own check is sourceSegments in
+ * agent/internal/catalog/source.go; this is the same rule, so the panel can
+ * say what a read would say before anything is saved (#88).
+ */
+export function agentReadsPath(path: string): boolean {
+  return path
+    .split('/')
+    .every(
+      (segment) =>
+        segment !== '' &&
+        segment !== '.' &&
+        segment !== '..' &&
+        !segment.startsWith('.'),
+    );
+}
 
 /** The sentence for each kind the agent refuses a read or a save with. */
 export const sourceRefusalWords: Record<SourceErrorKind, string> = {

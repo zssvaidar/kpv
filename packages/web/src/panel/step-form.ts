@@ -1,7 +1,11 @@
-// The filter, transform and validate configuration panels' model (#13): what
-// the form holds while someone types, how that becomes a processing step,
-// and what the schema says about it. It follows the Kafka form's model
+// The processing-step configuration panels' model (#13, #88): what the form
+// holds while someone types, how that becomes a processing step, and what
+// the schema says about it. It follows the Kafka form's model
 // (kafka-form.ts) and words what the schema reports the same way.
+//
+// Every step type has a form: filter, transform and validate their
+// configuration, custom code its entrypoint and timeout, and all four the
+// `customCode` reference a step may name (#88).
 //
 // The form never decides on its own what is valid. Every check is the
 // generated Zod schema in @kpv/schema, run on the whole pipeline with the
@@ -9,9 +13,15 @@
 // (graph/edit.ts). What is here is only the mapping between text fields and
 // the step, and where each thing the schema reports belongs in the form.
 //
+// One rule is not the schema's: a path whose segments the agent refuses to
+// read (#87) is shown with that read's own sentence, because the schema's
+// pattern lets it through. The rule and the sentence are both
+// blocks/source-buffer.ts's, not restated here.
+//
 // Nothing here imports React, so all of it is tested without rendering.
 
 import type {
+  CustomCodeStep,
   FilterStep,
   Pipeline,
   ProcessingStep,
@@ -19,6 +29,8 @@ import type {
   ValidateStep,
 } from '@kpv/schema';
 import {
+  customCodeReferenceSchema,
+  customCodeStepSchema,
   expressionSchema,
   fieldPathSchema,
   filterStepSchema,
@@ -26,6 +38,7 @@ import {
   validateStepSchema,
 } from '@kpv/schema';
 
+import { agentReadsPath, sourceRefusalWords } from '../blocks/source-buffer.ts';
 import type { EditResult, SchemaIssue } from '../graph/edit.ts';
 import {
   newStepConfiguration,
@@ -35,16 +48,34 @@ import {
 } from '../graph/edit.ts';
 import { describeIssue } from './kafka-form.ts';
 
-/** The processing steps these panels configure; custom code is #14. */
-export type ConfigurableStep = FilterStep | TransformStep | ValidateStep;
+/**
+ * The processing steps these panels configure: every type there is. The
+ * embedded code editor is #14; this is the step's configuration and the code
+ * it points at.
+ */
+export type ConfigurableStep =
+  FilterStep | TransformStep | ValidateStep | CustomCodeStep;
 
-/** Whether a step is one of them. */
+/** Whether a step is one of them, which every processing step is. */
 export const isConfigurable = (
   step: ProcessingStep,
 ): step is ConfigurableStep =>
   step.type === 'filter' ||
   step.type === 'transform' ||
-  step.type === 'validate';
+  step.type === 'validate' ||
+  step.type === 'customCode';
+
+/**
+ * What the code-reference fields hold, on a step of any type: the file the
+ * step's code is in and the name inside it, each as typed. Both blank leave
+ * the whole `customCode` key out, which every step type allows.
+ */
+export interface CodeDraft {
+  /** '' leaves the whole reference out. */
+  path: string;
+  /** '' leaves it out of the reference. */
+  symbol: string;
+}
 
 /**
  * What the filter form holds: each field as typed. A choice left at '' is
@@ -57,6 +88,7 @@ export interface FilterDraft {
   expression: string;
   /** '', 'true' or 'false'. */
   keepOnMatch: string;
+  customCode: CodeDraft;
 }
 
 /** One row of the transform form. */
@@ -71,6 +103,7 @@ export interface TransformDraft {
   mappings: MappingDraft[];
   /** '', 'true' or 'false'. */
   dropUnmappedFields: string;
+  customCode: CodeDraft;
 }
 
 /** One row of the validate form. */
@@ -89,15 +122,34 @@ export interface ValidateDraft {
   onInvalid: string;
   /** '' leaves it out. */
   deadLetterTopic: string;
+  customCode: CodeDraft;
 }
 
-export type StepDraft = FilterDraft | TransformDraft | ValidateDraft;
+/**
+ * What the custom-code form holds. The timeout is text, like every other
+ * field: a number the schema refuses comes back as that field's error rather
+ * than being corrected here, and '' leaves it out of the step, because the
+ * schema gives it no default.
+ */
+export interface CustomCodeDraft {
+  type: 'customCode';
+  id: string;
+  entrypoint: string;
+  /** '' leaves it out. */
+  timeoutMs: string;
+  customCode: CodeDraft;
+}
+
+export type StepDraft =
+  FilterDraft | TransformDraft | ValidateDraft | CustomCodeDraft;
 
 // The schema's own pieces, read from the generated Zod rather than restated.
 const filterConfiguration = filterStepSchema.shape.configuration.shape;
 const transformConfiguration = transformStepSchema.shape.configuration.shape;
 const validateConfiguration = validateStepSchema.shape.configuration.shape;
 const ruleShape = validateConfiguration.rules.element.shape;
+const customCodeConfiguration = customCodeStepSchema.shape.configuration.shape;
+const referenceShape = customCodeReferenceSchema.shape;
 
 /**
  * The values the schema allows for each choice, and what applies when it is
@@ -138,6 +190,11 @@ export const stepFieldDescription = {
   required: ruleShape.required.unwrap().description ?? '',
   fieldType: ruleShape.fieldType.unwrap().description ?? '',
   onInvalid: validateConfiguration.onInvalid.description ?? '',
+  entrypoint: customCodeConfiguration.entrypoint.description ?? '',
+  timeoutMs: customCodeConfiguration.timeoutMs.unwrap().description ?? '',
+  codeReference: customCodeReferenceSchema.description ?? '',
+  codePath: referenceShape.path.description ?? '',
+  codeSymbol: referenceShape.symbol.unwrap().description ?? '',
 } as const;
 
 const steps = (pipeline: Pipeline): readonly ProcessingStep[] =>
@@ -155,8 +212,18 @@ export function stepFor(
 const boolText = (value: boolean | undefined): string =>
   value === undefined ? '' : String(value);
 
+const numberText = (value: number | undefined): string =>
+  value === undefined ? '' : String(value);
+
+/** The code-reference fields as they start: what the step points at now. */
+const codeDraftFor = (step: ConfigurableStep): CodeDraft => ({
+  path: step.customCode?.path ?? '',
+  symbol: step.customCode?.symbol ?? '',
+});
+
 /** The form as it starts for this step: what the step holds now. */
 export function draftFor(step: ConfigurableStep): StepDraft {
+  const customCode = codeDraftFor(step);
   switch (step.type) {
     case 'filter':
       return {
@@ -164,6 +231,7 @@ export function draftFor(step: ConfigurableStep): StepDraft {
         id: step.id,
         expression: step.configuration.expression,
         keepOnMatch: boolText(step.configuration.keepOnMatch),
+        customCode,
       };
     case 'transform':
       return {
@@ -174,6 +242,7 @@ export function draftFor(step: ConfigurableStep): StepDraft {
           expression: mapping.expression,
         })),
         dropUnmappedFields: boolText(step.configuration.dropUnmappedFields),
+        customCode,
       };
     case 'validate':
       return {
@@ -186,6 +255,15 @@ export function draftFor(step: ConfigurableStep): StepDraft {
         })),
         onInvalid: step.configuration.onInvalid,
         deadLetterTopic: step.configuration.deadLetterTopic ?? '',
+        customCode,
+      };
+    case 'customCode':
+      return {
+        type: 'customCode',
+        id: step.id,
+        entrypoint: step.configuration.entrypoint,
+        timeoutMs: numberText(step.configuration.timeoutMs),
+        customCode,
       };
   }
 }
@@ -226,26 +304,46 @@ const setChoice = (
 };
 
 /**
- * The step the form describes: the pipeline's current step with the typed
- * configuration put in, so whatever the form does not show (its custom code
- * reference) is kept as it is. Not checked: checkStepDraft does that.
+ * The number a typed timeout stands for, or the text as typed when it is not
+ * a number at all, for the schema to say what is wrong with it. '' is left
+ * out of the step: the schema gives the timeout no default, so nothing is
+ * written for a field left blank.
  */
-export function stepFromDraft(
-  pipeline: Pipeline,
-  draft: StepDraft,
-): ConfigurableStep {
-  const base = stepFor(pipeline, draft.id) ?? { id: draft.id };
+const setNumber = (
+  record: Record<string, unknown>,
+  key: string,
+  value: string,
+) => {
+  if (value === '') return;
+  const parsed = Number(value);
+  record[key] = Number.isFinite(parsed) ? parsed : value;
+};
+
+/**
+ * The `customCode` reference the form describes, or `undefined` when both
+ * fields are blank, which leaves the whole key out. A symbol with no path is
+ * put in as it stands, without a path, so the schema refuses it: a reference
+ * requires one.
+ */
+const referenceFromDraft = (
+  draft: CodeDraft,
+): Record<string, unknown> | undefined => {
+  if (draft.path === '' && draft.symbol === '') return undefined;
+  const reference: Record<string, unknown> = {};
+  if (draft.path !== '') reference.path = draft.path;
+  if (draft.symbol !== '') reference.symbol = draft.symbol;
+  return reference;
+};
+
+/** The typed configuration of one draft, as the schema shapes it. */
+function configurationFromDraft(draft: StepDraft): Record<string, unknown> {
   switch (draft.type) {
     case 'filter': {
       const configuration: Record<string, unknown> = {
         expression: draft.expression,
       };
       setChoice(configuration, 'keepOnMatch', draft.keepOnMatch);
-      return {
-        ...base,
-        type: 'filter',
-        configuration,
-      } as unknown as FilterStep;
+      return configuration;
     }
     case 'transform': {
       const configuration: Record<string, unknown> = {
@@ -255,11 +353,7 @@ export function stepFromDraft(
         })),
       };
       setChoice(configuration, 'dropUnmappedFields', draft.dropUnmappedFields);
-      return {
-        ...base,
-        type: 'transform',
-        configuration,
-      } as unknown as TransformStep;
+      return configuration;
     }
     case 'validate': {
       const configuration: Record<string, unknown> = {
@@ -274,13 +368,36 @@ export function stepFromDraft(
       if (draft.deadLetterTopic !== '') {
         configuration.deadLetterTopic = draft.deadLetterTopic;
       }
-      return {
-        ...base,
-        type: 'validate',
-        configuration,
-      } as unknown as ValidateStep;
+      return configuration;
+    }
+    case 'customCode': {
+      const configuration: Record<string, unknown> = {
+        entrypoint: draft.entrypoint,
+      };
+      setNumber(configuration, 'timeoutMs', draft.timeoutMs);
+      return configuration;
     }
   }
+}
+
+/**
+ * The step the form describes: the pipeline's current step with the typed
+ * configuration and the typed code reference put in. Not checked:
+ * checkStepDraft does that.
+ */
+export function stepFromDraft(
+  pipeline: Pipeline,
+  draft: StepDraft,
+): ConfigurableStep {
+  const step: Record<string, unknown> = {
+    ...(stepFor(pipeline, draft.id) ?? { id: draft.id }),
+    type: draft.type,
+    configuration: configurationFromDraft(draft),
+  };
+  const reference = referenceFromDraft(draft.customCode);
+  if (reference === undefined) delete step.customCode;
+  else step.customCode = reference;
+  return step as unknown as ConfigurableStep;
 }
 
 /**
@@ -297,16 +414,46 @@ export interface StepDraftCheck {
   valid: boolean;
 }
 
+/** The field the code reference's path is reported on. */
+export const codePathField = 'customCode.path';
+
 /** What a list of rows is a list of, for "needs at least one ...". */
 const rowNoun: Record<string, string> = { mappings: 'mapping', rules: 'rule' };
 
 /** A schema issue in words, from what Zod reported. */
 export function describeStepIssue(issue: SchemaIssue): string {
+  const { detail } = issue;
   const last = issue.path[issue.path.length - 1];
-  if (issue.code === 'too_small' && issue.detail.origin === 'array') {
+  if (issue.code === 'too_small' && detail.origin === 'array') {
     const noun = typeof last === 'string' ? (rowNoun[last] ?? 'item') : 'item';
-    const minimum = Number(issue.detail.minimum);
+    const minimum = Number(detail.minimum);
     return `Needs at least ${String(minimum)} ${noun}${minimum === 1 ? '' : 's'}.`;
+  }
+  // A key the step does not hold at all, which is a required field the form
+  // left out: the timeout and the symbol are left out on purpose, so this is
+  // a path a symbol was typed without.
+  if (issue.code === 'invalid_type' && detail.expected === 'string') {
+    return 'Required.';
+  }
+  // A number, whose bounds are not a string's length: describeIssue words
+  // too_small and too_big in characters.
+  if (
+    detail.origin === 'number' ||
+    detail.expected === 'number' ||
+    detail.expected === 'int'
+  ) {
+    switch (issue.code) {
+      case 'invalid_type':
+        return detail.expected === 'int'
+          ? 'Must be a whole number.'
+          : 'Must be a number.';
+      case 'too_small':
+        return `Must be at least ${String(detail.minimum)}.`;
+      case 'too_big':
+        return `Must be at most ${String(detail.maximum)}.`;
+      default:
+        return issue.message;
+    }
   }
   return describeIssue(issue);
 }
@@ -335,10 +482,14 @@ export function checkStepDraft(
     if (
       list === 'processingSteps' &&
       at === index &&
-      part === 'configuration' &&
+      (part === 'configuration' || part === 'customCode') &&
       rest.length > 0
     ) {
-      const key = rest.map(String).join('.');
+      // A configuration field is named by its place in the configuration; a
+      // reference field keeps its customCode. in front, so the two cannot
+      // collide.
+      const where = part === 'configuration' ? rest : [part, ...rest];
+      const key = where.map(String).join('.');
       fields[key] ??= describeStepIssue(issue);
     } else {
       const where = issue.path.map(String).join('.');
@@ -346,6 +497,18 @@ export function checkStepDraft(
         `${where === '' ? '' : `${where}: `}${describeStepIssue(issue)}`,
       );
     }
+  }
+  // The one check the schema does not make: the pattern allows a path the
+  // agent will not read (#87), and saving one would leave a reference whose
+  // file can never be opened. Only when the schema found nothing else wrong
+  // with the path, so its own message is never replaced.
+  const { path } = draft.customCode;
+  if (
+    path !== '' &&
+    fields[codePathField] === undefined &&
+    !agentReadsPath(path)
+  ) {
+    fields[codePathField] = sourceRefusalWords.invalid;
   }
   return {
     fields,
@@ -357,11 +520,16 @@ export function checkStepDraft(
 /**
  * Saves the form: the step through updateStep, the same validated path
  * every graph edit takes. A form the schema refuses comes back as a
- * rejection carrying the pipeline unchanged.
+ * rejection carrying the pipeline unchanged, and so does the one thing the
+ * schema does not check, a path the agent will not read (#87).
  */
 export function saveStepDraft(
   pipeline: Pipeline,
   draft: StepDraft,
 ): EditResult {
+  const { path } = draft.customCode;
+  if (path !== '' && !agentReadsPath(path)) {
+    return { ok: false, pipeline, reason: sourceRefusalWords.invalid };
+  }
   return updateStep(pipeline, stepFromDraft(pipeline, draft));
 }

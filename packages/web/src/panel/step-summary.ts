@@ -1,4 +1,4 @@
-// What a filter, transform or validate step will do, in plain words (#13).
+// What a processing step will do, in plain words (#13, #88).
 //
 // A summary is derived from the step's configuration every time it is shown
 // and is never stored with it. It says what the configuration states and no
@@ -6,6 +6,9 @@
 // A step with nothing set says so, and so does one still holding the
 // placeholder every new step of its type starts with (newStepConfiguration
 // in graph/edit.ts), rather than describing it as though someone chose it.
+// A custom-code step says which code it calls and how long a message may
+// spend in it; a timeout left out is said to be unset, never defaulted,
+// because the schema gives it none.
 //
 // Nothing here imports React, so all of it is tested without rendering.
 
@@ -223,6 +226,56 @@ function validateSummary(configuration: {
   ]);
 }
 
+/** What a step's code reference says, or that it names nothing yet. */
+function referenceSentence(reference: {
+  path?: string;
+  symbol?: string;
+}): string {
+  const path = reference.path;
+  const symbol = reference.symbol;
+  if (blank(path)) {
+    return blank(symbol)
+      ? 'No file is named, so no code is pointed at yet.'
+      : `No file is named, so ${q(symbol ?? '')} is not pointed at yet.`;
+  }
+  return blank(symbol)
+    ? `The code is in ${q(path ?? '')}.`
+    : `The code is ${q(symbol ?? '')} in ${q(path ?? '')}.`;
+}
+
+function customCodeSummary(step: {
+  configuration: { entrypoint?: string; timeoutMs?: number };
+  customCode?: { path?: string; symbol?: string };
+}): StepSummary {
+  const { configuration } = step;
+  const reference = referenceSentence(step.customCode ?? {});
+  const { timeoutMs } = configuration;
+  const limit =
+    timeoutMs === undefined
+      ? 'No time limit is set for one message in this step.'
+      : `A message has ${String(timeoutMs)} ms in this step.`;
+  if (blank(configuration.entrypoint)) {
+    return summary('empty', [
+      'Not configured: no entrypoint is named, so nothing is called for a message.',
+      reference,
+    ]);
+  }
+  if (
+    same(configuration, newStepConfiguration.customCode) &&
+    step.customCode === undefined
+  ) {
+    return summary('placeholder', [
+      `Not configured yet: this is the entrypoint every new custom-code step starts with, ${q(newStepConfiguration.customCode.entrypoint)}.`,
+      reference,
+    ]);
+  }
+  return summary('configured', [
+    `Calls ${q(configuration.entrypoint ?? '')} for each message.`,
+    reference,
+    limit,
+  ]);
+}
+
 /** What this step will do, in words, from its configuration alone. */
 export function summarizeStep(step: ConfigurableStep): StepSummary {
   switch (step.type) {
@@ -232,5 +285,7 @@ export function summarizeStep(step: ConfigurableStep): StepSummary {
       return transformSummary(step.configuration);
     case 'validate':
       return validateSummary(step.configuration);
+    case 'customCode':
+      return customCodeSummary(step);
   }
 }

@@ -1,6 +1,7 @@
-// The filter, transform and validate forms rendered (#13): their fields, the
-// summary above them, an error next to the field it is about, and the
-// invalid-message action offering only what the schema allows.
+// The step forms rendered (#13, #88): their fields, the summary above them,
+// an error next to the field it is about, the invalid-message action offering
+// only what the schema allows, and on every step type the code reference it
+// may name.
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -9,6 +10,7 @@ import type { Pipeline } from '@kpv/schema';
 
 import { insertStep } from '../graph/edit.ts';
 import { graphFixtures } from '../graph/fixtures.ts';
+import { sourceRefusalWords } from '../blocks/source-buffer.ts';
 import type { StepDraft } from './step-form.ts';
 import { draftFor, stepChoices, stepFor } from './step-form.ts';
 import { StepBlockForm } from './StepBlockForm.tsx';
@@ -231,9 +233,123 @@ describe('the validate form', () => {
   });
 });
 
+describe('the custom-code form (#88)', () => {
+  it('shows the entrypoint, the timeout and the summary', () => {
+    const html = render('apply-discounts');
+    expect(html).toContain('id="step-apply-discounts-entrypoint"');
+    expect(html).toContain('value="apply_discounts"');
+    expect(html).toContain('id="step-apply-discounts-timeoutMs"');
+    expect(field(html, 'timeoutMs')).toContain('value="2000"');
+    expect(html).toContain('data-summary-state="configured"');
+    expect(text(summaryOf(html))).toContain(
+      'Calls “apply_discounts” for each message. The code is “ApplyDiscounts” in “src/discounts.go”. A message has 2000 ms in this step.',
+    );
+  });
+
+  it('calls no timeout a default, and says a blank one is left out', () => {
+    const html = render(
+      'apply-discounts',
+      typed('apply-discounts', { timeoutMs: '' }),
+    );
+    expect(field(html, 'timeoutMs')).not.toMatch(/default/i);
+    expect(text(field(html, 'timeoutMs'))).toContain(
+      'Left blank, nothing is saved for this field.',
+    );
+    expect(text(summaryOf(html))).toContain(
+      'No time limit is set for one message in this step.',
+    );
+    expect(summaryOf(html)).not.toMatch(/default/i);
+  });
+
+  it('shows an inline error and does not save a timeout the schema rejects', () => {
+    const html = render(
+      'apply-discounts',
+      typed('apply-discounts', { timeoutMs: '0' }),
+    );
+    expect(field(html, 'timeoutMs')).toMatch(
+      /class="field-error"[^>]*>Must be at least 1\./,
+    );
+    expect(html).toMatch(/<button type="submit" disabled="">Save/);
+  });
+
+  it('says a newly inserted step is not configured yet', () => {
+    const inserted = insertStep(
+      graphFixtures['zero-processing-steps'],
+      { before: { role: 'source' }, after: { role: 'destination' } },
+      'customCode',
+    );
+    const id = inserted.pipeline.processingSteps?.[0]?.id ?? '';
+    const html = render(id, null, inserted.pipeline);
+    expect(html).toContain('data-summary-state="placeholder"');
+    expect(text(summaryOf(html))).toContain('Not configured yet');
+    expect(text(summaryOf(html))).toContain('No file is named');
+    expect(summaryOf(html)).not.toMatch(/default/i);
+  });
+});
+
+describe('the code reference on every step form (#88)', () => {
+  it('is shown for each step type, with what the step points at', () => {
+    for (const id of [
+      'only-paid',
+      'to-billing-shape',
+      'require-amount',
+      'apply-discounts',
+    ]) {
+      const html = render(id);
+      expect(html).toContain('<legend>Code reference</legend>');
+      expect(html).toContain(`id="step-${id}-customCode-path"`);
+      expect(html).toContain(`id="step-${id}-customCode-symbol"`);
+    }
+    expect(field(render('apply-discounts'), 'customCode.path')).toContain(
+      'value="src/discounts.go"',
+    );
+    expect(field(render('only-paid'), 'customCode.path')).toContain('value=""');
+  });
+
+  it('refuses a symbol with no path next to the path field', () => {
+    const html = render(
+      'only-paid',
+      typed('only-paid', { customCode: { path: '', symbol: 'Paid' } }),
+    );
+    expect(field(html, 'customCode.path')).toMatch(
+      /class="field-error"[^>]*>Required\./,
+    );
+    expect(html).toMatch(/<button type="submit" disabled="">Save/);
+  });
+
+  it("refuses a path the agent will not read with that read's sentence", () => {
+    const html = render(
+      'apply-discounts',
+      typed('apply-discounts', {
+        customCode: { path: 'src/../discounts.go', symbol: '' },
+      }),
+    );
+    expect(text(field(html, 'customCode.path'))).toContain(
+      sourceRefusalWords.invalid,
+    );
+    expect(html).toMatch(/<button type="submit" disabled="">Save/);
+  });
+});
+
 describe('every step form', () => {
-  it('is not shown for custom code or a step that is not there', () => {
-    expect(render('apply-discounts')).toBe('');
+  it('is not shown for a step that is not there', () => {
     expect(render('nope')).toBe('');
+  });
+
+  it('shows what was typed again, so selecting another block loses nothing', () => {
+    // The shell keeps one draft per block (shell/App.tsx) and hands it back
+    // when the block is selected again; the form draws it as it stands.
+    const draft = typed('apply-discounts', {
+      entrypoint: 'handle',
+      timeoutMs: '',
+      customCode: { path: 'src/handle.go', symbol: '' },
+    });
+    const html = render('apply-discounts', draft);
+    expect(html).toContain('data-dirty="true"');
+    expect(field(html, 'entrypoint')).toContain('value="handle"');
+    expect(field(html, 'timeoutMs')).toContain('value=""');
+    expect(field(html, 'customCode.path')).toContain('value="src/handle.go"');
+    expect(text(html)).toContain('Unsaved changes.');
+    expect(html).toMatch(/<button type="submit">Save/);
   });
 });

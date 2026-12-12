@@ -1,8 +1,13 @@
-// The side panel's configuration form for the selected filter, transform or
-// validate step (#13), built the way the Kafka form (#12) is. It shows what
-// step-form.ts says, and hands every change out: the shell keeps what was
-// typed, per block, so selecting another block does not lose it, and saves
-// it through the same validated path the graph's edits take.
+// The side panel's configuration form for the selected processing step (#13,
+// #88), built the way the Kafka form (#12) is. It shows what step-form.ts
+// says, and hands every change out: the shell keeps what was typed, per
+// block, so selecting another block does not lose it, and saves it through
+// the same validated path the graph's edits take.
+//
+// Every step type has one: a filter, transform or validate step's
+// configuration, a custom-code step's entrypoint and timeout, and on all
+// four the code reference the step may name (#88). The editor for the file
+// that reference points at is the node's, not the panel's (#14).
 //
 // The form has no rules of its own. Each field's error is what the schema in
 // @kpv/schema reports for it, shown next to the field as soon as it is
@@ -15,6 +20,8 @@ import type { Pipeline } from '@kpv/schema';
 
 import { blockKindLabel } from '../blocks/BlockNode.tsx';
 import type {
+  CodeDraft,
+  CustomCodeDraft,
   FilterDraft,
   MappingDraft,
   RuleDraft,
@@ -400,6 +407,77 @@ function ValidateFields(props: {
   );
 }
 
+/**
+ * The code reference every step type may name: which file holds the code and
+ * what it is called inside it. Both blank leave the whole reference out of
+ * the step; the file itself is read and edited on the node (#14), not here.
+ */
+function CodeReferenceFields(props: {
+  kit: FieldKit;
+  draft: StepDraft;
+  change: (draft: StepDraft) => void;
+}) {
+  const { kit, draft, change } = props;
+  const set = (customCode: CodeDraft) => {
+    change({ ...draft, customCode });
+  };
+  return (
+    <fieldset className="form-rows" data-field="customCode">
+      <legend>Code reference</legend>
+      <p className="field-hint">{stepFieldDescription.codeReference}</p>
+      <TextField
+        kit={kit}
+        name="customCode.path"
+        label="File"
+        value={draft.customCode.path}
+        hint={`${stepFieldDescription.codePath} Left blank, this step names no code at all.`}
+        placeholder="None"
+        onChange={(path) => set({ ...draft.customCode, path })}
+      />
+      <TextField
+        kit={kit}
+        name="customCode.symbol"
+        label="Name in the file"
+        value={draft.customCode.symbol}
+        hint={`${stepFieldDescription.codeSymbol} Left blank, nothing is saved for this field.`}
+        placeholder="None"
+        onChange={(symbol) => set({ ...draft.customCode, symbol })}
+      />
+      <FieldError kit={kit} name="customCode" />
+    </fieldset>
+  );
+}
+
+function CustomCodeFields(props: {
+  kit: FieldKit;
+  draft: CustomCodeDraft;
+  change: (draft: StepDraft) => void;
+}) {
+  const { kit, draft, change } = props;
+  return (
+    <>
+      <TextField
+        kit={kit}
+        name="entrypoint"
+        label="Entrypoint"
+        value={draft.entrypoint}
+        hint={stepFieldDescription.entrypoint}
+        placeholder="process"
+        onChange={(entrypoint) => change({ ...draft, entrypoint })}
+      />
+      <TextField
+        kit={kit}
+        name="timeoutMs"
+        label="Timeout (ms)"
+        value={draft.timeoutMs}
+        hint={`${stepFieldDescription.timeoutMs} Left blank, nothing is saved for this field.`}
+        placeholder="None"
+        onChange={(timeoutMs) => change({ ...draft, timeoutMs })}
+      />
+    </>
+  );
+}
+
 export function StepBlockForm(props: {
   pipeline: Pipeline;
   stepId: string;
@@ -458,9 +536,12 @@ export function StepBlockForm(props: {
         <FilterFields kit={kit} draft={draft} change={change} />
       ) : draft.type === 'transform' ? (
         <TransformFields kit={kit} draft={draft} change={change} />
-      ) : (
+      ) : draft.type === 'validate' ? (
         <ValidateFields kit={kit} draft={draft} change={change} />
+      ) : (
+        <CustomCodeFields kit={kit} draft={draft} change={change} />
       )}
+      <CodeReferenceFields kit={kit} draft={draft} change={change} />
       {check.form.length === 0 ? null : (
         <ul className="form-errors">
           {check.form.map((problem) => (

@@ -35,6 +35,21 @@ Rules a change can break
   given. The panel forms (`src/panel/*-form.ts`) check as you type with the
   same `schemaIssues` and save through `updateKafkaBlock` and `updateStep`
   there (`edit.test.ts`, `kafka-form.test.ts`, `step-form.test.ts`)
+- every processing step type has a side-panel form (`panel/step-form.ts`,
+  `panel/StepBlockForm.tsx`, #13 and #88): a filter, transform or validate
+  step's configuration, a custom-code step's `entrypoint` and `timeoutMs`,
+  and on all four the `customCode` reference the step may name. A field left
+  blank is left out of the step and nothing is called a default the schema
+  does not give (the timeout has none); both reference fields blank leave the
+  whole `customCode` key out, and a `symbol` with no `path` goes in without
+  one, so the schema refuses it on the path field. The timeout is text like
+  every other field: a number the schema refuses is that field's error, never
+  corrected here. The one check that is not `schemaIssues` is the path the
+  agent will not read (`agentReadsPath` in `blocks/source-buffer.ts`, the
+  rule in `agent/internal/catalog/source.go`): the schema's pattern allows a
+  `..`, `.` or dot-led segment and a trailing `/`, so the form shows #87's
+  own `sourceRefusalWords.invalid` on the path field and `saveStepDraft`
+  refuses it. The file itself is read and edited on the node (#14), not here
 - the pipeline list (`src/pipelines/`, #48) is the graph area's entry screen.
   It opens an entry by the root and directory the agent listed, never a path
   it builds, and draws the answer only after `schemaIssues` accepts it: a
