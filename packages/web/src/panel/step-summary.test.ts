@@ -1,10 +1,16 @@
-// The plain-language summaries of the filter, transform and validate steps
-// (#13): several configurations of each, the empty and not-yet-configured
-// ones, and a transform that drops every incoming field.
+// The plain-language summaries of the processing steps (#13, #88): several
+// configurations of each, the empty and not-yet-configured ones, a transform
+// that drops every incoming field, and what a custom-code step says about
+// its entrypoint, its code reference and its timeout.
 
 import { describe, expect, it } from 'vitest';
 
-import type { FilterStep, TransformStep, ValidateStep } from '@kpv/schema';
+import type {
+  CustomCodeStep,
+  FilterStep,
+  TransformStep,
+  ValidateStep,
+} from '@kpv/schema';
 
 import { newStep, newStepConfiguration } from '../graph/edit.ts';
 import type { ConfigurableStep } from './step-form.ts';
@@ -17,6 +23,13 @@ const transform = (configuration: object): TransformStep =>
   ({ id: 't', type: 'transform', configuration }) as TransformStep;
 const validate = (configuration: object): ValidateStep =>
   ({ id: 'v', type: 'validate', configuration }) as ValidateStep;
+const code = (configuration: object, customCode?: object): CustomCodeStep =>
+  ({
+    id: 'c',
+    type: 'customCode',
+    configuration,
+    ...(customCode === undefined ? {} : { customCode }),
+  }) as CustomCodeStep;
 
 const text = (step: ConfigurableStep) =>
   summarizeStep(step).sentences.join(' ');
@@ -50,7 +63,7 @@ describe('a filter', () => {
   });
 
   it('says it is not configured yet while it holds the placeholder it was inserted with', () => {
-    const summary = summarizeStep(newStep('filter', 'f') as FilterStep);
+    const summary = summarizeStep(newStep('filter', 'f'));
     expect(summary.state).toBe('placeholder');
     expect(summary.sentences[0]).toMatch(/^Not configured yet/);
     expect(summary.sentences[1]).toBe('As it stands, it keeps every message.');
@@ -139,7 +152,7 @@ describe('a transform', () => {
   });
 
   it('says it is not configured yet while it holds the placeholder', () => {
-    const summary = summarizeStep(newStep('transform', 't') as TransformStep);
+    const summary = summarizeStep(newStep('transform', 't'));
     expect(summary.state).toBe('placeholder');
     expect(summary.sentences[0]).toMatch(/^Not configured yet/);
     expect(summary.sentences[0]).toContain('“value” from “value”');
@@ -222,12 +235,72 @@ describe('a validate step', () => {
   });
 
   it('says it is not configured yet while it holds the placeholder', () => {
-    const summary = summarizeStep(newStep('validate', 'v') as ValidateStep);
+    const summary = summarizeStep(newStep('validate', 'v'));
     expect(summary.state).toBe('placeholder');
     expect(summary.sentences[0]).toMatch(/^Not configured yet/);
     expect(summary.sentences[1]).toBe(
       'As it stands, a message without “value” is dropped.',
     );
+  });
+});
+
+describe('a custom-code step', () => {
+  it('says what it calls, where the code is and how long a message has', () => {
+    const summary = summarizeStep(
+      code(
+        { entrypoint: 'apply_discounts', timeoutMs: 2000 },
+        { path: 'src/discounts.go', symbol: 'ApplyDiscounts' },
+      ),
+    );
+    expect(summary.state).toBe('configured');
+    expect(summary.sentences).toEqual([
+      'Calls “apply_discounts” for each message.',
+      'The code is “ApplyDiscounts” in “src/discounts.go”.',
+      'A message has 2000 ms in this step.',
+    ]);
+  });
+
+  it('calls a timeout that is not set no default, because the schema gives none', () => {
+    const summary = summarizeStep(
+      code({ entrypoint: 'handle' }, { path: 'src/handle.py' }),
+    );
+    expect(summary.sentences).toEqual([
+      'Calls “handle” for each message.',
+      'The code is in “src/handle.py”.',
+      'No time limit is set for one message in this step.',
+    ]);
+    expect(text(code({ entrypoint: 'handle' }))).not.toMatch(/default/i);
+  });
+
+  it('says when no file is named, with or without a symbol', () => {
+    expect(text(code({ entrypoint: 'handle' }))).toContain(
+      'No file is named, so no code is pointed at yet.',
+    );
+    expect(
+      text(code({ entrypoint: 'handle' }, { symbol: 'Handle' })),
+    ).toContain('No file is named, so “Handle” is not pointed at yet.');
+  });
+
+  it('says a step with no entrypoint is not configured', () => {
+    const summary = summarizeStep(code({ entrypoint: '' }));
+    expect(summary.state).toBe('empty');
+    expect(summary.sentences[0]).toContain('no entrypoint is named');
+  });
+
+  it('says a newly inserted step is not configured yet', () => {
+    const summary = summarizeStep(newStep('customCode', 'c'));
+    expect(summary.state).toBe('placeholder');
+    expect(summary.sentences[0]).toBe(
+      `Not configured yet: this is the entrypoint every new custom-code step starts with, “${newStepConfiguration.customCode.entrypoint}”.`,
+    );
+  });
+
+  it('is configured once it names code, whatever the entrypoint is', () => {
+    expect(
+      summarizeStep(
+        code({ ...newStepConfiguration.customCode }, { path: 'src/handle.py' }),
+      ).state,
+    ).toBe('configured');
   });
 });
 

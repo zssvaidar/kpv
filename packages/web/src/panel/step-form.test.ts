@@ -1,5 +1,6 @@
-// The filter, transform and validate forms' model (#13), without rendering
-// anything.
+// The step forms' model (#13, #88), without rendering anything: the filter,
+// transform and validate configurations, the custom-code configuration, and
+// the code reference every step type may name.
 
 import { describe, expect, it } from 'vitest';
 
@@ -8,7 +9,9 @@ import { pipelineZodSchema } from '@kpv/schema';
 
 import { insertStep } from '../graph/edit.ts';
 import { graphFixtures } from '../graph/fixtures.ts';
+import { sourceRefusalWords } from '../blocks/source-buffer.ts';
 import type {
+  CustomCodeDraft,
   FilterDraft,
   StepDraft,
   TransformDraft,
@@ -47,6 +50,11 @@ function typed(
 ): ValidateDraft;
 function typed(
   pipeline: Pipeline,
+  id: 'apply-discounts',
+  change: Partial<CustomCodeDraft>,
+): CustomCodeDraft;
+function typed(
+  pipeline: Pipeline,
   id: string,
   change: Partial<StepDraft>,
 ): StepDraft {
@@ -56,12 +64,18 @@ function typed(
 }
 
 describe('the form as it starts', () => {
-  it('holds each configurable step of the fixture as it is', () => {
+  it('holds each step of the fixture as it is', () => {
     const pipeline = everyType();
     const filter = stepFor(pipeline, 'only-paid');
     const transform = stepFor(pipeline, 'to-billing-shape');
     const validate = stepFor(pipeline, 'require-amount');
-    if (filter === null || transform === null || validate === null) {
+    const code = stepFor(pipeline, 'apply-discounts');
+    if (
+      filter === null ||
+      transform === null ||
+      validate === null ||
+      code === null
+    ) {
       throw new Error('fixture changed');
     }
     expect(draftFor(filter)).toEqual({
@@ -69,6 +83,7 @@ describe('the form as it starts', () => {
       id: 'only-paid',
       expression: "status == 'paid'",
       keepOnMatch: '',
+      customCode: { path: '', symbol: '' },
     });
     expect(draftFor(transform)).toEqual({
       type: 'transform',
@@ -78,6 +93,7 @@ describe('the form as it starts', () => {
         { targetField: 'customer', expression: 'order.customer.id' },
       ],
       dropUnmappedFields: 'true',
+      customCode: { path: '', symbol: '' },
     });
     expect(draftFor(validate)).toEqual({
       type: 'validate',
@@ -85,17 +101,33 @@ describe('the form as it starts', () => {
       rules: [{ field: 'amount', required: 'true', fieldType: 'number' }],
       onInvalid: 'deadLetter',
       deadLetterTopic: 'billing.invalid.v1',
+      customCode: { path: '', symbol: '' },
     });
-    for (const step of [filter, transform, validate]) {
+    expect(draftFor(code)).toEqual({
+      type: 'customCode',
+      id: 'apply-discounts',
+      entrypoint: 'apply_discounts',
+      timeoutMs: '2000',
+      customCode: { path: 'src/discounts.go', symbol: 'ApplyDiscounts' },
+    });
+    for (const step of [filter, transform, validate, code]) {
       expect(isDirty(pipeline, draftFor(step))).toBe(false);
       // Unchanged, the step the form describes is the step as saved.
       expect(stepFromDraft(pipeline, draftFor(step))).toEqual(step);
     }
   });
 
-  it('is not offered for custom code, which is #14', () => {
-    expect(stepFor(everyType(), 'apply-discounts')).toBeNull();
-    expect(stepFor(everyType(), 'nope')).toBeNull();
+  it('is offered for every step type, and for no step that is not there', () => {
+    const pipeline = everyType();
+    for (const id of [
+      'only-paid',
+      'to-billing-shape',
+      'require-amount',
+      'apply-discounts',
+    ]) {
+      expect(stepFor(pipeline, id)?.id).toBe(id);
+    }
+    expect(stepFor(pipeline, 'nope')).toBeNull();
   });
 
   it('offers the choices and defaults the schema has, not its own', () => {
@@ -211,6 +243,23 @@ describe('validation as the user types', () => {
       typed(pipeline, 'require-amount', {
         rules: [{ field: 'a', required: 'false', fieldType: 'date' }],
       }),
+      typed(pipeline, 'apply-discounts', { entrypoint: '' }),
+      typed(pipeline, 'apply-discounts', { entrypoint: '1st' }),
+      typed(pipeline, 'apply-discounts', { timeoutMs: '' }),
+      typed(pipeline, 'apply-discounts', { timeoutMs: '0' }),
+      typed(pipeline, 'apply-discounts', { timeoutMs: '1.5' }),
+      typed(pipeline, 'apply-discounts', { timeoutMs: 'soon' }),
+      typed(pipeline, 'apply-discounts', { timeoutMs: '600001' }),
+      typed(pipeline, 'only-paid', { customCode: { path: '', symbol: '' } }),
+      typed(pipeline, 'only-paid', {
+        customCode: { path: 'src/paid.go', symbol: '' },
+      }),
+      typed(pipeline, 'only-paid', {
+        customCode: { path: '/src/paid.go', symbol: '' },
+      }),
+      typed(pipeline, 'only-paid', {
+        customCode: { path: 'src/paid.go', symbol: '' },
+      }),
     ];
     for (const draft of drafts) {
       const steps = (pipeline.processingSteps ?? []).map((step) =>
@@ -231,6 +280,7 @@ describe('validation as the user types', () => {
       id: 'gone',
       expression: 'true',
       keepOnMatch: '',
+      customCode: { path: '', symbol: '' },
     });
     expect(check.valid).toBe(false);
     expect(check.form[0]).toContain('"gone"');
@@ -324,6 +374,215 @@ describe('saving', () => {
     const result = saveStepDraft(pipeline, draft);
     expect(result.ok).toBe(true);
     expect(isDirty(result.pipeline, draft)).toBe(false);
+  });
+});
+
+describe('the custom-code form (#88)', () => {
+  it('puts each schema error on the field it is about', () => {
+    const pipeline = everyType();
+    expect(
+      checkStepDraft(
+        pipeline,
+        typed(pipeline, 'apply-discounts', {
+          entrypoint: '',
+        }),
+      ).fields,
+    ).toEqual({
+      entrypoint:
+        'Contains a character this field does not allow (allowed: /^[A-Za-z_][A-Za-z0-9_]*$/).',
+    });
+    expect(
+      checkStepDraft(
+        pipeline,
+        typed(pipeline, 'apply-discounts', {
+          timeoutMs: '0',
+        }),
+      ).fields,
+    ).toEqual({ timeoutMs: 'Must be at least 1.' });
+    expect(
+      checkStepDraft(
+        pipeline,
+        typed(pipeline, 'apply-discounts', {
+          timeoutMs: '600001',
+        }),
+      ).fields,
+    ).toEqual({ timeoutMs: 'Must be at most 600000.' });
+    expect(
+      checkStepDraft(
+        pipeline,
+        typed(pipeline, 'apply-discounts', {
+          timeoutMs: '1.5',
+        }),
+      ).fields,
+    ).toEqual({ timeoutMs: 'Must be a whole number.' });
+    expect(
+      checkStepDraft(
+        pipeline,
+        typed(pipeline, 'apply-discounts', {
+          timeoutMs: 'soon',
+        }),
+      ).fields,
+    ).toEqual({ timeoutMs: 'Must be a number.' });
+  });
+
+  it('leaves a blank timeout out of the step and calls nothing its default', () => {
+    const pipeline = everyType();
+    const result = saveStepDraft(
+      pipeline,
+      typed(pipeline, 'apply-discounts', { timeoutMs: '' }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.pipeline.processingSteps?.[3]).toEqual({
+      id: 'apply-discounts',
+      type: 'customCode',
+      configuration: { entrypoint: 'apply_discounts' },
+      customCode: { path: 'src/discounts.go', symbol: 'ApplyDiscounts' },
+    });
+  });
+
+  it('saves a typed entrypoint and timeout', () => {
+    const pipeline = everyType();
+    const result = saveStepDraft(
+      pipeline,
+      typed(pipeline, 'apply-discounts', {
+        entrypoint: 'handle',
+        timeoutMs: '250',
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.pipeline.processingSteps?.[3]?.configuration).toEqual({
+      entrypoint: 'handle',
+      timeoutMs: 250,
+    });
+  });
+});
+
+describe("a step's code reference (#88)", () => {
+  it('is shown and edited from every step type, not only custom code', () => {
+    const pipeline = everyType();
+    for (const id of [
+      'only-paid',
+      'to-billing-shape',
+      'require-amount',
+      'apply-discounts',
+    ] as const) {
+      const step = stepFor(pipeline, id);
+      if (step === null) throw new Error('fixture changed');
+      const draft = {
+        ...draftFor(step),
+        customCode: { path: 'src/thing.go', symbol: 'Thing' },
+      };
+      expect(isDirty(pipeline, draft)).toBe(true);
+      expect(checkStepDraft(pipeline, draft).valid).toBe(true);
+      const result = saveStepDraft(pipeline, draft);
+      expect(result.ok).toBe(true);
+      const index = (pipeline.processingSteps ?? []).findIndex(
+        (each) => each.id === id,
+      );
+      expect(result.pipeline.processingSteps?.[index]?.customCode).toEqual({
+        path: 'src/thing.go',
+        symbol: 'Thing',
+      });
+    }
+  });
+
+  it('a blank path leaves the whole key out, which every step type allows', () => {
+    const pipeline = everyType();
+    const result = saveStepDraft(
+      pipeline,
+      typed(pipeline, 'apply-discounts', {
+        customCode: { path: '', symbol: '' },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    const saved = result.pipeline.processingSteps?.[3];
+    expect(saved).not.toHaveProperty('customCode');
+    expect(saved?.configuration).toEqual({
+      entrypoint: 'apply_discounts',
+      timeoutMs: 2000,
+    });
+  });
+
+  it('a blank symbol is left out of the reference', () => {
+    const pipeline = everyType();
+    const result = saveStepDraft(
+      pipeline,
+      typed(pipeline, 'apply-discounts', {
+        customCode: { path: 'src/discounts.go', symbol: '' },
+      }),
+    );
+    expect(result.ok).toBe(true);
+    expect(result.pipeline.processingSteps?.[3]?.customCode).toEqual({
+      path: 'src/discounts.go',
+    });
+  });
+
+  it('refuses a symbol with no path, because a reference needs one', () => {
+    const pipeline = everyType();
+    const draft = typed(pipeline, 'apply-discounts', {
+      customCode: { path: '', symbol: 'ApplyDiscounts' },
+    });
+    const check = checkStepDraft(pipeline, draft);
+    expect(check.fields).toEqual({ 'customCode.path': 'Required.' });
+    expect(check.valid).toBe(false);
+    expect(saveStepDraft(pipeline, draft).ok).toBe(false);
+  });
+
+  it('shows the schema its own message for a path the pattern refuses', () => {
+    const pipeline = everyType();
+    const check = checkStepDraft(
+      pipeline,
+      typed(pipeline, 'apply-discounts', {
+        customCode: { path: '/src/discounts.go', symbol: '' },
+      }),
+    );
+    expect(check.fields['customCode.path']).toContain('does not allow');
+  });
+
+  it("refuses a path the agent will not read with that read's own sentence", () => {
+    const pipeline = everyType();
+    for (const path of [
+      'src/../discounts.go',
+      'src/.hidden/discounts.go',
+      'src/discounts.go/',
+      'src//discounts.go',
+    ]) {
+      const draft = typed(pipeline, 'apply-discounts', {
+        customCode: { path, symbol: '' },
+      });
+      const check = checkStepDraft(pipeline, draft);
+      expect(check.fields).toEqual({
+        'customCode.path': sourceRefusalWords.invalid,
+      });
+      expect(check.valid).toBe(false);
+      // The schema's pattern lets it through, so only the form stops it.
+      expect(
+        pipelineZodSchema.safeParse({
+          ...pipeline,
+          processingSteps: (pipeline.processingSteps ?? []).map((step) =>
+            step.id === draft.id ? stepFromDraft(pipeline, draft) : step,
+          ),
+        }).success,
+      ).toBe(true);
+      // Saving is refused all the same, and changes nothing.
+      const result = saveStepDraft(pipeline, draft);
+      expect(result.ok).toBe(false);
+      expect(result.pipeline).toBe(pipeline);
+    }
+  });
+
+  it('a path with a dot that is not a segment of its own is fine', () => {
+    const pipeline = everyType();
+    for (const path of ['src/discounts.go', 'a.b/c.d/e.f', 'x']) {
+      expect(
+        checkStepDraft(
+          pipeline,
+          typed(pipeline, 'apply-discounts', {
+            customCode: { path, symbol: '' },
+          }),
+        ).valid,
+      ).toBe(true);
+    }
   });
 });
 

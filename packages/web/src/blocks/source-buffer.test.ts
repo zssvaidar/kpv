@@ -5,11 +5,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { Pipeline, ProcessingStep, SourceError } from '@kpv/schema';
-import { sourceErrorKindSchema } from '@kpv/schema';
+import { customCodeReferenceSchema, sourceErrorKindSchema } from '@kpv/schema';
 
 import { graphFixtures } from '../graph/fixtures.ts';
 import { insertStep, newStep } from '../graph/edit.ts';
 import {
+  agentReadsPath,
   codeView,
   codeWords,
   droppedPaths,
@@ -358,5 +359,38 @@ describe('what the node shows', () => {
       changedOnDisk: false,
       notice: sourceRefusalWords.tooLarge,
     });
+  });
+});
+
+describe('the path rule the agent reads by (#87, asked by #88)', () => {
+  it('takes a plain relative path, dots inside a segment included', () => {
+    for (const path of [
+      'handle.py',
+      'src/discounts.go',
+      'a.b/c.d/e.f',
+      'src/sub-dir/x_1.ts',
+    ]) {
+      expect(agentReadsPath(path)).toBe(true);
+      expect(customCodeReferenceSchema.safeParse({ path }).success).toBe(true);
+    }
+  });
+
+  it('refuses what the schema pattern lets through: a segment that is empty, . or .., or starts with one', () => {
+    for (const path of [
+      'src/../discounts.go',
+      'src/./discounts.go',
+      'src/.hidden/discounts.go',
+      'src/discounts.go/',
+      'src//discounts.go',
+    ]) {
+      expect(agentReadsPath(path)).toBe(false);
+      // The schema says nothing about it, which is why the form asks here.
+      expect(customCodeReferenceSchema.safeParse({ path }).success).toBe(true);
+    }
+    // A path starting with a dot the pattern refuses on its own.
+    expect(agentReadsPath('../discounts.go')).toBe(false);
+    expect(
+      customCodeReferenceSchema.safeParse({ path: '../discounts.go' }).success,
+    ).toBe(false);
   });
 });
