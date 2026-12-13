@@ -7,8 +7,8 @@
 //
 // It imports internal/parser and nothing else in the agent, nor os or
 // path/filepath (source_test.go): it is handed one file's bytes at a time and
-// never a path, so it holds no project tree, whatever the tree's size. No
-// route serves it: #96 does, and #41 chooses the file.
+// never a path, so it holds no project tree, whatever the tree's size.
+// #96's import service serves it, and #41 chooses the file.
 package goparser
 
 import "github.com/zssvaidar/kpv/agent/internal/parser"

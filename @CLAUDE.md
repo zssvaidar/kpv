@@ -38,6 +38,10 @@ Areas
   process extension it runs through, what its synchronous report does
   and does not promise (capture bounds, redaction), and its docker and
   broker test commands (#32)
+- `agent/internal/importer/CLAUDE.md` - the import service: the
+  importable listing and detection, candidate choice, parsing and
+  mapping an existing project read-only, and keeping its model nowhere
+  between requests (#96, slice B)
 - `agent/internal/codegen/python/CLAUDE.md` - the Python runtime generator:
   its templates, the emitted files, how its cases and end-to-end test run (#17)
 - `agent/internal/codegen/compose/CLAUDE.md` - the Compose generator: the

@@ -30,6 +30,7 @@ entry in `.prettierignore` and the ESLint ignores (`eslint.config.mjs`).
 | `workcopy.schema.json`   | `agent/internal/httpapi/workcopies_models_gen.go`                                                     | `fixtures/workcopy-responses.json`  | `workcopy-fixtures.test.ts`, `httpapi/workcopies_fixtures_test.go`                                    |
 | `generated.schema.json`  | `agent/internal/httpapi/generated_models_gen.go`                                                      | `fixtures/generated-responses.json` | `generated-fixtures.test.ts`, `httpapi/generated_fixtures_test.go`                                    |
 | `deploy.schema.json`     | `agent/internal/httpapi/deploy_models_gen.go`                                                         | `fixtures/deploy-responses.json`    | `deploy-fixtures.test.ts`, `httpapi/deploy_fixtures_test.go`                                          |
+| `import.schema.json`     | `agent/internal/httpapi/import_models_gen.go`                                                         | `fixtures/import-responses.json`    | `import-fixtures.test.ts`, `httpapi/import_fixtures_test.go`                                          |
 
 The generators are pinned: `go-jsonschema` as a `tool` directive in
 `agent/go.mod`, `json-schema-to-typescript` and `json-schema-to-zod` as root
@@ -182,6 +183,16 @@ What a schema change can break without the change looking wrong
   `httpapi/deploy_fixtures_test.go` with `pairingViolations`. A report
   never holds a credential value: the up output is redacted by the
   service before it is returned (deploy/CLAUDE.md)
+- `import.schema.json` (#96, slice B) copies `pipelines.schema.json`'s
+  `pipelineRootReason` as `importRootReason`; generation fails when they
+  differ. Its pairings (a list root's `reason` exactly when unavailable,
+  and then no directories; a detection's `message` exactly when the
+  outcome is not found, `candidates` non-empty exactly when found; an
+  error's `reason` exactly when `rootUnavailable`) are held by
+  `import-fixtures.test.ts` and `httpapi/import_fixtures_test.go` with
+  `pairingViolations`. Its answer's `pipeline` is a plain object, because
+  a `$ref` cannot reach `pipeline.schema.json`: both fixture halves also
+  check each answer's pipeline against `$defs/mappedPipeline`
 - The channel envelope is its own schema because it carries a pipeline id and
   is not a pipeline, and `internal/channel` may not import `internal/pipeline`
   (`agent/CLAUDE.md`)

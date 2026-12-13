@@ -193,6 +193,44 @@ Listing a pipeline directory (`sourcelisting.go`, #91)
   list changes nothing on disk. Tests: `sourcelisting_test.go`, hook
   `beforeSourcePin`
 
+Importable directories (`importable.go`, #96, slice B)
+
+- an importable directory is one holding **no** `pipeline.yaml`: an
+  authorized root itself, or a directory directly inside one that holds
+  none. A directory holding one — of any kind, readable or not — is a
+  listed pipeline (#48), opened as one, never imported; a root that is
+  itself a pipeline has no importable directories at all and its
+  subdirectories are not looked at, as the list does not look inside it.
+  Only a directory proved to hold no `pipeline.yaml` is listed or
+  pinned: one that cannot be pinned or looked in is left out, never
+  guessed at
+- `ListImportable` mirrors `List`: the roots are asked before the scan
+  and again after it, a root unavailable in either or failed part-way
+  has its reason and no directories, at most `projectfs.MaxListing`
+  entries of a root are examined (`Truncated`), dot-led names and links
+  are not followed (`SkippedLinks`). The root itself (directory `""`)
+  comes first when it holds no `pipeline.yaml`, then the subdirectories
+  in byte order. Nothing is cached, watched or written
+- `PinImportable` pins one as `Open` pins a pipeline directory, inverted:
+  the location rules are the list's (a single directory name, not
+  dot-led, not a link, in an authorized available root, not inside a
+  root that is itself a pipeline), and a directory holding
+  `pipeline.yaml` — the root itself included — is `KindRootIsPipeline`,
+  which `internal/importer` answers as its `alreadyPipeline`. The root
+  is asked once more after the pin
+- **where an imported pipeline's model is kept: nowhere** (decision,
+  #96, settled 2026-12-13). An import's model is computed fresh on each
+  open — detect, candidate choice, parse, map — and is kept in no agent
+  store and no `pipeline.yaml`; the source project is the only truth,
+  so a changed project is always re-read as it now stands, at the price
+  of re-choosing among ranked candidates on each import. This package
+  holds no import state at all: the listing and the pin are read from
+  disk on every call, and `internal/importer` keeps nothing between
+  requests either. A stored-imports cache keyed by source hashes is a
+  possible future issue, explicitly not #96. Tests:
+  `importable_test.go`, including the whole-tree snapshot around listing
+  and pinning
+
 Staged writes (`files.go`, #43)
 
 - a user's own save stays a direct write here (`WriteSource`, #78's save,

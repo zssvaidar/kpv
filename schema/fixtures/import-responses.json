@@ -1,0 +1,616 @@
+{
+  "$comment": "Shared fixtures for schema/import.schema.json (#96, slice B), held by agent/internal/httpapi/import_fixtures_test.go and packages/schema/src/import-fixtures.test.ts. The answers' pipeline is additionally checked against pipeline.schema.json's $defs/mappedPipeline in both halves, because a $ref cannot reach that file from here.",
+  "requests": {
+    "valid": [
+      {
+        "name": "root and entry point",
+        "why": "The root itself is the directory to import, so directory is absent.",
+        "body": { "root": "/home/user/code", "entryPoint": "main.py" }
+      },
+      {
+        "name": "directory inside the root",
+        "why": "A directory directly inside the root, with a nested entry point.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "entryPoint": "src/main.go"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no entry point",
+        "why": "An import names the entry point detection offered; without one nothing is chosen silently.",
+        "body": { "root": "/home/user/code" }
+      },
+      {
+        "name": "empty root",
+        "why": "The root is the listed root's path, never empty.",
+        "body": { "root": "", "entryPoint": "main.py" }
+      },
+      {
+        "name": "empty directory",
+        "why": "A root itself is imported by leaving directory out, not by sending it empty.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "",
+          "entryPoint": "main.py"
+        }
+      },
+      {
+        "name": "empty entry point",
+        "why": "An entry point is a candidate's path, never empty.",
+        "body": { "root": "/home/user/code", "entryPoint": "" }
+      },
+      {
+        "name": "unknown field",
+        "why": "Nothing but root, directory and entryPoint is taken.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.py",
+          "pipeline": {}
+        }
+      }
+    ]
+  },
+  "lists": {
+    "valid": [
+      {
+        "name": "roots with importable directories",
+        "why": "One root importable itself and in a subdirectory, one that is itself a pipeline and so lists nothing.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/code",
+              "available": true,
+              "truncated": false,
+              "skippedLinks": 1,
+              "directories": [{}, { "directory": "orders" }]
+            },
+            {
+              "path": "/home/user/pipeline-root",
+              "available": true,
+              "truncated": true,
+              "skippedLinks": 0,
+              "directories": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "an unavailable root",
+        "why": "An unavailable root carries its reason and no directories.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/gone",
+              "available": false,
+              "reason": "notFound",
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": []
+            }
+          ]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no roots",
+        "why": "The list always answers every stored root, even when there are none to name.",
+        "body": {}
+      },
+      {
+        "name": "available not a boolean",
+        "why": "available is a boolean, not a word.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/code",
+              "available": "yes",
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "negative skippedLinks",
+        "why": "A count is never negative.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/code",
+              "available": true,
+              "truncated": false,
+              "skippedLinks": -1,
+              "directories": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty directory name",
+        "why": "The root itself is an entry with no directory, never one with an empty name.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/code",
+              "available": true,
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": [{ "directory": "" }]
+            }
+          ]
+        }
+      },
+      {
+        "name": "unknown reason",
+        "why": "A reason is one of the root reasons the open route answers.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/gone",
+              "available": false,
+              "reason": "revoked",
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": []
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "detections": {
+    "valid": [
+      {
+        "name": "candidates found",
+        "why": "Two ranked candidates with their reasons, a language by manifest and source, and one skipped entry.",
+        "body": {
+          "languages": [
+            {
+              "language": "python",
+              "manifests": ["requirements.txt"],
+              "sourceFiles": 3
+            }
+          ],
+          "candidates": [
+            {
+              "path": "main.py",
+              "language": "python",
+              "reasons": [
+                "its name is a conventional entry point",
+                "it is in the directory itself, not a subdirectory",
+                "it imports confluent-kafka",
+                "requirements.txt declares confluent-kafka"
+              ]
+            },
+            {
+              "path": "src/worker.py",
+              "language": "python",
+              "reasons": ["it imports confluent-kafka"]
+            }
+          ],
+          "outcome": "found",
+          "stopped": false,
+          "warnings": [{ "path": "src/huge.py", "kind": "tooLarge" }]
+        }
+      },
+      {
+        "name": "no candidate",
+        "why": "Supported source and no candidate, with its own sentence and no guess made.",
+        "body": {
+          "languages": [
+            { "language": "go", "manifests": ["go.mod"], "sourceFiles": 2 }
+          ],
+          "candidates": [],
+          "outcome": "noCandidate",
+          "message": "Supported source files were found here, but none of them imports a supported Kafka client, so there is no entry point to import.",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "no supported language",
+        "why": "No supported source file, with its own sentence.",
+        "body": {
+          "languages": [],
+          "candidates": [],
+          "outcome": "noSupportedLanguage",
+          "message": "No supported source files were found here (Python, TypeScript or Go), so there is nothing to import.",
+          "stopped": true,
+          "warnings": [{ "path": "src/Main.java", "kind": "unreadable" }]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown outcome",
+        "why": "An outcome is found, noCandidate or noSupportedLanguage.",
+        "body": {
+          "languages": [],
+          "candidates": [],
+          "outcome": "guessed",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "candidate without reasons",
+        "why": "Every candidate carries the fixed sentences that put it on the list.",
+        "body": {
+          "languages": [],
+          "candidates": [
+            { "path": "main.py", "language": "python", "reasons": [] }
+          ],
+          "outcome": "found",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "warning of an unknown kind",
+        "why": "A warning kind is unreadable, changed, tooLarge or notText.",
+        "body": {
+          "languages": [],
+          "candidates": [],
+          "outcome": "noSupportedLanguage",
+          "stopped": false,
+          "warnings": [{ "path": "a.py", "kind": "skipped" }]
+        }
+      },
+      {
+        "name": "negative sourceFiles",
+        "why": "A count is never negative.",
+        "body": {
+          "languages": [
+            { "language": "python", "manifests": [], "sourceFiles": -1 }
+          ],
+          "candidates": [],
+          "outcome": "noCandidate",
+          "stopped": false,
+          "warnings": []
+        }
+      }
+    ]
+  },
+  "answers": {
+    "valid": [
+      {
+        "name": "a mapped python import",
+        "why": "A source, a step and a destination, each the block of its type with its range.",
+        "body": {
+          "language": "python",
+          "entryPoint": "main.py",
+          "pipeline": {
+            "language": "python",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "filter",
+                  "id": "filter-1",
+                  "configuration": { "expression": "paid" }
+                },
+                "range": { "start": 16, "end": 28 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "billing"
+                },
+                "range": { "start": 29, "end": 43 }
+              }
+            ],
+            "warnings": []
+          }
+        }
+      },
+      {
+        "name": "a mapped go import with opaque code",
+        "why": "Unrecognized code and a skipped function are opaque blocks, with the parser's warning kept.",
+        "body": {
+          "language": "go",
+          "entryPoint": "src/main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "unsupportedCode",
+                  "id": "unsupportedCode-1",
+                  "sourceText": "import x\n",
+                  "reason": "an import"
+                },
+                "range": { "start": 0, "end": 9 }
+              },
+              {
+                "block": {
+                  "type": "unsupportedCode",
+                  "id": "unsupportedCode-2",
+                  "sourceText": "filter()"
+                },
+                "range": { "start": 9, "end": 17 }
+              }
+            ],
+            "warnings": [
+              {
+                "message": "from the parser",
+                "range": { "start": 0, "end": 9 }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "an unparseable import",
+        "why": "A file no parser could read maps to no blocks and its warnings, and is still an answer, not an error.",
+        "body": {
+          "language": "typescript",
+          "entryPoint": "index.ts",
+          "pipeline": {
+            "language": "typescript",
+            "blocks": [],
+            "warnings": [{ "message": "Unexpected token (line 3)" }]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no pipeline",
+        "why": "An answer that ran carries the mapped pipeline.",
+        "body": { "language": "python", "entryPoint": "main.py" }
+      },
+      {
+        "name": "pipeline not an object",
+        "why": "The mapped pipeline is an object.",
+        "body": {
+          "language": "python",
+          "entryPoint": "main.py",
+          "pipeline": []
+        }
+      },
+      {
+        "name": "unknown language",
+        "why": "A language is python, typescript or go.",
+        "body": {
+          "language": "java",
+          "entryPoint": "Main.java",
+          "pipeline": { "language": "python", "blocks": [], "warnings": [] }
+        }
+      },
+      {
+        "name": "empty entry point",
+        "why": "The entry point that was parsed is a candidate's path, never empty.",
+        "body": {
+          "language": "go",
+          "entryPoint": "",
+          "pipeline": { "language": "go", "blocks": [], "warnings": [] }
+        }
+      }
+    ]
+  },
+  "errors": {
+    "valid": [
+      {
+        "name": "not authorized",
+        "why": "A root the store does not hold.",
+        "body": {
+          "error": "notAuthorized",
+          "message": "this is not an authorized project directory"
+        }
+      },
+      {
+        "name": "root unavailable",
+        "why": "The one kind that carries a reason.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "already a pipeline",
+        "why": "A directory holding pipeline.yaml is opened as a pipeline, never imported.",
+        "body": {
+          "error": "alreadyPipeline",
+          "message": "this directory already holds a pipeline.yaml, so it is opened as a pipeline, not imported"
+        }
+      },
+      {
+        "name": "no candidate",
+        "why": "A fresh detection found supported source and no candidate.",
+        "body": {
+          "error": "noCandidate",
+          "message": "supported source files were found, but none imports a supported Kafka client, so there is no entry point to import"
+        }
+      },
+      {
+        "name": "not a candidate",
+        "why": "The named entry point was not offered, so nothing was parsed.",
+        "body": {
+          "error": "notCandidate",
+          "message": "this entry point is not one detection offered for this directory"
+        }
+      },
+      {
+        "name": "parser unavailable",
+        "why": "The message is the missing program's own sentence.",
+        "body": {
+          "error": "unavailable",
+          "message": "python3 is not installed."
+        }
+      },
+      {
+        "name": "too large",
+        "why": "The entry point is over 1 MiB.",
+        "body": {
+          "error": "tooLarge",
+          "message": "the entry point is over 1 MiB"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown kind",
+        "why": "An error kind is one the schema lists.",
+        "body": { "error": "whatever", "message": "no such kind" }
+      },
+      {
+        "name": "empty message",
+        "why": "Every error carries its fixed sentence.",
+        "body": { "error": "invalid", "message": "" }
+      },
+      {
+        "name": "unknown field",
+        "why": "An error carries a kind, a message and, for rootUnavailable, a reason — nothing else.",
+        "body": {
+          "error": "notFound",
+          "message": "there is no importable directory here",
+          "path": "/home/user/code/secret.py"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "lists": [
+      {
+        "name": "unavailable without its reason",
+        "why": "Passes the schema and breaks the pairing a reason rides exactly with an unavailable root.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/gone",
+              "available": false,
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "available with a reason",
+        "why": "Passes the schema and breaks the pairing a reason rides exactly with an unavailable root.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/code",
+              "available": true,
+              "reason": "notFound",
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": [{}]
+            }
+          ]
+        }
+      },
+      {
+        "name": "unavailable with directories",
+        "why": "Passes the schema and breaks the rule an unavailable root lists no directories.",
+        "body": {
+          "roots": [
+            {
+              "path": "/home/user/gone",
+              "available": false,
+              "reason": "notFound",
+              "truncated": false,
+              "skippedLinks": 0,
+              "directories": [{ "directory": "orders" }]
+            }
+          ]
+        }
+      }
+    ],
+    "detections": [
+      {
+        "name": "found with a message",
+        "why": "Passes the schema and breaks the pairing a message rides exactly with an outcome that is not found.",
+        "body": {
+          "languages": [],
+          "candidates": [
+            {
+              "path": "main.py",
+              "language": "python",
+              "reasons": ["it imports confluent-kafka"]
+            }
+          ],
+          "outcome": "found",
+          "message": "Supported source files were found here, but none of them imports a supported Kafka client, so there is no entry point to import.",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "no candidate without its message",
+        "why": "Passes the schema and breaks the pairing a message rides exactly with an outcome that is not found.",
+        "body": {
+          "languages": [],
+          "candidates": [],
+          "outcome": "noCandidate",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "found with no candidates",
+        "why": "Passes the schema and breaks the pairing candidates are non-empty exactly when found.",
+        "body": {
+          "languages": [],
+          "candidates": [],
+          "outcome": "found",
+          "stopped": false,
+          "warnings": []
+        }
+      },
+      {
+        "name": "no candidate with candidates",
+        "why": "Passes the schema and breaks the pairing candidates are non-empty exactly when found.",
+        "body": {
+          "languages": [],
+          "candidates": [
+            {
+              "path": "main.py",
+              "language": "python",
+              "reasons": ["it imports confluent-kafka"]
+            }
+          ],
+          "outcome": "noCandidate",
+          "message": "Supported source files were found here, but none of them imports a supported Kafka client, so there is no entry point to import.",
+          "stopped": false,
+          "warnings": []
+        }
+      }
+    ],
+    "errors": [
+      {
+        "name": "invalid with a reason",
+        "why": "Passes the schema and breaks the pairing a reason rides exactly with rootUnavailable.",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root, its importable directory and an entry point detection offered",
+          "reason": "io"
+        }
+      },
+      {
+        "name": "rootUnavailable without its reason",
+        "why": "Passes the schema and breaks the pairing a reason rides exactly with rootUnavailable.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable"
+        }
+      }
+    ]
+  }
+}

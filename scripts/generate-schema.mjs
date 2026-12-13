@@ -43,6 +43,9 @@
 //   - schema/deploy.schema.json     what the deploy endpoint takes and
 //                                   answers (#32): a request, the deploy
 //                                   report, or an error
+//   - schema/import.schema.json     what the import endpoints take and
+//                                   answer (#96): a request, the importable
+//                                   list, a detection, an answer, or an error
 // Each one generates the same four artifacts: TypeScript types, Zod schemas,
 // the raw schema as a module, and Go structs plus a copy of the schema the Go
 // module can embed.
@@ -225,6 +228,19 @@ const schemas = [
     goDir: join('agent', 'internal', 'httpapi'),
     goFile: 'deploy_models_gen.go',
     // The report, its steps and problem and the error are definitions the
+    // request does not refer to, and a client needs every one of them.
+    unreachableDefinitions: true,
+  },
+  {
+    file: 'import.schema.json',
+    prefix: 'import',
+    rootName: 'ImportRequest',
+    rootConst: 'importRequestSchema',
+    rawConst: 'importJsonSchema',
+    goPackage: 'httpapi',
+    goDir: join('agent', 'internal', 'httpapi'),
+    goFile: 'import_models_gen.go',
+    // The list, the detection, the answer and the error are definitions the
     // request does not refer to, and a client needs every one of them.
     unreachableDefinitions: true,
   },
@@ -646,6 +662,31 @@ const assertTheDeployCopiesMatch = (byFile) => {
 };
 
 /**
+ * The import endpoints (#96) say why a root is unavailable in the open
+ * route's words, and the files cannot share a `$ref`; this keeps the copy
+ * the same.
+ */
+const assertTheImportCopiesMatch = (byFile) => {
+  const opened =
+    byFile['pipelines.schema.json']?.$defs?.pipelineRootReason?.enum;
+  const copied = byFile['import.schema.json']?.$defs?.importRootReason?.enum;
+  if (!Array.isArray(opened) || !Array.isArray(copied)) {
+    throw new Error(
+      'the pipelines pipelineRootReason or the import importRootReason is gone, so nothing is holding the copies to the same reasons',
+    );
+  }
+  if (JSON.stringify(opened) !== JSON.stringify(copied)) {
+    throw new Error(
+      [
+        'the import endpoints and the open route disagree about why a root is unavailable:',
+        `  schema/pipelines.schema.json $defs/pipelineRootReason/enum  ${JSON.stringify(opened)}`,
+        `  schema/import.schema.json     $defs/importRootReason/enum    ${JSON.stringify(copied)}`,
+      ].join('\n'),
+    );
+  }
+};
+
+/**
  * A parser stage is a pipeline step, so the contract's stage types copy the
  * step type discriminators of the pipeline schema: every definition there
  * whose required `type` is pinned to one value. The files cannot share a
@@ -873,6 +914,7 @@ const main = async () => {
   assertTheWorkcopyCopiesMatch(byFile);
   assertTheGeneratedCopiesMatch(byFile);
   assertTheDeployCopiesMatch(byFile);
+  assertTheImportCopiesMatch(byFile);
   const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {
