@@ -399,6 +399,7 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	outputs := tree.plantGenerated(t)
 	generatedDir := filepath.Join(tree.pipeDir("orders"), "generated")
 	outsideBefore := snapshotUnder(t, tree.root, generatedDir)
+	wholeTreeBefore := snapshotUnder(t, tree.root, "")
 
 	preview := previewAnswer(t, tree.preview(t, "orders"))
 	if preview.Root != tree.root || preview.Directory == nil || *preview.Directory != "orders" {
@@ -408,7 +409,7 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 		t.Fatalf("pipelineSha256 is %s, want the test's own hash of pipeline.yaml %s",
 			preview.PipelineSha256, shaOf(minimalPipeline))
 	}
-	sameTreeText(t, "the whole tree after a preview", snapshotUnder(t, tree.root, ""), snapshotUnder(t, tree.root, ""))
+	sameTreeText(t, "the whole tree after a preview", wholeTreeBefore, snapshotUnder(t, tree.root, ""))
 
 	wantOrder := []string{"__init__.py", "__main__.py", "kafka_adapter.py", "old.py", "pipeline.py"}
 	if len(preview.Files) != len(wantOrder) {
