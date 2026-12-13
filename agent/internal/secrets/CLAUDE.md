@@ -41,6 +41,10 @@ credentials (#24); deploy (#68) is the first caller of the `.env` writes, and
   included, and the block uses the file's line ending. A block appended after a
   last line with no newline adds one line ending (the file's) after that line,
   and its end marker has none, so the file still does not end with a newline
+- `ReadEnv`'s entries say which side of that block each sits on
+  (`Entry.InBlock`): a merged write rewrites the block and keeps every line
+  outside it, so it is how a caller tells a user line from a tool-written one
+  before writing (#68's bootstrap check relies on it)
 - `WriteEnv(ctx, dir, set, remove)` is a merge: the block keeps its entries
   less the keys in `remove`, and gains or replaces the keys in `set`, sorted,
   in one atomic write. Removing a key the block does not hold, or one only a

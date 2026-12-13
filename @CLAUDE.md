@@ -43,6 +43,9 @@ Areas
   what an expression means, and the shared expression cases (#90)
 - `agent/internal/secrets/CLAUDE.md` - the secret type, and the merged writes
   of `.env` and `.gitignore` at a pipeline root
+- `agent/internal/connectionenv/CLAUDE.md` - the deploy-time environment
+  mapping: a block's connection as the `KPV_` variables of the pipeline's
+  `.env`, what it refuses and what it defers (#68)
 - `agent/internal/gittrack/CLAUDE.md` - whether git tracks a pipeline's
   `.env`, read from the repository's index without running git (#73)
 - `agent/internal/manifests/CLAUDE.md` - which dependency manifests a

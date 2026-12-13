@@ -1,0 +1,169 @@
+# internal/connectionenv
+
+The deploy-time environment mapping (#68, slice 1 of its grooming split): the
+connection a pipeline's Kafka source and destination block name becomes the
+`KPV_` variables of the pipeline's `.env`. Deploy (#32) calls `Apply` and
+builds no environment of its own; nothing calls it yet, and no route serves
+it.
+
+It consumes three packages and nothing else from the agent
+(`source_test.go`): the connection store (#24, `internal/connections`), the
+merged `.env` write (#23, `internal/secrets`) and the variable table (#89,
+`internal/runtimecontract`). It reaches no file itself: every read and write
+is the secrets package's, through the path guard (#6).
+
+## The names are #89's, never this package's
+
+`internal/runtimecontract/CLAUDE.md` is the table: eight variables a side,
+what each value is, and what an absent one means. No name is spelled here.
+`names.go` holds one struct of that package's constants per side, and
+`TestTheNamesAreTheContractsTableInItsOrder` holds `all()` against
+`runtimecontract.Names(side)`, so a name added, dropped or reordered there
+fails here. `Reserved(side)` is that list for a caller.
+
+- there is no third side: a validate step's dead letters go through the
+  `DESTINATION` variables, as the contract says
+- the `KPV_` prefix is the tool's. A pipeline whose
+  `runtimeConfiguration.environmentVariableNames` lists one of the table's
+  names is refused by that name (`KindReservedName`) and never resolved;
+  reporting it as a pre-deploy finding is #36's
+
+## What one side becomes
+
+`Variables(side, connection)` is pure and holds the whole value rule. Each
+field that is set becomes its variable; an unset optional field becomes no
+variable rather than an empty one, which is what lets a runtime read an
+absent `KPV_<SIDE>_SECURITY_PROTOCOL` as `PLAINTEXT` and an absent SASL
+mechanism as no SASL.
+
+- bootstrap servers are joined by `,` in their order, each entry exactly, so
+  `[::1]:9092` survives
+- the three PEM fields are the base64 of their exact text, standard alphabet
+  and padded, because the `.env` write refuses a line feed and the Kafka
+  clients take PEM as text. They are ordinary variables: no file is written
+  for TLS material, no path and no mount point is invented here, and nothing
+  of it lands under `generated/` or in an image. The end-to-end deploy with a
+  TLS connection is slice 2
+- the schema's own rules for a value live in `variables.go`'s constants and
+  `bootstrapServerPattern`, and `TestTheValueRulesAreTheConnectionSchemas`
+  reads `schema/connection.schema.json` (the copy `internal/connections`
+  embeds) and fails when one drifts. The protocols are
+  `internal/connections`' constants
+
+## One fail-closed rule
+
+A value the mapping will not put in one environment variable is refused by
+the name of the variable it came from, in the table's order, with a message
+that names the variable, the block and the connection and never the value
+(`KindInvalidValue`). Nothing is stripped, escaped, quoted or truncated, and
+nothing is written. **The newline decision is this: refuse.** A value holding
+a line feed, a carriage return or a NUL byte does not reach the container at
+all.
+
+The same rule covers a value the connection schema would refuse, so a stored
+record that was never valid, or was hand-edited into the store file, is
+refused here rather than written and found by a runtime at startup: an empty
+value, a protocol or mechanism outside its enum, a SASL field under a
+protocol without SASL or a TLS field under one without TLS, no bootstrap
+servers at all, a bootstrap entry that is not `host:port`, one named twice,
+more than the schema allows, a username, password or PEM longer than the
+schema allows, and a client
+certificate without its key or a key without its certificate (the absent one
+is named). `TestAValueTheMappingWillNotWriteIsRefusedByItsVariable` is that
+one table.
+
+PEM text carries the line feeds of its own blocks, so its rule is the same
+one without the line-break part (`pemValue`); the value the variable gets is
+the base64, and the sweep at the end of `Variables` holds every value
+written, credential or not, to the one-line rule.
+
+## What `Apply` does
+
+Both sides are resolved separately against the store, then written in one
+merged write: `set` is both sides' variables, `remove` is every reserved name
+of either side that `set` does not hold. That is what makes a connection
+taken away or swapped leave nothing of the deploy before it behind, while a
+remove never touches a line outside the marker block, so user entries stay.
+
+- a block with no `connection` gets no tool-written variables for its side,
+  and the `.env` entries a user put there by hand under those names are kept
+  and used
+- a block with no `connection` and no bootstrap variable for its side that
+  survives the write is `KindBootstrapMissing`, naming the block and the
+  variable, before anything is written: a deploy stops there rather than
+  building a container that cannot connect. Surviving means a user line
+  outside the marker block holding a value (`Entry.InBlock` is #23's record
+  of which side an entry sits on, and a merged write never touches an
+  outside line, so no read-back after the write is needed). The bootstrap
+  entry a previous deploy wrote inside the block does not count -- this
+  write removes it with the rest of that side's names, so counting it would
+  let removing a `connection` succeed with no bootstrap variable left -- and
+  a hand-set line with an empty value is no variable either
+- a `connection` no stored record has is `KindConnectionNotFound`, naming the
+  block and the connection, with nothing written for either side. No
+  hand-set value stands in for a connection that was named
+- a refused or failed `.env` read or write is `KindEnvRefused`, carrying the
+  secrets problems and wrapping its error, so `secrets.Error` and the guard's
+  kinds are reachable with `errors.As`
+
+## The reserved-name refusal, in two places
+
+A user line outside the marker block on one of a connected side's names is
+`KindReservedName`, and the user's line is never changed. It is found in two
+ways:
+
+- a name the mapping sets: the write itself refuses it
+  (`secrets.KindSetOutsideBlock`), so nothing is written at all
+- a name the mapping only removes: the block, after the write, holds exactly
+  what was set for that side, so such an entry can only be a user line. It is
+  read back after the write and refused then. The write of the mapping's own
+  values has happened by that point; the user's entry has not been touched,
+  and `Apply` answers the report with the error
+
+## Credentials
+
+- a credential travels as a `secrets.Secret` from the store to the `.env`
+  write. `value.go` is the only file that calls `Reveal`, and only to see
+  whether a value fits in one variable and to encode a PEM field
+  (`TestOnlyValueGoRevealsACredential`)
+- no message, error, reason or report holds a value. `leak_test.go` sends a
+  canary password and a canary client key through every refusal and the write
+  that goes through, renders every error and report, and also checks that the
+  pipeline directory gained nothing but `.env` and `.gitignore`
+
+## How it is tested
+
+`apply_test.go` drives `Apply` through the real surface a caller has today:
+real records in a `connections.Store`, a real pipeline directory inside a
+real `projectfs` root, the merged `.env` write actually performed, and the
+file's own bytes asserted. Each side on its own connection, both on one, a
+side with no `connection` keeping a hand-set value, a dangling name refusing
+before anything is written, switching and removing a connection (including
+removing it with nothing hand-set -- and with only an empty hand-set line --
+in its place, which refuses and leaves the file unchanged), the
+reserved-name collision, a value with `$`, `#`, `=`, quotes, spaces or a
+backslash surviving into the line, and the fail-closed refusal of a stored
+password holding a line feed are all held there, not below it.
+
+What stays at unit level, and why: the rest of the fail-closed table
+(`Variables` directly), because the connection store refuses those records on
+the way in -- an empty value, a protocol or mechanism outside its enum, a
+SASL field under `PLAINTEXT`, no bootstrap servers, a bootstrap entry that
+is not `host:port` or named twice, an over-long value, a half of a client
+certificate pair -- so a caller cannot reach them through the store. A fake
+store (`oneConnection`)
+stands in for exactly that: a record the real store would never hold, which
+the mapping must still refuse rather than trust.
+
+## Deferred, with what unblocks each
+
+Slice 1 is the package and its tests. These criteria of #68 are not met here
+and are not stubbed:
+
+- a test per runtime that fails if its emitted code reads a name the table
+  does not hold, or misses one: #17, #18, #19
+- the byte-for-byte test through the env file a Compose service references:
+  #21
+- the image-layer credential scan: #20
+- the end-to-end deploy with a TLS connection, and the two-broker end-to-end
+  test: slice 2 and #32

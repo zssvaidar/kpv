@@ -65,7 +65,8 @@ func New(guard *projectfs.Guard, logger *slog.Logger) *Files {
 type Env struct {
 	// Present is false when the pipeline directory has no .env.
 	Present bool
-	// Entries are the entries in file order, inside the block and outside.
+	// Entries are the entries in file order, inside the block and outside;
+	// Entry.InBlock says which side of the block each one is on.
 	Entries []Entry
 	// Problems are the warnings about the file: malformed lines, keys set
 	// twice, a mode readable by others, a block that is not well-formed.
