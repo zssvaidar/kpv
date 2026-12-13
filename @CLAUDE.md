@@ -38,6 +38,9 @@ Areas
 - `agent/internal/codegen/compose/CLAUDE.md` - the Compose generator: the
   `ProjectName` naming algorithm and its inputs, the emitted `compose.yaml`
   shape, and what may and may not influence a byte (#21)
+- `agent/internal/codegen/image/CLAUDE.md` - the runtime image generator:
+  the per-language Dockerfile stages, pinned bases and user, the
+  dockerignore rationale, and the docker-gated build checks (#20)
 - `agent/internal/codegen/typescript/CLAUDE.md` - the TypeScript runtime
   generator: its templates, the emitted files, how its cases and end-to-end
   test run (#18)

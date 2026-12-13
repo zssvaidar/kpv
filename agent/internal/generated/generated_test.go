@@ -18,6 +18,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	codegencompose "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	codegengolang "github.com/zssvaidar/kpv/agent/internal/codegen/golang"
+	codegenimage "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
@@ -339,25 +340,13 @@ func TestGoPipelineNoLongerAnswersUnavailable(t *testing.T) {
 	}
 }
 
-// fixtureImage is a stand-in for the image generator #20 has not landed
-// yet: it emits the two fixed paths beside compose, so this test runs the
-// [runtime, image, compose] selection the brief names.
-func fixtureImage() codegen.Generator {
-	return codegen.GeneratorFunc("image", func(*pipeline.Pipeline) ([]codegen.File, error) {
-		return []codegen.File{
-			{Path: "Dockerfile", Content: []byte("FROM scratch\n")},
-			{Path: "Dockerfile.dockerignore", Content: []byte(".env\n")},
-		}, nil
-	})
-}
-
-// TestComposeJoinsTheSelection is the selection #21 adds: with the real
-// Python generator and the real compose generator beside a fixture image
-// generator, a Run's compose.yaml (and image files) preview clean — never
-// a false orphan or unowned — and a Resolve after the pipeline ID changes
-// regenerates compose.yaml under its new project name. A root that is
-// itself the pipeline selects compose for directory "" alike, and a
-// factory answering a nil generator is refused before anything runs.
+// TestComposeJoinsTheSelection is the selection #21 adds and #20 joins:
+// with the real Python, compose and image generators, a Run's compose.yaml
+// (and image files) preview clean — never a false orphan or unowned — and a
+// Resolve after the pipeline ID changes regenerates compose.yaml under its
+// new project name. A root that is itself the pipeline selects compose for
+// directory "" alike, and a factory answering a nil generator is refused
+// before anything runs.
 func TestComposeJoinsTheSelection(t *testing.T) {
 	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -391,7 +380,7 @@ func TestComposeJoinsTheSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	alwaysOn := func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{fixtureImage(), codegencompose.NewFor(location.Root, location.Directory)}
+		return []codegen.Generator{codegenimage.New(), codegencompose.NewFor(location.Root, location.Directory)}
 	}
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
@@ -427,8 +416,27 @@ func TestComposeJoinsTheSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := codegen.Run(context.Background(), dir, opened.Pipeline,
-		codegenpython.New(), fixtureImage(), codegencompose.NewFor(root, "orders")); err != nil {
+		codegenpython.New(), codegenimage.New(), codegencompose.NewFor(root, "orders")); err != nil {
 		t.Fatalf("the selection's run: %v", err)
+	}
+	for _, path := range []string{"Dockerfile", "Dockerfile.dockerignore"} {
+		data, err := os.ReadFile(filepath.Join(pipe, "generated", path))
+		if err != nil {
+			t.Fatalf("the run wrote no %s: %v", path, err)
+		}
+		want, err := codegenimage.New().Generate(opened.Pipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		matched := false
+		for _, file := range want {
+			if file.Path == path && string(file.Content) == string(data) {
+				matched = true
+			}
+		}
+		if !matched {
+			t.Errorf("the run's %s differs from the real image generator's output", path)
+		}
 	}
 	preview, err := store.Preview(context.Background(), location)
 	if err != nil {
@@ -563,5 +571,112 @@ func TestComposeJoinsTheSelection(t *testing.T) {
 	}
 	if string(rootOnDisk) != string(rootWant[0].Content) {
 		t.Errorf("a root-is-pipeline compose.yaml is\n%s\nwant\n%s", rootOnDisk, rootWant[0].Content)
+	}
+}
+
+// TestImageJoinsTheSelection is #20's wiring at the service level: with the
+// three real runtime pairs and the real always-on factory cmd/agent wires
+// (compose, then image), a pipeline of each language resolves its image
+// files as owned — the preview after shows no false orphan or unowned for
+// Dockerfile or Dockerfile.dockerignore — and the bytes on disk are the
+// real image generator's.
+func TestImageJoinsTheSelection(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	root := filepath.Join(home, "code")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := projectfs.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+	browser, err := projectfs.NewBrowser(guard, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = browser.Close() })
+	roots, err := projectfs.OpenRoots(browser, filepath.Join(base, "config", "kpv", "roots.json"), discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roots.Authorize(root); err != nil {
+		t.Fatal(err)
+	}
+	pipelines, err := catalog.New(roots, guard, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := New(pipelines, guard, []LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
+		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
+	}, func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
+	}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, language := range []string{"python", "typescript", "go"} {
+		directory := "orders-" + language
+		document := []byte(`{"id": "` + directory + `", "language": "` + language + `",
+			"source": {"id": "in", "type": "kafkaSource", "topic": "orders"},
+			"destination": {"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
+			"runtimeConfiguration": {"networkMode": "docker"}}`)
+		yamlBytes, err := pipeline.JSONToYAML(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pipe := filepath.Join(root, directory)
+		if err := os.MkdirAll(pipe, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(pipe, "pipeline.yaml"), yamlBytes, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		location := catalog.Location{Root: root, Directory: directory}
+		opened, err := pipelines.Open(location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		preview, err := store.Preview(context.Background(), location)
+		if err != nil {
+			t.Fatalf("%s preview: %v", language, err)
+		}
+		if len(preview.Files) != 0 {
+			t.Fatalf("%s preview on a fresh tree conflicts: %+v", language, preview.Files)
+		}
+		report, err := store.Resolve(context.Background(), location, preview.PipelineSHA256, nil)
+		if err != nil {
+			t.Fatalf("%s resolve: %v", language, err)
+		}
+		if report.Problem != nil || !report.ManifestWritten {
+			t.Errorf("%s resolve: %+v", language, report)
+		}
+		want, err := codegenimage.New().Generate(opened.Pipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range want {
+			onDisk, err := os.ReadFile(filepath.Join(pipe, "generated", file.Path))
+			if err != nil {
+				t.Fatalf("%s resolve wrote no %s: %v", language, file.Path, err)
+			}
+			if string(onDisk) != string(file.Content) {
+				t.Errorf("%s %s on disk differs from the real image generator's output", language, file.Path)
+			}
+		}
+		preview, err = store.Preview(context.Background(), location)
+		if err != nil {
+			t.Fatalf("%s preview after the resolve: %v", language, err)
+		}
+		if len(preview.Files) != 0 {
+			t.Errorf("%s preview after the resolve shows %+v, want no false orphan/unowned for the image files", language, preview.Files)
+		}
 	}
 }

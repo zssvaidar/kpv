@@ -14,6 +14,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	codegencompose "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	codegengolang "github.com/zssvaidar/kpv/agent/internal/codegen/golang"
+	codegenimage "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
@@ -92,14 +93,14 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 	// Go's (#19) — in the pairs below; a pipeline in one of those
 	// languages does not answer unavailable. Beside whichever runtime
 	// selects, every pipeline also gets the location-bound compose
-	// generator (#21) from the always-on factory; the image generator
-	// (#20) joins that same list when it lands.
+	// generator (#21) and the image generator (#20) from the always-on
+	// factory, so a deployed pipeline's Dockerfile previews as owned.
 	generatedFiles, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
 		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
 	}, func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory)}
+		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
 	}, logger)
 	if err != nil {
 		_ = browser.Close()
