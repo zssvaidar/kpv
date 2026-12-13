@@ -571,6 +571,39 @@ describe('the code panel in both schemes', () => {
   }
 });
 
+describe('the open-in-code-view control of a custom-code node (#15)', () => {
+  const view = codeView(
+    where,
+    readFile('func ApplyDiscounts() {}\n'),
+    'go',
+    null,
+  );
+  const base = {
+    onChange: () => undefined,
+    onSave: () => undefined,
+    onReload: () => undefined,
+  };
+
+  it('is drawn only when the shell offers the code view', () => {
+    const offered = renderToStaticMarkup(
+      <CustomCodeNode
+        block={step}
+        code={view}
+        actions={{ ...base, onOpenInCodeView: () => undefined }}
+      />,
+    );
+    expect(offered).toContain('>Open in code view</button>');
+    expect(textContent(offered)).toContain('Open in code view');
+    const notOffered = renderToStaticMarkup(
+      <CustomCodeNode block={step} code={view} actions={base} />,
+    );
+    expect(notOffered).not.toContain('Open in code view');
+  });
+});
+
+// What a node reads, without the markup.
+const textContent = (html: string) => html.replace(/<[^>]*>/g, ' ');
+
 describe('a custom-code node whose file has staged changes (#43)', () => {
   const view = codeView(
     where,

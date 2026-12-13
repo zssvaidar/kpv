@@ -315,6 +315,38 @@ describe('the custom-code files (#14)', () => {
     expect(graphArea).toContain('react-flow');
   });
 
+  it('offers the code view only to a pipeline opened from disk, never to a fixture (#15)', async () => {
+    const { controller, sources } = await openedWithCode();
+    const openedHtml = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={controller}
+        sources={sources}
+      />,
+    );
+    expect(openedHtml).toContain('class="pipeline-view-switch"');
+    expect(text(openedHtml)).toContain('Graph');
+    expect(openedHtml).toMatch(
+      /<button[^>]*aria-pressed="true"[^>]*>Graph<\/button>/,
+    );
+    expect(openedHtml).toMatch(
+      /<button[^>]*aria-pressed="false"[^>]*>Code<\/button>/,
+    );
+    // The custom-code step's node carries its open-in-code-view control.
+    expect(text(openedHtml)).toContain('Open in code view');
+
+    const fixtureHtml = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(fixtureHtml).not.toContain('pipeline-view-switch');
+    expect(text(fixtureHtml)).not.toContain('Open in code view');
+  });
+
   it('draws a pipeline not opened from disk with no file to read, asking nothing', () => {
     const html = renderToStaticMarkup(
       <Shell

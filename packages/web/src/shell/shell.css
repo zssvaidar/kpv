@@ -479,3 +479,10 @@ body,
 .pipeline-save .save-offline {
   font-style: italic;
 }
+
+/* The graph/code switch (#15). Layout only; pressed is said by aria-pressed. */
+.pipeline-view-switch {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.25rem 0.5rem;
+}

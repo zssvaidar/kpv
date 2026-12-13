@@ -1,0 +1,184 @@
+/* The code view (#15): the tree beside the tabs. Layout and system colours
+   only, as the shell lays out the rest; Monaco paints its own editor area in
+   the light or dark scheme the page is in, so nothing here colours text for
+   it. A hidden pane or view (behind the graph, or a tab not active) is
+   display:none — the editors inside stay mounted, which is what keeps their
+   cursor, scroll and undo history when they are shown again. */
+
+.code-view {
+  display: flex;
+  gap: 1rem;
+  min-height: 24rem;
+}
+
+.code-view[hidden],
+.code-pane[hidden] {
+  display: none;
+}
+
+.code-tree {
+  flex: 0 0 16rem;
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid GrayText;
+  padding: 0.5rem;
+}
+
+.code-tree-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.code-tree-head h2 {
+  font-size: 1rem;
+  margin: 0.25rem 0;
+}
+
+.code-tree-entries {
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+}
+
+.code-tree-entries .code-tree-entries {
+  margin-left: 1rem;
+  border-left: 1px dashed GrayText;
+  padding-left: 0.5rem;
+}
+
+.code-entry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
+  align-items: baseline;
+  width: 100%;
+  padding: 0.2rem 0.25rem;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+button.code-entry {
+  cursor: pointer;
+}
+
+.code-entry-name {
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+.code-entry-kind,
+.code-entry-mark,
+.code-entry-size {
+  font-size: 0.8rem;
+  opacity: 0.75;
+}
+
+.code-tree-message {
+  font-size: 0.9rem;
+  margin: 0.25rem 0;
+}
+
+.code-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid GrayText;
+  padding: 0.5rem;
+}
+
+.code-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  border-bottom: 1px solid GrayText;
+  padding-bottom: 0.25rem;
+}
+
+.code-tab {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid GrayText;
+}
+
+.code-tab-name {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.2rem 0.5rem;
+  cursor: pointer;
+}
+
+.code-tab-name[aria-selected='true'] {
+  font-weight: bold;
+  text-decoration: underline;
+}
+
+.code-tab-close {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+}
+
+.code-tab-dirty {
+  margin-left: 0.4rem;
+  font-size: 0.8rem;
+}
+
+.code-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  min-height: 0;
+  flex: 1;
+}
+
+.code-pane-path {
+  margin: 0;
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.code-pane-path code {
+  overflow-wrap: anywhere;
+}
+
+.code-unsaved {
+  font-size: 0.85rem;
+  font-weight: bold;
+}
+
+.code-message {
+  margin: 0.25rem 0;
+  font-size: 0.9rem;
+}
+
+.monaco-host {
+  flex: 1;
+  min-height: 18rem;
+  min-width: 0;
+  border: 1px solid GrayText;
+}
+
+.code-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+
+.code-reason {
+  font-size: 0.85rem;
+  font-style: italic;
+}

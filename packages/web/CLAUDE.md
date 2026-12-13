@@ -1,7 +1,7 @@
 # @kpv/web
 
 Vite + React in strict TypeScript: the shell, the pipeline list, the graph
-editor, the side panel, the directory picker, the Kafka connection screen,
+editor, the full-file code view, the side panel, the directory picker, the Kafka connection screen,
 and the one client for the agent. Tests run in Node through the root
 `vitest.config.ts`: components are rendered to a string and code is handed
 its window, fetch and timers, so there is no DOM. There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
@@ -100,7 +100,7 @@ Rules a change can break
   `listSourceFiles` (#91) lists one directory inside the pipeline directory
   the same way (`path` absent for the pipeline directory itself), parsed
   with the generated Zod, each `SourceFilesError` kind typed; #15's tree
-  will open only paths it listed, and no page calls it yet
+  opens only paths a listing currently holds, or a step's `customCode.path`
 - a custom-code node shows its step's `customCode.path` in a CodeMirror 6
   editor (#14; only a `customCode` step, highlighting by the pipeline's
   `language`). The node is controlled (`blocks/BlockNode.tsx`,
@@ -120,6 +120,52 @@ Rules a change can break
   last step naming unsaved code, going back to the list and Reload ask first
   (`confirm`); an opened pipeline stays drawn while disconnected, Save
   disabled with the connection state as the reason
+- an opened pipeline has a full-file code view (`src/code/`, #15): the
+  graph area's Graph/Code switch (`shell/App.tsx`), offered only for a
+  pipeline opened from disk — a fixture offers neither it nor any request,
+  and the custom-code node's "Open in code view" control
+  (`blocks/BlockNode.tsx`, only when the shell offers the view) opens its
+  step's path there, in its tab or the one already open. The tree
+  (`code/controller.ts`, `code/model.ts`, `code/words.ts`) lists the pipeline
+  directory and each expanded directory once through `listSourceFiles`, and
+  again only on Refresh or when a save creates a file in a listed directory;
+  it shows nothing above the pipeline directory, offers no typed path, and
+  leaves out any name that is not one safe segment (a `../x`-shaped or
+  dot-led name a listing somehow held never becomes a request), as does a
+  file a later listing no longer holds. Each entry shows its name and kind;
+  a link or `other` cannot be opened or expanded; dot-led entries are absent
+  with their count said (`hiddenCount`), a truncated directory says so, and a
+  failed one shows its kind's sentence with the rest usable. `generated`
+  marking and `pipeline.yaml`'s reserved mark are the agent's answer, never
+  the page's reading of a path; `pipeline.yaml` says it is edited through
+  the graph and opens no tab. Tabs read through #14's one shared buffer per
+  path (`shell/sources.ts`), so a tab and the node naming its path show the
+  same typed text and unsaved state, a tab already open reads nothing, a
+  missing step file opens empty marked as not existing (its save creates it
+  with `expectedAbsent`), and a generated file is read-only with no Save.
+  Save is explicit per tab — a control and the platform shortcut Monaco
+  binds, which never reaches the browser's save dialog — enabled only when
+  unsaved, with no save-all; closing a dirty tab asks first and discards by
+  reloading the shared buffer, and going back to the list or opening another
+  pipeline asks once for every unsaved buffer as before (`discardQuestion`,
+  `leaveQuestion`). Monaco (`monaco-editor` 0.58.0 exact, `code/monaco.ts`,
+  `code/MonacoEditor.tsx`) is imported dynamically in an effect, so a string
+  render still works without a DOM and the graph's first load carries none
+  of it: at the sizes measured for this change the main chunk went from
+  1,223.42 kB (gzip 386.83 kB) to 1,240.09 kB (gzip 391.79 kB) — the view's
+  own glue only — and Monaco's chunks are `vs` 1,316.12 kB (gzip 332.29 kB),
+  `editor.api` 2,824.11 kB (gzip 728.38 kB) and the 1.09 kB loader, loaded
+  when a tab first mounts, with its editor, JSON and TypeScript workers
+  bundled by Vite (aliased in `vite.config.ts`, because the package's
+  exports map cannot resolve their `?worker` imports) and nothing from a
+  CDN; its language chunks load per model. Highlighting is by extension
+  (`.py`, `.ts`/`.tsx`, `.go`, `.json`, `.yaml`/`.yml`, `.md`, else plain),
+  its built-in TypeScript, JavaScript and JSON diagnostics are off, and its
+  theme follows the page's light/dark scheme (`vs`/`vs-dark`). The tree,
+  tabs, guard, refusals and asks are a pure model and controller tested
+  without a DOM (`code/model.test.ts`, `code/controller.test.ts`,
+  `code/CodeView.test.tsx`) driving the real client; Monaco itself is
+  checked by hand in headless Chrome (see Development)
 - an opened pipeline's edits are written back to its `pipeline.yaml` by Save
   (#78): `pipelines/SaveControls.tsx` above the graph, the request in
   `pipelines/controller.ts` through `client.ts`'s `savePipeline`
