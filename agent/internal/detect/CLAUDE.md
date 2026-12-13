@@ -13,8 +13,9 @@ is not a claim to support every project in it.
   projectfs `Pin`, `ReadDir`, `Lstat`, `Stat` or `Open`); it starts no process
   and logs nothing. Its error is the directory's own: it cannot be looked in,
   or it stops being authorized (revoked, its pin closed) during the walk.
-  Every problem with an entry below it is a warning instead. No route serves
-  the report: #96 does
+  Every problem with an entry below it is a warning instead. #96's
+  import service serves the report over HTTP (and parses the chosen
+  candidate); this package still starts no process and picks nothing
 - imports `internal/projectfs` and `internal/manifests` and nothing else in
   the agent, nor `os`, `path/filepath`, `os/exec`, `syscall`,
   `internal/process` or a logger; `internal/projectfs`, `internal/manifests`,

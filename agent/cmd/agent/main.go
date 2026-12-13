@@ -20,11 +20,17 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
+	"github.com/zssvaidar/kpv/agent/internal/detect"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
+	"github.com/zssvaidar/kpv/agent/internal/goparser"
 	"github.com/zssvaidar/kpv/agent/internal/httpapi"
+	"github.com/zssvaidar/kpv/agent/internal/importer"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/pythonparser"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
+	"github.com/zssvaidar/kpv/agent/internal/tsparser"
 	"github.com/zssvaidar/kpv/agent/internal/version"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -127,7 +133,21 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer})
+	// Import (#96, slice B) runs through the same catalog — the importable
+	// listing and pinning are catalog's — with one parser per detected
+	// language: Python's sidecar (#38), TypeScript's (#39) and Go's
+	// in-process parser (#40). It writes nothing and keeps nothing
+	// between requests, so there is no store of its own to open.
+	importerStore, err := importer.New(pipelines, []importer.LanguageParser{
+		{Language: detect.Python, Parser: pythonparser.New(parser.Options{})},
+		{Language: detect.TypeScript, Parser: tsparser.New(parser.Options{})},
+		{Language: detect.Go, Parser: goparser.New(parser.Options{})},
+	}, logger)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

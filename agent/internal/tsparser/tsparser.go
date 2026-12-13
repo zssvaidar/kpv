@@ -7,8 +7,8 @@
 // CLAUDE.md.
 //
 // It imports internal/parser and internal/process and nothing else in the
-// agent, nor os or path/filepath (source_test.go). No route serves it: #96
-// does.
+// agent, nor os or path/filepath (source_test.go). #96's import service
+// serves it, wired there as a value.
 package tsparser
 
 import (

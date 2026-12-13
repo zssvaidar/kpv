@@ -83,6 +83,11 @@ func newHandler(g *guard, routes []route) http.Handler {
 	// The deploy endpoint (#32), for the same reason again; see
 	// deployPattern in deploy.go.
 	mux.Handle(deployPattern, g.deployRoute())
+	// The import endpoints (#96), for the same reason again; see
+	// importsListPattern in importer.go.
+	mux.Handle(importsListPattern, g.importsListRoute())
+	mux.Handle(importsDetectPattern, g.importsDetectRoute())
+	mux.Handle(importsPattern, g.importsRoute())
 	// The connection endpoints (#24), for the same reason again; see
 	// connectionsListPattern in connections.go.
 	mux.Handle(connectionsListPattern, g.connectionsListRoute())

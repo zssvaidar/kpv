@@ -85,8 +85,8 @@ patterns, fixtures and language-specific answers.
 
 - one exported name, `New(parser.Options) *parser.Parser`, and an import rule
   in `agent/CLAUDE.md` held by the package's `source_test.go`, which also
-  holds that `internal/httpapi` neither imports it nor embeds anything. No
-  route serves it until #96
+  holds that `internal/httpapi` neither imports it nor embeds anything.
+  #96's import service serves it, wired as a value in `cmd/agent`
 - a sidecar embeds its script with `embed` and hands it to `SidecarScript`
   with its own `programs.go` entry and a `processImporters` row
   (`internal/process/CLAUDE.md`), so the script is never written to disk. An
@@ -96,7 +96,8 @@ patterns, fixtures and language-specific answers.
 - the client it recognizes is its language's row in `internal/manifests`'
   client table, and a test checks the row. A missing program is
   `unavailable`, which #96 shows with #51's `notInstalled` sentence
-  (`internal/prereq`)
+  (`internal/prereq`); #96's import service shows it so, carrying prereq's
+  sentence for the missing program
 - `parsed`: the stages, and as unrecognized regions the gaps between them
   (file start to the first stage, between each two, after the last), each
   trimmed of leading and trailing ASCII whitespace (space, tab, CR, LF, form

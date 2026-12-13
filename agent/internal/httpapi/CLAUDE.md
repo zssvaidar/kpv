@@ -11,7 +11,7 @@ Adding a route
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
   `/api/pipelines/source`, `/api/pipelines/files`,
-  `/api/pipelines/generated`, `/api/pipelines/deploy`,
+  `/api/pipelines/generated`, `/api/pipelines/deploy`, `/api/imports`,
   `/api/connections` and `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
@@ -192,6 +192,42 @@ The deploy endpoint (`deploy.go`, #32, slice 1)
   `deploy_test.go` has the rejection matrix, the location kinds and the
   end-to-end route over a fake docker;
   `deploy_fixtures_test.go` holds the shared fixtures
+
+The import endpoints (`importer.go`, #96, slice B)
+
+- `GET /api/imports` lists the importable directories (the root itself
+  and each directory inside a root holding no `pipeline.yaml`; a
+  directory holding one is a listed pipeline, never imported),
+  `GET /api/imports/detect?root=&directory=` (as the open route takes
+  them) answers one directory's languages and ranked candidates with
+  their reasons — a `message` exactly when the outcome is not `found` —
+  and `POST /api/imports` takes `{root, directory?, entryPoint}` and
+  answers the named entry point's mapped pipeline. All three go through
+  the `*importer.Store` in `Options.Import` (`internal/importer`); this
+  package imports only that service, never `internal/parser`,
+  `internal/detect`, `internal/mapping` or `internal/pipeline`
+  (`source_test.go` bans the last of those; the importer page has the
+  service's rules). A nil service is the uniform rejection, like every
+  other. Nothing is written by any of them, and nothing is kept between
+  requests: each re-reads the directory as it now stands
+- the POST body is read token by token like the others, at most
+  `maxImportRequestBytes` (8192), each field once and spelled exactly;
+  a lone surrogate escape anywhere or a C0 control character in the
+  entry point is `invalid`, refused from the bytes as the deploy route
+  refuses them. The entry point is never taken on trust: the service
+  re-detects and refuses one detection did not offer, so no file is
+  parsed that detection did not candidate
+- failures answer `ImportError` kinds with fixed sentences from
+  `importFailures`, `reason` exactly when `rootUnavailable`, and for
+  `unavailable` the missing parser program's own sentence when the
+  service carries one; no answer or log line carries a path beyond the
+  location and entry point named, or file bytes. The answer's pipeline
+  is a plain object in the schema (decoded from the service's JSON as
+  the open route decodes its document), held against
+  `$defs/mappedPipeline` by the fixture tests. `imports_test.go` has
+  the rejection matrices and the end-to-end route tests over a real
+  tree, whole root unchanged; `import_fixtures_test.go` holds the
+  shared fixtures
 
 The working-copy endpoints (`workcopies.go`, #43)
 

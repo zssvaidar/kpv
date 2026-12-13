@@ -100,6 +100,12 @@ export type * from './generated/deploy-types.js';
 export * from './generated/deploy-zod.js';
 export { deployJsonSchema } from './generated/deploy-json-schema.js';
 
+// The import endpoints (#96): the importable list, a detection, an import
+// request and its mapped answer, or an error.
+export type * from './generated/import-types.js';
+export * from './generated/import-zod.js';
+export { importJsonSchema } from './generated/import-json-schema.js';
+
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.
 export type {

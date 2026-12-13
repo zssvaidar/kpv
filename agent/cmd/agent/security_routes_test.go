@@ -326,6 +326,7 @@ var (
 	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
 	generatedKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
 	deployKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "io"}
+	importKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
 	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
@@ -339,6 +340,7 @@ const (
 	connectionsCap = 262144
 	generatedCap   = 262144
 	deployCap      = 8192
+	importCap      = 8192
 	workcopyCap    = 8192
 )
 
@@ -452,6 +454,24 @@ var routeTable = map[string]routeRow{
 		body: []string{"root", "directory"}, cap: deployCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployKinds, text: "directory",
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The import endpoints (#96, slice B). Their valid requests run
+	// against the fixture's first root itself, which holds no
+	// pipeline.yaml: the list answers it, a detection over it finds the
+	// fixture pipeline's Go file but no candidate (it imports no Kafka
+	// client), and an import naming a path there stops at that
+	// detection — noCandidate, nothing parsed, nothing written.
+	"GET /api/imports": {valid: noInputs},
+	"GET /api/imports/detect": {
+		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: importKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root} },
+	},
+	"POST /api/imports": {
+		body: []string{"root", "directory", "entryPoint"}, cap: importCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "entryPoint"}, kinds: importKinds, text: "entryPoint",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "entryPoint": "src/main.go"}
+		},
 	},
 	"PUT /api/pipelines/source": {
 		body: []string{"root", "directory", "path", "text", "expectedAbsent", "expectedSha256"}, cap: sourceCap,

@@ -69,14 +69,16 @@ These rules are tests that read the non-test source, so breaking one fails
   the agent, nor `os`, `path/filepath`, `os/exec`, `syscall` or
   `internal/process`, and logs nothing; `internal/projectfs`,
   `internal/pipeline`, `internal/codegen` and `internal/channel` do not
-  import it (`internal/manifests/source_test.go`): no route serves its report
-  until #96
+  import it (`internal/manifests/source_test.go`); `internal/detect`
+  carries its report into #96's import service, which is its only reader
+  besides its own tests
 - `internal/detect` (#41) imports `internal/projectfs` and
   `internal/manifests` and nothing else in the agent, nor `os`,
   `path/filepath`, `os/exec`, `syscall` or `internal/process`, and logs
   nothing; `internal/projectfs`, `internal/manifests`, `internal/pipeline`,
   `internal/codegen`, `internal/channel` and `internal/httpapi` do not import
-  it (`internal/detect/source_test.go`): no route serves its report until #96
+  it (`internal/detect/source_test.go`); #96's `internal/importer`
+  serves its report over HTTP and parses the chosen candidate
 - `internal/catalog` imports `internal/projectfs`, `internal/pipeline`,
   `internal/gittrack` (whose answer open and create carry) and
   `internal/secrets` (create writes the `.gitignore` block after
@@ -123,6 +125,18 @@ These rules are tests that read the non-test source, so breaking one fails
   arrives as a `ProjectNamer` func, so no generator package is imported
   here either. It is on `processImporters` for `process.RunCompose`
   alone
+- `internal/importer` (#96, slice B) imports `internal/catalog`,
+  `internal/detect`, `internal/mapping`, `internal/parser`,
+  `internal/pipeline`, `internal/prereq` and `internal/projectfs` and
+  nothing else in the agent, nor `os`, `path/filepath` or `embed`; no
+  lower package imports it, and `internal/httpapi`, which holds a
+  `*importer.Store`, imports neither `internal/parser` nor
+  `internal/detect` nor `internal/mapping` nor `internal/pipeline`
+  (`internal/importer/source_test.go`, `internal/httpapi/source_test.go`).
+  The parsers arrive as values from `cmd/agent` (`pythonparser.New`,
+  `tsparser.New`, `goparser.New` paired by detected language), so no
+  parser package is imported here either; it writes nothing and keeps
+  nothing between requests
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)
@@ -158,8 +172,9 @@ These rules are tests that read the non-test source, so breaking one fails
   `internal/parser` and `internal/process` and nothing else in the agent, nor
   `os` or `path/filepath`, export only `New`, and `internal/httpapi` neither
   imports them nor embeds anything (each package's `source_test.go`): they
-  embed a sidecar script and hand it to `python3` or `node` on stdin; no route
-  serves them until #96. A new language parser takes the same rule
+  embed a sidecar script and hand it to `python3` or `node` on stdin; #96's
+  import service serves them, wired as values in `cmd/agent` so httpapi
+  still imports neither. A new language parser takes the same rule
   ("Writing a language parser", `internal/parser/CLAUDE.md`)
 - `internal/goparser` (#40) imports `internal/parser` and nothing else in the
   agent, nor `os`, `path/filepath`, `embed`, `os/exec`, `syscall`,
@@ -168,7 +183,7 @@ These rules are tests that read the non-test source, so breaking one fails
   (`internal/goparser/source_test.go`): it reads one Go file's bytes with
   `go/parser` and `go/ast` in process, so it has no `programs.go` entry and no
   `processImporters` row, needs no Go toolchain, and never builds or downloads
-  anything; no route serves it until #96
+  anything; #96's import service serves it, wired as a value in `cmd/agent`
 - `internal/prereq` (#51) imports `internal/process` and nothing else in the
   agent, nor `os` or `path/filepath`, and `internal/httpapi` and
   `internal/channel` do not import it (`internal/prereq/source_test.go`): no

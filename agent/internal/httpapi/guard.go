@@ -11,6 +11,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
+	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -85,6 +86,9 @@ type guard struct {
 	// deploy is what the deploy endpoint (#32) runs through. A nil
 	// deploy answers that route with the uniform rejection.
 	deploy *deploy.Store
+	// imports is what the import endpoints (#96) run through. A nil
+	// imports answers those routes with the uniform rejection.
+	imports *importer.Store
 }
 
 // wrap returns next behind the checks. Every request, including one that

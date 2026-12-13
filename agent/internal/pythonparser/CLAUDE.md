@@ -6,7 +6,7 @@ answers #37's parser contract (`internal/parser/CLAUDE.md`): a `kafkaSource`
 stage for each `confluent-kafka` consumer subscription, a `kafkaDestination`
 stage for each `confluent-kafka` produce call, and everything else as
 unrecognized regions. The stages map through #42's configuration
-(`internal/mapping/CLAUDE.md`). No route serves it: #96 does, and #41 chooses
+(`internal/mapping/CLAUDE.md`). #96's import service serves it, and #41 chooses
 the file. What every language parser shares (the one export, the import rule,
 the regions, the no-stage and `unparseable` shapes, ASCII topics, the fixture
 tests) is under "Writing a language parser" in `internal/parser/CLAUDE.md`;
