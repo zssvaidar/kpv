@@ -30,6 +30,15 @@
 // code, going back to the list (the way to open another pipeline) or
 // reloading that file asks first, and the file on disk is never deleted.
 //
+// An opened pipeline also has the full-file code view (#15, code/): a control
+// switches the graph area to it and back, keeping its tabs and Monaco editors
+// mounted (hidden) so their text, cursor, scroll and undo history survive
+// the switch. It is offered only for a pipeline opened from disk — never for
+// a fixture — and its files are the same shared buffers the nodes show, read
+// and written here through the same controller. A custom-code node's control
+// opens its file there. The tree's listings are the code controller's
+// (code/controller.ts), created per opened pipeline beside the sources one.
+//
 // The connection state is in the status bar on every screen, and when there
 // is no working connection the graph area says why in words, so a dead or
 // refusing agent never looks like an empty screen. An opened pipeline stays
@@ -59,6 +68,11 @@ import {
   stepsNaming,
   unsavedDroppedBy,
 } from '../blocks/source-buffer.ts';
+import {
+  createCodeTreeController,
+  type CodeTreeController,
+} from '../code/controller.ts';
+import { CodeView } from '../code/CodeView.tsx';
 import { describeConnection } from '../connection/describe.ts';
 import type {
   ConnectionMonitor,
@@ -179,6 +193,8 @@ export function Shell(props: {
   confirm?: (question: string) => boolean;
   /** The staged-changes review; by default one per opened pipeline. */
   review?: ReviewController;
+  /** The code view's tree and tabs (#15); by default one per opened pipeline. */
+  codeTree?: CodeTreeController;
 }) {
   const { state, client } = props;
   const [screen, setScreen] = useState(props.screen ?? 'pipelines');
@@ -247,6 +263,56 @@ export function Shell(props: {
   useEffect(() => {
     sources?.setOnline(connectedNow);
   }, [sources, connectedNow]);
+  // The code view's tree and tabs (#15): one per opened entry, like the
+  // sources, and gone with it. Opening a tab reads through the sources
+  // controller above, so the tab and the node naming the path share one
+  // buffer; discarding a closed tab's typed code reloads that buffer.
+  const codeTree = useMemo(
+    () =>
+      props.codeTree ??
+      (openedEntry === null || sources === null
+        ? null
+        : createCodeTreeController(
+            client,
+            openedEntry.location,
+            (path) => {
+              sources.load([path]);
+            },
+            (path) => {
+              sources.reload(path);
+            },
+          )),
+    [props.codeTree, openedEntry, client, sources],
+  );
+  useEffect(() => {
+    codeTree?.setOnline(connectedNow);
+  }, [codeTree, connectedNow]);
+  // Which of the graph area's two views is shown, and whether the code view
+  // has been opened for this pipeline yet. Once opened it stays mounted
+  // (hidden behind the graph), so its Monaco editors keep their state. The
+  // pair belongs to the opened entry, like the edits below, so another
+  // pipeline starts on the graph with none opened.
+  const [viewState, setViewState] = useState<{
+    entry: typeof openedEntry;
+    view: 'graph' | 'code';
+    opened: boolean;
+  } | null>(null);
+  const area =
+    viewState?.entry === openedEntry
+      ? viewState
+      : { entry: openedEntry, view: 'graph' as const, opened: false };
+  const areaView = area.view;
+  const codeOpened = area.opened;
+  const setAreaView = (view: 'graph' | 'code') => {
+    setViewState({
+      entry: openedEntry,
+      view,
+      opened: area.opened || view === 'code',
+    });
+  };
+  const showCodeView = () => {
+    setViewState({ entry: openedEntry, view: 'code', opened: true });
+  };
   const unsavedCode = useSyncExternalStore(
     sources?.subscribe ?? noSubscription,
     () => sources?.current().unsaved ?? noPaths,
@@ -326,6 +392,13 @@ export function Shell(props: {
       sources.load(sourcePaths(pipeline));
     }
   }, [sources, pipeline]);
+  // The paths a step names are the code view's other openable files (#15),
+  // besides the ones its listings hold.
+  useEffect(() => {
+    if (codeTree !== null && pipeline !== null) {
+      codeTree.setStepPaths(sourcePaths(pipeline));
+    }
+  }, [codeTree, pipeline]);
   const onSelect = (node: string | null) => {
     if (current !== null) setEdits({ ...current, node });
   };
@@ -474,8 +547,24 @@ export function Shell(props: {
               review.show();
             },
           }),
+      ...(codeTree === null || listed.opened === null
+        ? {}
+        : {
+            onOpenInCodeView: (path: string) => {
+              if (codeTree.openTab(path)) showCodeView();
+            },
+          }),
     };
-  }, [sources, language, offline, ask, stagedPaths, review]);
+  }, [
+    sources,
+    language,
+    offline,
+    ask,
+    stagedPaths,
+    review,
+    codeTree,
+    listed.opened,
+  ]);
   // The custom-code blocks whose file holds unsaved code, as the side panel
   // lists them beside the forms.
   const unsavedCodeNodes =
@@ -554,6 +643,55 @@ export function Shell(props: {
         confirm={ask}
       />
     );
+  // The graph/code switch (#15): only for a pipeline opened from disk, never
+  // for a fixture, which has neither an entry nor a sources controller here.
+  // The code view, once opened, stays mounted in its own wrapper below and
+  // the graph in its, so switching only toggles `hidden` and neither side's
+  // editors lose their state. Monaco itself loads when a tab first mounts.
+  const viewSwitch =
+    listed.opened === null || codeTree === null || sources === null ? null : (
+      <div
+        className="pipeline-view-switch"
+        role="group"
+        aria-label="Pipeline view"
+      >
+        <button
+          type="button"
+          aria-pressed={areaView === 'graph'}
+          onClick={() => {
+            setAreaView('graph');
+          }}
+        >
+          Graph
+        </button>
+        <button
+          type="button"
+          aria-pressed={areaView === 'code'}
+          onClick={showCodeView}
+        >
+          Code
+        </button>
+      </div>
+    );
+  const codeViewElement =
+    codeTree === null || sources === null ? null : (
+      <CodeView
+        key={`${listed.opened?.location.root ?? ''}\u0000${listed.opened?.location.directory ?? ''}`}
+        tree={codeTree}
+        sources={sources}
+        offline={offline}
+        confirmDiscard={(path) => ask(discardQuestion([path]))}
+        visible={areaView === 'code'}
+      />
+    );
+  const graphOrCode = (
+    <>
+      <div hidden={areaView !== 'graph'}>{graph}</div>
+      {codeOpened && codeViewElement !== null ? (
+        <div hidden={areaView !== 'code'}>{codeViewElement}</div>
+      ) : null}
+    </>
+  );
   const notice = (
     <section
       className="connection-notice"
@@ -620,7 +758,8 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {reviewPanel}
-            {graph}
+            {viewSwitch}
+            {graphOrCode}
           </>
         ) : connected && listed.openFailure !== null ? (
           <OpenFailureView state={listed} actions={pipelines} />
@@ -633,7 +772,8 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {reviewPanel}
-            {graph}
+            {viewSwitch}
+            {graphOrCode}
           </>
         ) : (
           notice

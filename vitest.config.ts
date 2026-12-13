@@ -15,8 +15,12 @@ export default defineConfig({
     ],
     passWithNoTests: false,
     // Stylesheets are read as empty in tests, except the block nodes', whose
-    // colours and sizing packages/web/src/blocks/BlockNode.test.tsx checks.
-    css: { include: [/\/src\/blocks\/blocks\.css/] },
+    // colours and sizing packages/web/src/blocks/BlockNode.test.tsx checks,
+    // and the code view's, whose lack of fixed colours
+    // packages/web/src/code/CodeView.test.tsx checks.
+    css: {
+      include: [/\/src\/blocks\/blocks\.css/, /\/src\/code\/code\.css/],
+    },
   },
   resolve: {
     alias: {

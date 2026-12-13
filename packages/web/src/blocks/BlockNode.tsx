@@ -177,6 +177,11 @@ export interface CodeActions {
   stagedPaths?: readonly string[];
   /** Opens the review of the staged changes. */
   onReview?: () => void;
+  /**
+   * Opens this file in the full-file code view (#15), when the pipeline was
+   * opened from disk and the shell offers the view.
+   */
+  onOpenInCodeView?: (path: string) => void;
 }
 
 export interface CustomCodeNodeProps extends BlockNodeProps<CustomCodeStep> {
@@ -246,6 +251,15 @@ function CodePanel(props: { code: CodeView; actions: CodeActions }) {
             onClick={() => setExpanded(!expanded)}
           >
             {expanded ? 'Collapse' : 'Expand'}
+          </button>
+        )}
+        {actions.onOpenInCodeView === undefined ? null : (
+          <button
+            type="button"
+            className="code-open-view nodrag"
+            onClick={() => actions.onOpenInCodeView?.(path)}
+          >
+            Open in code view
           </button>
         )}
       </div>

@@ -8,14 +8,42 @@ import { defineConfig } from 'vite';
 // the agent has said where it is. `pnpm dev` is the way to run this.
 export default defineConfig({
   plugins: [react()],
+  // Monaco's workers are `?worker` imports of package files (code/monaco.ts,
+  // aliased below): the dev server's dependency optimizer otherwise
+  // prebundles one as a plain dependency with no default export, and the
+  // editor's first load fails. Excluded, it is served as the package's own
+  // ESM, as a build bundles it.
+  optimizeDeps: {
+    exclude: ['monaco-editor'],
+  },
   resolve: {
-    alias: {
-      // The schema package's source, so neither the dev server nor a build
-      // depends on @kpv/schema having been built first.
-      '@kpv/schema': fileURLToPath(
-        new URL('../schema/src/index.ts', import.meta.url),
-      ),
-    },
+    alias: [
+      {
+        // The schema package's source, so neither the dev server nor a build
+        // depends on @kpv/schema having been built first.
+        find: /^@kpv\/schema$/,
+        replacement: fileURLToPath(
+          new URL('../schema/src/index.ts', import.meta.url),
+        ),
+      },
+      // Monaco's workers (#15): the package's exports map sends
+      // `monaco-editor/esm/vs/...` to `esm/vs/*.js`, which cannot resolve a
+      // `?worker` import of a `.worker.js` file, so the dev server and the
+      // build are given the three worker files' paths in the package
+      // directly (code/monaco.ts imports them by these specifiers).
+      ...(
+        [
+          'editor/editor.worker',
+          'language/json/json.worker',
+          'language/typescript/ts.worker',
+        ] as const
+      ).map((worker) => ({
+        find: new RegExp(
+          `^monaco-editor/esm/vs/${worker.replaceAll('/', '\\/')}(?:\\.js)?\\?worker$`,
+        ),
+        replacement: `${fileURLToPath(new URL(`./node_modules/monaco-editor/esm/vs/${worker}.js`, import.meta.url))}?worker`,
+      })),
+    ],
   },
   server: {
     host: '127.0.0.1',
