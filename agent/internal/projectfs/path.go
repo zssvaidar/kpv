@@ -158,6 +158,100 @@ func (p Path) Join(names ...string) (Path, error) {
 // Open opens the file for reading.
 func (p Path) Open() (*os.File, error) { return p.OpenFile(os.O_RDONLY, 0) }
 
+// OpenForRead opens the file for reading, in a way a caller that has just
+// described it can trust: the last component is not followed when it is a
+// symbolic link, and the open cannot block, whatever has been put under the
+// name since the caller looked at it (#80). It is made for a file's single
+// name in a pinned directory, as internal/catalog reads pipeline.yaml
+// through its pin.
+//
+// The work is three steps, and the third is the one that makes the first
+// two true on the platforms this package runs on. The file is described
+// with Lstat first (a link there is KindLink and nothing is opened), then
+// opened O_RDONLY|O_NONBLOCK|O_NOFOLLOW through the root's descriptor
+// (openNonblock and openNoFollow are the per-platform constants,
+// nofollow_*.go, held to the platform's own by nofollow_test.go), then the
+// opened file is described again and must be the file described first
+// (os.SameFile, and of the same kind of file: an inode can be reused by
+// what is swapped in). The identity check is load-bearing because os.Root
+// resolves a final symlink that stays inside the root itself: the kernel
+// openat it makes is O_NOFOLLOW, the root then follows the link it refused
+// and opens its target, and a caller's O_NOFOLLOW flag does not stop it.
+// Without the check that handed-out file would be the link's target. With
+// it, a link or any other file swapped in between the description and the
+// open is refused and closed before anything is handed out: KindLink when
+// the name is a link at the refusal, KindNotRegularFile when what was
+// opened is a FIFO, device, socket or directory, and KindChanged for any
+// other file that is not the one described. A link that leaves the root
+// swapped in between is KindForbidden, as for every operation here.
+//
+// The returned file is the file described, whatever kind it is: a FIFO or
+// a directory that was already there when this was called comes back as a
+// file (opened without blocking, where the platform has O_NONBLOCK as
+// every unix does), and checking what it is stays the caller's, by Stat
+// on the file. That is also why a FIFO swapped in can be told from a link
+// to one only by what is at the name when the refusal is made.
+//
+// Where the platform has neither flag (openNoFollow and openNonblock both
+// zero, which is every non-unix platform today) the open is a plain
+// O_RDONLY and does at the kernel level what any open does: it can follow
+// a link and, for the kinds of file such a platform has at a path, wait.
+// The description and identity checks still refuse a link that is there
+// when the file is described and any opened file that is not the one
+// described, so what is left there is only the kind such a refusal is
+// reported with, and an open that waits before the identity check can
+// run. projectfs/CLAUDE.md says the same.
+func (p Path) OpenForRead() (*os.File, error) { return p.openForRead(nil) }
+
+// openForRead is OpenForRead with a hook called between describing the
+// file and opening it, which is how this package's tests swap the name in
+// that moment. OpenForRead passes none.
+func (p Path) openForRead(between func()) (*os.File, error) {
+	if err := p.usable("open"); err != nil {
+		return nil, err
+	}
+	refuse := func(kind ErrorKind, message string) error {
+		return &PathError{
+			Op: "open", Path: p.given, Resolved: p.real, Root: p.Root(),
+			Location: p.Rel(), Kind: kind, Message: message,
+		}
+	}
+	described, err := p.owner.directory.Lstat(p.relative)
+	if err != nil {
+		return nil, p.fail("open", err)
+	}
+	if described.Mode()&fs.ModeSymlink != 0 {
+		return nil, refuse(KindLink, "this path is a symbolic link, which is not followed")
+	}
+	if between != nil {
+		between()
+	}
+	opened, err := p.owner.directory.OpenFile(p.relative, os.O_RDONLY|openNonblock|openNoFollow, 0)
+	if err != nil {
+		return nil, p.fail("open", err)
+	}
+	openedInfo, err := opened.Stat()
+	if err != nil {
+		_ = opened.Close()
+		return nil, p.fail("open", err)
+	}
+	// SameFile is device and inode, and a just-removed file's inode can be
+	// reused by what is swapped in under its name, so the kind of file has
+	// to match too: a FIFO that reused a regular file's inode is still a
+	// FIFO, and is refused below as not regular.
+	if !os.SameFile(described, openedInfo) || described.Mode().Type() != openedInfo.Mode().Type() {
+		_ = opened.Close()
+		if again, err := p.owner.directory.Lstat(p.relative); err == nil && again.Mode()&fs.ModeSymlink != 0 {
+			return nil, refuse(KindLink, "this path became a symbolic link while it was being opened")
+		}
+		if !openedInfo.Mode().IsRegular() {
+			return nil, refuse(KindNotRegularFile, "the file opened under this path is not a regular file")
+		}
+		return nil, refuse(KindChanged, "this path changed while it was being opened")
+	}
+	return opened, nil
+}
+
 // OpenFile opens the file with the given flags and mode, the way os.OpenFile
 // does, confined to the path's root.
 func (p Path) OpenFile(flag int, perm fs.FileMode) (*os.File, error) {
