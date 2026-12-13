@@ -46,6 +46,49 @@ export const stepTypes = [
 ] as const satisfies readonly StepType[];
 
 /**
+ * Whether two pipelines are the same document: a deep comparison of the JSON
+ * values they are, with an object's keys in any order, because that is what
+ * a save would write (the agent renders the model, not the bytes it was
+ * sent). Used to tell edits that changed something from edits that put it
+ * back as it was (#78); every operation here returns a new object, so a
+ * reference comparison would call the second unsaved.
+ */
+export function samePipeline(a: Pipeline, b: Pipeline): boolean {
+  return sameValue(a, b);
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    return a.every((item, index) => sameValue(item, b[index]));
+  }
+  if (
+    typeof a !== 'object' ||
+    typeof b !== 'object' ||
+    a === null ||
+    b === null
+  ) {
+    return false;
+  }
+  const left = a as Record<string, unknown>;
+  const right = b as Record<string, unknown>;
+  // A key set to undefined is a key the document does not have, which is how
+  // exactOptionalPropertyTypes has the page spell an absent one.
+  const keys = (value: Record<string, unknown>) =>
+    Object.keys(value).filter((key) => value[key] !== undefined);
+  const ours = keys(left);
+  if (ours.length !== keys(right).length) return false;
+  return ours.every(
+    (key) =>
+      Object.prototype.hasOwnProperty.call(right, key) &&
+      sameValue(left[key], right[key]),
+  );
+}
+
+/**
  * What an operation gives back. On success, the new pipeline, and for an
  * insert the id the new step was given. On rejection, the pipeline it was
  * handed, the very same object, and why.

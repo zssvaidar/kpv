@@ -14,6 +14,7 @@ import {
   insertStep,
   moveStep,
   newStepId,
+  samePipeline,
   schemaIssues,
   stepTypes,
   updateKafkaBlock,
@@ -584,6 +585,56 @@ describe('schemaIssues', () => {
     expect(issues.map((issue) => issue.path.join('.'))).toEqual(
       expect.arrayContaining(['source.topic', 'source.consumerGroupId']),
     );
+  });
+});
+
+describe('samePipeline', () => {
+  it('compares what a save would write, not the object identity', () => {
+    const pipeline = everyType();
+    const copy = structuredClone<Pipeline>(pipeline);
+    expect(copy).not.toBe(pipeline);
+    expect(samePipeline(pipeline, copy)).toBe(true);
+    // An edit and the same edit undone.
+    const deleted = accepted(deleteStep(pipeline, step('require-amount')));
+    expect(samePipeline(pipeline, deleted)).toBe(false);
+    const changed = accepted(
+      updateKafkaBlock(pipeline, { ...pipeline.source, topic: 'orders.v2' }),
+    );
+    expect(samePipeline(pipeline, changed)).toBe(false);
+    // The same edit undone is nothing to save again.
+    const undone = accepted(updateKafkaBlock(changed, { ...pipeline.source }));
+    expect(samePipeline(undone, pipeline)).toBe(true);
+  });
+
+  it('reads a key set to undefined as a key the document does not have', () => {
+    const pipeline = zeroSteps();
+    const withAbsent = {
+      ...structuredClone(pipeline),
+      description: undefined,
+    } as unknown as Pipeline;
+    expect(samePipeline(pipeline, withAbsent)).toBe(true);
+    expect(samePipeline(withAbsent, pipeline)).toBe(true);
+    const withValue = {
+      ...structuredClone(pipeline),
+      description: 'x',
+    } as unknown as Pipeline;
+    expect(samePipeline(pipeline, withValue)).toBe(false);
+    expect(samePipeline(withValue, pipeline)).toBe(false);
+  });
+
+  it('tells an array apart by order and by length', () => {
+    const pipeline = everyType();
+    const steps = pipeline.processingSteps ?? [];
+    const reordered = {
+      ...structuredClone(pipeline),
+      processingSteps: [steps[1], steps[0], ...steps.slice(2)],
+    } as unknown as Pipeline;
+    expect(samePipeline(pipeline, reordered)).toBe(false);
+    const shorter = {
+      ...structuredClone(pipeline),
+      processingSteps: steps.slice(1),
+    } as unknown as Pipeline;
+    expect(samePipeline(pipeline, shorter)).toBe(false);
   });
 });
 

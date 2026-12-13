@@ -111,6 +111,16 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
         expectedAbsent: true,
       }),
   ],
+  [
+    'savePipeline',
+    (api) =>
+      api.savePipeline({
+        root: '/home/user/code',
+        directory: 'a',
+        pipeline: { id: 'a' } as never,
+        expectedSha256: 'a'.repeat(64),
+      }),
+  ],
   ['listConnections', (api) => api.listConnections()],
   ['listConnectionNames', (api) => api.listConnectionNames()],
   [
@@ -210,6 +220,7 @@ describe('createAgentClient', () => {
       'restoreSnapshot',
       'reviewWorkcopy',
       'revokeRoot',
+      'savePipeline',
       'updateConnection',
       'writeSource',
     ]);
@@ -469,6 +480,58 @@ describe('the pipeline methods', () => {
     const headers = new Headers(sent[0]?.init?.headers);
     expect(headers.get('Content-Type')).toBe('application/json');
     expect(JSON.parse(sent[0]?.init?.body as string)).toEqual(request);
+  });
+
+  it('saves with PUT /api/pipelines, the pipeline and the hash it was opened with', async () => {
+    const saved = {
+      root: '/home/user/code',
+      directory: 'orders',
+      sha256: 'b'.repeat(64),
+    };
+    const { api, sent } = client(() => json(200, saved));
+    const pipeline = { id: 'orders' } as never;
+    expect(
+      await api.savePipeline({
+        root: '/home/user/code',
+        directory: 'orders',
+        pipeline,
+        expectedSha256: 'a'.repeat(64),
+      }),
+    ).toEqual({ kind: 'ok', value: saved });
+    expect(sent[0]?.init?.method).toBe('PUT');
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe('/api/pipelines');
+    expect(JSON.parse(sent[0]?.init?.body as string)).toEqual({
+      root: '/home/user/code',
+      directory: 'orders',
+      pipeline: { id: 'orders' },
+      expectedSha256: 'a'.repeat(64),
+    });
+    // A root that is itself the pipeline takes no directory, as the open
+    // route takes none either.
+    await api.savePipeline({
+      root: '/home/user/single',
+      pipeline,
+      expectedSha256: 'a'.repeat(64),
+    });
+    expect(
+      Object.keys(JSON.parse(sent[1]?.init?.body as string) as object),
+    ).toEqual(['root', 'pipeline', 'expectedSha256']);
+  });
+
+  it('reads a save whose file changed on disk as the endpoint error with the current hash', async () => {
+    const changed = {
+      error: 'changed',
+      message: 'nothing was written',
+      sha256: 'c'.repeat(64),
+    };
+    expect(
+      await client(() => json(409, changed)).api.savePipeline({
+        root: '/home/user/code',
+        directory: 'orders',
+        pipeline: { id: 'orders' } as never,
+        expectedSha256: 'a'.repeat(64),
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: changed });
   });
 
   it("reads a typed error as the endpoint's own, and anything else as a rejection or failure", async () => {

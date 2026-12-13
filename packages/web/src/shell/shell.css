@@ -461,3 +461,21 @@ body,
   color: CanvasText;
   font-style: italic;
 }
+
+/* Save (#78): the control, whether there is anything to save, and why a
+   save cannot be sent. Layout only, as the rest of this file. */
+.pipeline-save {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.25rem 0.5rem;
+}
+
+.pipeline-save .save-state[data-unsaved='true'] {
+  font-weight: 600;
+}
+
+.pipeline-save .save-offline {
+  font-style: italic;
+}

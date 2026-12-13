@@ -3,8 +3,13 @@
 
 import { describe, expect, it } from 'vitest';
 
+import type { Pipeline } from '@kpv/schema';
 import { fakeAgent, json, rejection } from '../picker/fake-agent.ts';
-import { checkDocument, createPipelinesController } from './controller.ts';
+import {
+  checkDocument,
+  createPipelinesController,
+  unsavedEdits,
+} from './controller.ts';
 import { fixtureList, pipelinesFixtures } from './fixtures.ts';
 
 const everyState = fixtureList('every-state');
@@ -22,6 +27,24 @@ async function listed(
   body: unknown = everyState,
 ) {
   agent.next('GET', '/api/pipelines').answer(json(200, body));
+  await agent.settle();
+}
+
+/** The fixture's pipeline, as the controller's state holds it. */
+const openedPipeline = opened.pipeline as unknown as Pipeline;
+
+const saved = (sha256: string) => ({
+  root: '/home/user/code/app',
+  directory: 'billing',
+  sha256,
+});
+
+async function openedAt(
+  agent: ReturnType<typeof fakeAgent>,
+  controller: ReturnType<typeof createPipelinesController>,
+) {
+  controller.open({ root: '/home/user/code/app', directory: 'billing' });
+  agent.next('GET', '/api/pipelines/open').answer(json(200, opened));
   await agent.settle();
 }
 
@@ -208,6 +231,131 @@ describe('the pipelines controller', () => {
     expect(controller.current().draft?.root).toBe('');
     controller.startCreate('/home/user/code/other');
     expect(controller.current().draft?.root).toBe('/home/user/code/other');
+  });
+
+  it('saves the pipeline the graph has with the hash the open answered', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const edited = { ...openedPipeline, name: 'Edited' };
+    expect(unsavedEdits(controller.current(), openedPipeline)).toBe(false);
+    expect(unsavedEdits(controller.current(), edited)).toBe(true);
+    controller.save(edited);
+    expect(controller.current().saving).toBe(true);
+    const request = agent.next('PUT', '/api/pipelines');
+    expect(request.body).toEqual({
+      root: '/home/user/code/app',
+      directory: 'billing',
+      pipeline: edited,
+      expectedSha256: opened.sha256,
+    });
+    request.answer(json(200, saved('b'.repeat(64))));
+    await agent.settle();
+    const state = controller.current();
+    expect(state.saving).toBe(false);
+    expect(state.saveFailure).toBeNull();
+    // What was written is the baseline now, and the next save carries the
+    // hash this one answered.
+    expect(unsavedEdits(state, edited)).toBe(false);
+    expect(unsavedEdits(state, openedPipeline)).toBe(true);
+    controller.save(edited);
+    expect(agent.next('PUT', '/api/pipelines').body).toMatchObject({
+      expectedSha256: 'b'.repeat(64),
+    });
+  });
+
+  it('keeps an edit made while a save was in flight unsaved', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const sent = { ...openedPipeline, name: 'Sent' };
+    const later = { ...openedPipeline, name: 'Later' };
+    controller.save(sent);
+    agent
+      .next('PUT', '/api/pipelines')
+      .answer(json(200, saved('b'.repeat(64))));
+    await agent.settle();
+    expect(unsavedEdits(controller.current(), later)).toBe(true);
+  });
+
+  it('says a pipeline.yaml changed on disk and keeps the edits', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const edited = { ...openedPipeline, name: 'Edited' };
+    controller.save(edited);
+    agent.next('PUT', '/api/pipelines').answer(
+      json(409, {
+        error: 'changed',
+        message: 'nothing was written',
+        sha256: 'c'.repeat(64),
+      }),
+    );
+    await agent.settle();
+    const state = controller.current();
+    expect(state.saveFailure).toEqual({ kind: 'changed' });
+    expect(state.saving).toBe(false);
+    // Nothing was written, so the edits are still unsaved and the baseline
+    // is unmoved.
+    expect(unsavedEdits(state, edited)).toBe(true);
+    expect(state.opened?.sha256).toBe(opened.sha256);
+  });
+
+  it('reads another refusal as the error and an unanswered save as a problem', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const edited = { ...openedPipeline, name: 'Edited' };
+    const tooLarge = { error: 'tooLarge', message: 'over 1 MiB' };
+    controller.save(edited);
+    agent.next('PUT', '/api/pipelines').answer(json(413, tooLarge));
+    await agent.settle();
+    expect(controller.current().saveFailure).toEqual({
+      kind: 'error',
+      error: tooLarge,
+    });
+    controller.save(edited);
+    agent.next('PUT', '/api/pipelines').answer(rejection());
+    await agent.settle();
+    expect(controller.current().saveFailure).toEqual({
+      kind: 'problem',
+      problem: { kind: 'rejected' },
+    });
+  });
+
+  it('sends no save while offline, and drops one a lost connection answers', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const edited = { ...openedPipeline, name: 'Edited' };
+    controller.save(edited);
+    const request = agent.next('PUT', '/api/pipelines');
+    controller.setOnline(false);
+    expect(controller.current().saving).toBe(false);
+    request.answer(json(200, saved('b'.repeat(64))));
+    await agent.settle();
+    // The answer is for a connection that is gone: the edits stay unsaved.
+    expect(unsavedEdits(controller.current(), edited)).toBe(true);
+    controller.save(edited);
+    expect(agent.pending().some((r) => r.method === 'PUT')).toBe(false);
+  });
+
+  it('has nothing to save with nothing open, and forgets the baseline on close', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    expect(unsavedEdits(controller.current(), openedPipeline)).toBe(false);
+    await openedAt(agent, controller);
+    controller.close();
+    const state = controller.current();
+    expect(state.saved).toBeNull();
+    expect(state.saveFailure).toBeNull();
+    expect(unsavedEdits(state, openedPipeline)).toBe(false);
   });
 
   it('a controller with no client asks nothing', () => {

@@ -68,7 +68,13 @@ What a schema change can break without the change looking wrong
   exactly when not) are held by `pipelines-fixtures.test.ts` and
   `httpapi/pipelines_fixtures_test.go`. Its `envTracking` (#73) has a
   `reason` exactly when `cannotTell`, held by the same two tests, and the
-  fixtures hold every state
+  fixtures hold every state. The save (#78) adds `savePipelineRequest` (the
+  pipeline as a plain object too, so both tests also check each save fixture's
+  pipeline against `pipeline.schema.json`) and `pipelineSaved`, and one more
+  pairing: an error's `sha256` rides only with `changed`, with a
+  `pairingViolations` case that passes the schema and breaks it. `tooLarge`
+  is a rendered pipeline over 1 MiB, which a `pipeline.yaml` the agent reads
+  back may not be
 - A connection name is written twice, `pipeline.schema.json`
   `$defs/kafkaConnectionName` (the `connection` a Kafka block names) and
   `connection.schema.json` `$defs/connectionName`; generation fails when their

@@ -106,6 +106,23 @@ Rules a change can break
   last step naming unsaved code, going back to the list and Reload ask first
   (`confirm`); an opened pipeline stays drawn while disconnected, Save
   disabled with the connection state as the reason
+- an opened pipeline's edits are written back to its `pipeline.yaml` by Save
+  (#78): `pipelines/SaveControls.tsx` above the graph, the request in
+  `pipelines/controller.ts` through `client.ts`'s `savePipeline`
+  (`PUT /api/pipelines`), words in `pipelines/words.ts` (`saveWords`). The
+  save sends the pipeline the graph has now and the hash the open, or the last
+  save, answered, so a `pipeline.yaml` changed on disk since it was opened is
+  never written over: a `changed` answer is its own sentence, nothing was
+  written and the edits stay. Whether there is anything to save is a
+  comparison of what a save would write with what was last written
+  (`unsavedEdits`, `samePipeline` in `graph/edit.ts`), so an edit put back as
+  it was counts as nothing to save; the baseline is the pipeline that was
+  sent, not the one on screen when the answer arrives. Going back to the list
+  with unsaved edits, unsaved code, or both asks one question first
+  (`leaveQuestion` in `shell/App.tsx`, `confirm`); the control stays while
+  disconnected, disabled with the connection state as the reason, as the code
+  editor's Save is. There is no `beforeunload` guard, as there is none for
+  unsaved code
 - the staged-changes review (`src/review/`, #43): only edits the tool makes
   are staged (in the agent; the page never stages), the person's own Save
   stays a direct write. An opened pipeline shows the review's summary and its

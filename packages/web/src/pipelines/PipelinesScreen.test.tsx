@@ -40,6 +40,7 @@ const actions: PipelinesActions = {
   edit: nothing,
   cancelCreate: nothing,
   submitCreate: nothing,
+  save: nothing,
 };
 
 const base: PipelinesState = {
@@ -55,6 +56,9 @@ const base: PipelinesState = {
   draft: null,
   creating: false,
   createFailure: null,
+  saved: null,
+  saving: false,
+  saveFailure: null,
 };
 
 const render = (state: Partial<PipelinesState>) =>

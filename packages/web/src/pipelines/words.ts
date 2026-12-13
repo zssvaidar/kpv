@@ -39,7 +39,8 @@ export const pipelinesErrorTitles: Record<PipelinesErrorKind, string> = {
   notFound: 'No pipeline here',
   unreadable: 'Pipeline did not load',
   rootIsPipeline: 'This project directory is a pipeline',
-  changed: 'Directory changed',
+  changed: 'Changed on disk',
+  tooLarge: 'Too large to write',
   noFreeId: 'No free id',
   io: 'Not read or written',
 };
@@ -73,6 +74,25 @@ export function leftBehindWords(left: boolean | undefined): string | null {
     ? 'The directory it made is still there; nothing in it is a pipeline.'
     : 'The directory it made was removed again.';
 }
+
+/**
+ * What a save of an opened pipeline says (#78). The page branches on the
+ * kind the agent sent, never on its message, so `changed` has its own
+ * sentence here rather than the agent's, which covers a failed create too.
+ */
+export const saveWords = {
+  save: 'Save',
+  saving: 'Saving…',
+  unsaved: 'Unsaved changes',
+  saved: 'No unsaved changes',
+  changedTitle: 'Changed on disk',
+  changed:
+    'This pipeline.yaml changed on disk since it was opened, so nothing was written. Go back to the pipelines and open it again to see what is there now; the edits here stay until then.',
+  offline: (reason: string) => `Not saved: ${reason}.`,
+  /** Asked before edits that were not saved are left behind. */
+  discard:
+    'Discard the unsaved changes to this pipeline? pipeline.yaml on disk stays as last saved.',
+};
 
 export const noRootsWords =
   'No project directory is authorized yet, so there are no pipelines to list. Choose one with the directory picker.';

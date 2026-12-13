@@ -63,6 +63,7 @@ function setup(probes: AgentResult<null>[]) {
     authorizeRoot: () => Promise.reject(new Error('not used')),
     revokeRoot: () => Promise.reject(new Error('not used')),
     listPipelines: () => Promise.reject(new Error('not used')),
+    savePipeline: () => Promise.reject(new Error('not used')),
     openPipeline: () => Promise.reject(new Error('not used')),
     createPipeline: () => Promise.reject(new Error('not used')),
     readSource: () => Promise.reject(new Error('not used')),

@@ -30,11 +30,31 @@ type loaded struct {
 }
 
 // readIn reads pipeline.yaml in dir, which the caller has pinned, by its
-// single name. It answers exactly one of: the loaded file; why it did not
-// load, with the time it was modified when the file could be described; or an
-// error, which is errNoPipeline for a directory without the file, and a
-// *projectfs.PathError of KindForbidden when the pin or its root stopped
-// working.
+// single name, and parses it. It answers exactly one of: the loaded file; why
+// it did not load, with the time it was modified when the file could be
+// described; or an error, which is errNoPipeline for a directory without the
+// file, and a *projectfs.PathError of KindForbidden when the pin or its root
+// stopped working.
+func readIn(dir projectfs.Path) (*loaded, *Unreadable, time.Time, error) {
+	data, problem, modified, err := readBytesIn(dir)
+	if err != nil || problem != nil {
+		return nil, problem, modified, err
+	}
+	model, steps, err := pipeline.ParseYAML(data)
+	if err != nil {
+		return nil, problemsOf(data, err), modified, nil
+	}
+	encoded, err := pipeline.YAMLToJSON(data)
+	if err != nil {
+		return nil, problemsOf(data, err), modified, nil
+	}
+	return &loaded{data: data, model: model, steps: steps, json: encoded, modified: modified}, nil, modified, nil
+}
+
+// readBytesIn is readIn without the parsing: the exact bytes of pipeline.yaml
+// in the pinned directory dir, or why they could not be read at all. A save
+// (#78) reads them this way, because a file whose content does not parse is
+// still a file whose hash can be compared with the one it was opened with.
 //
 // The file is described before it is opened and read only when it is a
 // regular file of at most MaxFileSize. It is opened through the pinned
@@ -44,7 +64,7 @@ type loaded struct {
 // trusted. A swap there and back between the Lstat and the open, to a link to
 // another file in the same pipeline directory, is the window left; reading
 // that file is all it could do.
-func readIn(dir projectfs.Path) (*loaded, *Unreadable, time.Time, error) {
+func readBytesIn(dir projectfs.Path) ([]byte, *Unreadable, time.Time, error) {
 	none := time.Time{}
 	file, err := dir.Join(FileName)
 	if err != nil {
@@ -106,17 +126,7 @@ func readIn(dir projectfs.Path) (*loaded, *Unreadable, time.Time, error) {
 	if after, err := file.Lstat(); err == nil && after.Mode()&fs.ModeSymlink != 0 {
 		return nil, unreadable(UnreadableLink), none, nil
 	}
-	modified = described.ModTime().UTC()
-
-	model, steps, err := pipeline.ParseYAML(data)
-	if err != nil {
-		return nil, problemsOf(data, err), modified, nil
-	}
-	encoded, err := pipeline.YAMLToJSON(data)
-	if err != nil {
-		return nil, problemsOf(data, err), modified, nil
-	}
-	return &loaded{data: data, model: model, steps: steps, json: encoded, modified: modified}, nil, modified, nil
+	return data, nil, described.ModTime().UTC(), nil
 }
 
 func unreadable(kind UnreadableKind) *Unreadable {

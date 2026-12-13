@@ -62,11 +62,12 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(rootsListPattern, g.rootsListRoute())
 	mux.Handle(rootsAuthorizePattern, g.rootsAuthorizeRoute())
 	mux.Handle(rootsRevokePattern, g.rootsRevokeRoute())
-	// The pipeline endpoints (#48), for the same reason again; see
+	// The pipeline endpoints (#48, #78), for the same reason again; see
 	// pipelinesListPattern in pipelines.go.
 	mux.Handle(pipelinesListPattern, g.pipelinesListRoute())
 	mux.Handle(pipelinesOpenPattern, g.pipelinesOpenRoute())
 	mux.Handle(pipelinesCreatePattern, g.pipelinesCreateRoute())
+	mux.Handle(pipelinesSavePattern, g.pipelinesSaveRoute())
 	// The source file endpoints (#87), for the same reason again; see
 	// sourceReadPattern in sources.go.
 	mux.Handle(sourceReadPattern, g.sourceReadRoute())
