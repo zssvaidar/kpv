@@ -195,7 +195,7 @@ func (tree *deployTree) project() string {
 // script's own cat/sleep). The stand-in records every call's argv to
 // $HOME/docker-calls, answers the prereq probes, and behaves by the mode
 // in $HOME/fake-mode: ok (default), fail, echoenv (cat the .env it runs
-// beside), sleep (30s), faildown (down fails), faildownup (up and down
+// beside), echopem (cat $HOME/pem-canary), sleep (30s), faildown (down fails), faildownup (up and down
 // both fail), straddle (up writes MaxStderr-10 padding bytes and then
 // $HOME/straddle-canary to stderr, then fails), straddledown (up fails
 // plainly and down does the straddle).
@@ -216,6 +216,7 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"  if [ \"$mode\" = fail ] || [ \"$mode\" = faildownup ] || [ \"$mode\" = straddledown ]; then echo 'build failed: planted-boom' >&2; exit 1; fi\n" +
 		"  if [ \"$mode\" = straddle ]; then head -c 65526 /dev/zero | tr '\\0' 'x' >&2; cat \"$HOME/straddle-canary\" >&2; exit 1; fi\n" +
 		"  if [ \"$mode\" = echoenv ]; then cat .env; fi\n" +
+		"  if [ \"$mode\" = echopem ]; then cat \"$HOME/pem-canary\"; fi\n" +
 		"  if [ \"$mode\" = burst ]; then i=0; while [ $i -lt 500 ]; do echo \"burst-$i\"; i=$((i+1)); done; echo fake-up-ok; exit 0; fi\n" +
 		"  if [ \"$mode\" = longline ]; then printf '%s' \"$(cat \"$HOME/straddle-canary\")\"; head -c 3000 /dev/zero | tr '\\0' 'x'; printf '\\nlongline-ok\\n'; exit 0; fi\n" +
 		"  if [ \"$mode\" = sleep ]; then sleep 30; fi\n" +

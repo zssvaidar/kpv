@@ -8,10 +8,19 @@ package deploy
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -173,6 +182,169 @@ func TestDeployStreamingRedactsEverySurface(t *testing.T) {
 	}
 	if up := stepOf(t, report, StepUp); !strings.Contains(up.Output, "[redacted]") {
 		t.Errorf("the up tail was not redacted: %q", up.Output)
+	}
+}
+
+// streamingTestPEMs makes one CA certificate and one client
+// certificate+key pair (each parseable, as the connection store
+// requires), retrying until every PEM line is at least 8 bytes so a
+// substring assertion on a surface cannot trip on a coincidental
+// short fragment of unrelated text.
+func streamingTestPEMs(t *testing.T) (caCert, clientCert, clientKey string) {
+	t.Helper()
+	for attempt := 0; attempt < 100; attempt++ {
+		makeCert := func(serial int64) (*ecdsa.PrivateKey, string) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			template := &x509.Certificate{
+				SerialNumber: big.NewInt(serial),
+				Subject:      pkix.Name{CommonName: "kpv streaming test"},
+				NotBefore:    time.Now().Add(-time.Hour),
+				NotAfter:     time.Now().Add(time.Hour),
+			}
+			der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return key, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+		}
+		_, caCert = makeCert(1)
+		clientKeyEC, clientCert := makeCert(2)
+		pkcs8, err := x509.MarshalPKCS8PrivateKey(clientKeyEC)
+		if err != nil {
+			t.Fatal(err)
+		}
+		clientKey = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
+		longEnough := true
+		for _, text := range []string{caCert, clientCert, clientKey} {
+			for _, line := range strings.Split(text, "\n") {
+				if line != "" && len(line) < 8 {
+					longEnough = false
+				}
+			}
+		}
+		if longEnough {
+			return caCert, clientCert, clientKey
+		}
+	}
+	t.Fatal("no generated PEM had every line at least 8 bytes")
+	return "", "", ""
+}
+
+// B1 regression: a TLS connection's PEM texts echoed line by line in
+// build output (the echoenv class, decoded) must not reach any
+// surface — published output events, the status tail, the final
+// report's step output, or the logs — in any of their lines: header,
+// body or footer. Before the fix the sink's whole-value redaction
+// matched only the BEGIN line (a trailing prefix of the whole text)
+// and passed every body and END line through reconstructibly.
+func TestDeployStreamingRedactsMultiLinePEMLines(t *testing.T) {
+	caCert, clientCert, clientKey := streamingTestPEMs(t)
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.createConnection(t, map[string]any{
+		"name": "src-conn", "bootstrapServers": []string{"src-broker:9093"},
+		"securityProtocol": "SASL_SSL", "saslMechanism": "SCRAM-SHA-512",
+		"saslUsername": "orders-writer", "saslPassword": "canary-password-9f27d1",
+		"tlsCaCertificate": caCert, "tlsClientCertificate": clientCert, "tlsClientKey": clientKey,
+	})
+	tree.createConnection(t, map[string]any{"name": "dst-conn", "bootstrapServers": []string{"dst-broker:9092"}, "securityProtocol": "PLAINTEXT"})
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	tree.setMode(t, "echopem")
+	planted := caCert + clientCert + clientKey
+	if err := os.WriteFile(filepath.Join(tree.home, "pem-canary"), []byte(planted), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	events := publisher.snapshot()
+	published := outputLines(events)
+	sawOK := false
+	for _, line := range published {
+		if line == "fake-up-ok" {
+			sawOK = true
+		}
+	}
+	if !sawOK {
+		t.Fatalf("the fake up never ran its course: %v", published)
+	}
+	status, err := tree.deploy.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventsEncoded, _ := json.Marshal(events)
+	statusEncoded, _ := json.Marshal(status)
+	reportEncoded, _ := json.Marshal(report)
+	surfaces := map[string]string{
+		"output events": string(eventsEncoded),
+		"status":        string(statusEncoded),
+		"report":        string(reportEncoded),
+		"up output":     stepOf(t, report, StepUp).Output,
+		"logs":          tree.logs.String(),
+	}
+	leaked := 0
+	for _, pemText := range []string{caCert, clientCert, clientKey} {
+		for _, line := range strings.Split(pemText, "\n") {
+			if line == "" {
+				continue
+			}
+			for _, got := range published {
+				if got == line {
+					leaked++
+					break
+				}
+			}
+			for name, surface := range surfaces {
+				if strings.Contains(surface, line) {
+					leaked++
+					if leaked <= 3 {
+						t.Errorf("the %s surface carries a PEM line (%d bytes)", name, len(line))
+					}
+				}
+			}
+		}
+	}
+	if leaked > 0 {
+		t.Errorf("%d PEM line/surface leaks in all (see the first above)", leaked)
+	}
+	if up := stepOf(t, report, StepUp); !strings.Contains(up.Output, "[redacted]") {
+		t.Errorf("the up tail was not redacted: %q", up.Output[:min(len(up.Output), 200)])
+	}
+	for _, tailLine := range status.Tail {
+		for _, pemText := range []string{caCert, clientCert, clientKey} {
+			for _, pemLine := range strings.Split(pemText, "\n") {
+				if pemLine != "" && tailLine == pemLine {
+					t.Errorf("a status tail line is a PEM line (%d bytes)", len(pemLine))
+				}
+			}
+		}
+	}
+}
+
+// The status pairing holds from the moment the flight is claimed:
+// during the brief pre-report window (after acquire, before the
+// first step event) the status already answers running with the
+// prerequisites step, so a step is present exactly while running.
+func TestDeployStatusNamesPrerequisitesInThePreReportWindow(t *testing.T) {
+	tree, _ := newStreamingTree(t)
+	_, state, err := tree.deploy.acquire(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tree.deploy.release(tree.location(), state)
+	status, err := tree.deploy.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.Running || status.Step != StepPrerequisites {
+		t.Errorf("status in the pre-report window is %+v, want running at prerequisites", status)
 	}
 }
 

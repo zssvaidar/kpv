@@ -203,12 +203,17 @@ argument exists anywhere on this path.
   replaced with `[redacted]` — before coalescing, publishing, tail
   retention or any logging (output is never logged). Truncation to
   1024 bytes happens after redaction, so a secret straddling the cut
-  is matched whole first. Per-line is whole for what the mapping
-  writes: passwords hold no line feed (the mapping refuses them) and
-  TLS material travels as single-line base64, so every value a build
-  can echo from `.env` is matched inside its line. Slice 1's
-  retained-stderr-cut prefix hazard (B1) cannot arise: there is no
-  byte cut before redaction any more, only the line cap after it. A
+  is matched whole first. `Redact` is line-aware for the multi-line
+  values behind the single-line ones it writes (passwords hold no
+  line feed and TLS material travels as single-line base64, but a
+  build can decode that base64 and echo the PEM text itself): each
+  line of a PEM text — header, body and footer — is a redactable
+  value, so a PEM echoed line by line at the sink is replaced line
+  by line before anything downstream retains it, and an end-of-line
+  fragment (8 bytes or more) of such a line is stripped from a
+  line's end. Slice 1's retained-stderr-cut prefix hazard (B1)
+  cannot arise: there is no byte cut before redaction any more, only
+  the line cap after it. A
   hand-set user value is not one the mapping resolved and is not
   redacted. Deploy never runs `docker compose config`, which would
   expand the environment into output.
@@ -263,7 +268,11 @@ Feature first, through the real surfaces:
   publisher and, for the burst, a real channel hub with real socket
   clients: exact `started → step… → output… → finished` sequence with
   monotonic seq, redaction absent from events, status tail, report
-  and logs alike, a 500-line burst coalesced to near one event per
+  and logs alike (a multi-line PEM echoed line by line included:
+  `TestDeployStreamingRedactsMultiLinePEMLines`; and the pre-report
+  window's step pairing:
+  `TestDeployStatusNamesPrerequisitesInThePreReportWindow`), a
+  500-line burst coalesced to near one event per
   20 lines with the 200-line tail bound in report and status, a long
   line truncated marked after redaction, busy single-flight, cancel →
   cleanup-down → finished (with status reconcile mid-run and the

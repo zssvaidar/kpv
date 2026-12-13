@@ -27,14 +27,32 @@ import (
 // builds anything, and Redact is only called on output from a step that
 // ran after a successful Apply. Values are replaced longest first, so a
 // shorter value that happens to occur inside a longer one cannot leave
-// the longer one's remainder behind. A trailing fragment is then
-// stripped as well: when the text reaching here was cut (deploy's
-// retained stderr, first process.MaxStderr bytes), a value straddling
-// the cut leaves its leading bytes as the text's suffix — a proper
-// prefix of some value, whole-value replacement cannot see (B1). The
-// longest such suffix is removed, repeatedly, so no value or prefix of
-// one remains at the end of the text; a prefix anywhere else is not at
-// a cut and is left alone.
+// the longer one's remainder behind. The lines of a multi-line value
+// are replaced too, longest first, after the whole values: when the
+// text reaches here one line at a time (deploy's streaming sink), a
+// PEM body or footer line is neither the whole PEM text nor a prefix
+// of it, so whole-value replacement alone would publish every line
+// but the first reconstructibly — each line of a multi-line value is
+// therefore a redactable value in its own right, so a line echoed
+// alone or behind a prefix on the same output line is replaced as
+// well. A trailing fragment is then stripped as well: when the text
+// reaching here was cut (deploy's retained stderr, first
+// process.MaxStderr bytes), a value straddling the cut leaves its
+// leading bytes as the text's suffix — a proper prefix of some value,
+// whole-value replacement cannot see (B1). The longest such suffix is
+// removed, repeatedly, so no value or prefix of one remains at the
+// end of the text; a prefix anywhere else is not at a cut and is left
+// alone. A whole-value trailing strip whose fragment itself spans
+// lines runs before any replacement — a truncated multi-line
+// value's complete lines are a prefix of the whole text, and
+// replacing them first would break the contiguity the strip matches
+// — and the strip runs again afterwards with line fragments of at
+// least 8 bytes: an end-of-line fragment of a PEM line, cut or
+// wrapped where the whole line no longer stands on the line, is
+// stripped from the end of the text it ends. The 8-byte floor keeps
+// an ordinary text
+// tail that merely ends in a letter some body line happens to start
+// with from being eaten a character at a time.
 func (m *Mapping) Redact(plan Plan, text string) string {
 	if text == "" {
 		return text
@@ -74,10 +92,61 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 			}
 		}
 	}
+	// A truncated multi-line value's leading lines are a prefix of
+	// the whole value, which the trailing strip below matches only
+	// while they stand contiguously: strip a cut value's fragment
+	// before line replacement can break it into markers. Only a
+	// fragment spanning lines takes this early strip — a fragment
+	// within one line (a lone BEGIN or END line reaching the sink)
+	// is the line replacement's to mark [redacted], and the
+	// whole-value trailing strip after replacement still removes a
+	// single-line fragment left at the text's end.
+	text = stripTrailingMultiLinePrefixes(text, values)
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	for _, value := range values {
 		text = strings.ReplaceAll(text, value, "[redacted]")
 	}
+	// Each line of a multi-line value is a redactable value of its
+	// own (the comment above): a PEM echoed line by line reaches
+	// here a body or footer line at a time, which no whole value
+	// matches. Lines are deduplicated (one text can be held by two
+	// variables), trimmed of the carriage return a CRLF text leaves
+	// on each line and of surrounding whitespace, and never empty.
+	seen := map[string]bool{}
+	var lines []string
+	for _, value := range values {
+		if !strings.Contains(value, "\n") {
+			continue
+		}
+		for _, line := range strings.Split(value, "\n") {
+			line = strings.TrimSpace(strings.TrimRight(line, "\r"))
+			if line == "" || seen[line] {
+				continue
+			}
+			seen[line] = true
+			lines = append(lines, line)
+		}
+	}
+	sort.Slice(lines, func(i, j int) bool { return len(lines[i]) > len(lines[j]) })
+	for _, line := range lines {
+		text = strings.ReplaceAll(text, line, "[redacted]")
+	}
+	text = stripTrailingPrefixes(text, values, 1)
+	text = stripTrailingPrefixes(text, lines, minLineFragmentBytes)
+	return text
+}
+
+// minLineFragmentBytes is the shortest end-of-line fragment of a
+// multi-line value's line that the trailing strip removes: below it
+// a text tail is likelier an ordinary word ending in a letter a body
+// line starts with than a cut credential, and the fragment itself
+// carries too little of the line to reconstruct anything.
+const minLineFragmentBytes = 8
+
+// stripTrailingMultiLinePrefixes repeatedly removes the longest
+// suffix of text that is a proper prefix of some value and itself
+// spans lines, stopping at the first longest suffix that does not.
+func stripTrailingMultiLinePrefixes(text string, values []string) string {
 	for {
 		longest := 0
 		for _, value := range values {
@@ -85,12 +154,30 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 				longest = k
 			}
 		}
-		if longest == 0 {
-			break
+		if longest == 0 || !strings.Contains(text[len(text)-longest:], "\n") {
+			return text
 		}
 		text = text[:len(text)-longest]
 	}
-	return text
+}
+
+// stripTrailingPrefixes repeatedly removes the longest suffix of
+// text that is a proper prefix of some value of at least
+// minFragment bytes, so no value or such a prefix remains at the end
+// of the text.
+func stripTrailingPrefixes(text string, values []string, minFragment int) string {
+	for {
+		longest := 0
+		for _, value := range values {
+			if k := trailingPrefixLength(text, value); k > longest {
+				longest = k
+			}
+		}
+		if longest < minFragment {
+			return text
+		}
+		text = text[:len(text)-longest]
+	}
 }
 
 // trailingPrefixLength is the length of the longest proper prefix of

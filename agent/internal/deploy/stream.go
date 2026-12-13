@@ -120,7 +120,12 @@ func (s *Store) acquire(ctx context.Context, location catalog.Location) (context
 		return nil, nil, &Error{Kind: KindBusy}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	state := &runState{deployID: mintDeployID(), cancel: cancel, running: true, tail: []string{}}
+	// The step starts at prerequisites, the first thing the run does
+	// after claiming the flight: between the claim and the first
+	// step event the status query already answers running, and a
+	// running status carries its step exactly while running (the
+	// schema's pairing), never a running status with no step.
+	state := &runState{deployID: mintDeployID(), cancel: cancel, running: true, step: StepPrerequisites, tail: []string{}}
 	s.states[location] = state
 	return runCtx, state, nil
 }
@@ -300,11 +305,14 @@ func (sess *session) finish(report *Report) {
 }
 
 // sinkFor is the line sink for one step's compose runs: redact first
-// (connectionenv.Redact over the one line — every value the mapping
-// resolves into .env is a single line: passwords hold no line feed and
-// TLS material travels base64), then truncate, then retain in the
-// step's tail and the deploy's tail, then buffer for coalesced
-// publishing. Nothing unredacted is published, retained or logged.
+// (connectionenv.Redact over the one line — passwords hold no line
+// feed and TLS material travels base64 into .env, and Redact is
+// line-aware for the multi-line PEM texts behind the base64, each of
+// whose lines is a redactable value, so a PEM echoed line by line is
+// replaced line by line), then truncate, then retain in the step's
+// tail and the deploy's tail, then buffer for coalesced publishing.
+// Nothing unredacted is published, retained or logged: redaction
+// precedes coalescing, both tails and the report built from them.
 func (sess *session) sinkFor(step StepName, plan connectionenv.Plan) process.LineSink {
 	return func(stream process.Stream, line string) {
 		redacted := truncateLine(sess.store.environment.Redact(plan, line))
