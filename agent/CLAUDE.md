@@ -146,6 +146,14 @@ These rules are tests that read the non-test source, so breaking one fails
   embed a sidecar script and hand it to `python3` or `node` on stdin; no route
   serves them until #96. A new language parser takes the same rule
   ("Writing a language parser", `internal/parser/CLAUDE.md`)
+- `internal/goparser` (#40) imports `internal/parser` and nothing else in the
+  agent, nor `os`, `path/filepath`, `embed`, `os/exec`, `syscall`,
+  `internal/process`, `go/build`, `go/importer` or `go/types`, exports only
+  `New`, and `internal/httpapi` neither imports it nor embeds anything
+  (`internal/goparser/source_test.go`): it reads one Go file's bytes with
+  `go/parser` and `go/ast` in process, so it has no `programs.go` entry and no
+  `processImporters` row, needs no Go toolchain, and never builds or downloads
+  anything; no route serves it until #96
 - `internal/prereq` (#51) imports `internal/process` and nothing else in the
   agent, nor `os` or `path/filepath`, and `internal/httpapi` and
   `internal/channel` do not import it (`internal/prereq/source_test.go`): no

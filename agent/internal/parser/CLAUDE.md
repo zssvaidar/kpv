@@ -79,9 +79,9 @@ len(source)` and starts and ends on a UTF-8 character boundary, no two
 
 ## Writing a language parser (#38, #39, #40 and later)
 
-`internal/pythonparser` and `internal/tsparser` follow one shape; a new
-parser follows it too, and its own page then holds only its patterns,
-fixtures and language-specific answers.
+`internal/pythonparser`, `internal/tsparser` and `internal/goparser` follow
+one shape; a new parser follows it too, and its own page then holds only its
+patterns, fixtures and language-specific answers.
 
 - one exported name, `New(parser.Options) *parser.Parser`, and an import rule
   in `agent/CLAUDE.md` held by the package's `source_test.go`, which also
@@ -90,7 +90,9 @@ fixtures and language-specific answers.
 - a sidecar embeds its script with `embed` and hands it to `SidecarScript`
   with its own `programs.go` entry and a `processImporters` row
   (`internal/process/CLAUDE.md`), so the script is never written to disk. An
-  in-process parser (#40) uses `InProcess` and needs neither
+  in-process parser (`internal/goparser`, #40) uses `InProcess` and needs
+  neither, is never `unavailable`, and recovers its own panics at its package
+  boundary rather than leaving them to `panicked`
 - the client it recognizes is its language's row in `internal/manifests`'
   client table, and a test checks the row. A missing program is
   `unavailable`, which #96 shows with #51's `notInstalled` sentence
@@ -118,4 +120,5 @@ fixtures and language-specific answers.
   They run the real program through the real table entry, skip with a
   message when it is not on `PATH`, and log its version when it is not the
   pinned one; `TestNo<Program>IsUnavailable` sets `PATH` to an empty
-  directory
+  directory. An in-process parser has no program to skip for, so its
+  fixtures always run
