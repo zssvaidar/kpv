@@ -164,15 +164,35 @@ func vouchedByFetchMetadata(r *http.Request) bool {
 
 // newOriginPolicy builds the allowlist for a server listening on port.
 //
-// The server's own origin is always allowed, in both spellings a browser can
-// produce for a loopback address, because that is where the agent's own page
-// is served from. Anything else has to be configured, and is validated here
-// rather than when a request arrives, so a typo fails at startup.
+// The server's own origin is always allowed, because that is where the
+// agent's own page is served from. Anything else has to be configured, and is
+// validated here rather than when a request arrives, so a typo fails at
+// startup.
+//
+// The own origin is one spelling, http://127.0.0.1:<port>, and not the two a
+// browser can produce for a loopback address (#102). http://localhost:<port>
+// used to be allowed as well, and is not any more:
+//
+//   - "localhost" resolves to whatever the host says, which can include an
+//     address that is not loopback at all. That is why the agent binds
+//     127.0.0.1 literally (loopbackHost, server.go), and the same reasoning
+//     applies to a page claiming to be the agent's own: an origin is a string,
+//     but the string stands for a host that something else resolved.
+//   - no page the agent hands out has that origin. The startup URL is
+//     http://127.0.0.1:<port> (StartupURL), the agent serves the page from the
+//     address it bound, and the dev proxy presents the agent's own origin
+//     (packages/web/dev/agent-proxy.ts). So nothing is lost by refusing it,
+//     and #46's "who may call" criterion lists "localhost in place of
+//     127.0.0.1" among the origins that must be refused even with a valid
+//     token.
+//
+// A deployment that really wants it can still configure it, which is what
+// Options.AllowedOrigins is for and what `pnpm dev` would use if its proxy did
+// not translate. The agent's own Host is decided separately and refuses
+// "localhost" too, for the first reason above (hostAllowed, host.go).
 func newOriginPolicy(port int, configured []string) (*originPolicy, error) {
-	policy := &originPolicy{allowed: make(map[string]struct{}, len(configured)+2)}
-	for _, host := range []string{loopbackHost, "localhost"} {
-		policy.add("http://" + host + ":" + strconv.Itoa(port))
-	}
+	policy := &originPolicy{allowed: make(map[string]struct{}, len(configured)+1)}
+	policy.add("http://" + loopbackHost + ":" + strconv.Itoa(port))
 	for index, origin := range configured {
 		normalized, err := normalizeOrigin(origin)
 		if err != nil {

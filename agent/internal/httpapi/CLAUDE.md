@@ -48,6 +48,11 @@ Adding a route
   fields of up to 65536 characters and the rest), each field once and spelled
   exactly, and no object anywhere inside. A body over the cap is refused
   `invalid` without being read further or echoed
+- every body is read through `readRequestBody` (`roots.go`), which goes through
+  `http.MaxBytesReader` rather than `io.LimitReader` (#104): over the cap it
+  marks the connection to close, so a body that never ends is answered
+  `invalid` without `net/http` discarding up to 256 KiB of it first. Exactly at
+  the cap still reads cleanly (`bodies_test.go`)
 
 The connection endpoints (`connections.go`, #24)
 
@@ -77,6 +82,12 @@ The pipeline endpoints (`pipelines.go`, #48)
   package only converts its answers; it never touches the parsed model, and a
   `catalog.Entry`'s real directory path is not sent: an answer carries no path
   but the listed root and directory
+- a create's `name`, `sourceTopic` and `destinationTopic` holding a C0 control
+  character (a NUL included), or a lone surrogate escape anywhere in the body,
+  is `invalid` and creates nothing (#106). The surrogate half is refused from
+  the bytes by `readCreateRequest`, not by the pipeline schema, because
+  `encoding/json` has already replaced a lone `\ud800` with U+FFFD by the time
+  anything could validate the decoded text; the choice is written beside it
 
 The source file endpoints (`sources.go`, #87)
 
@@ -110,23 +121,44 @@ The working-copy endpoints (`workcopies.go`, #43)
   differing path and what it is now, never a text; no log line carries a
   path or a text (`workcopies_test.go`)
 
-The checks every request gets (`guard.go`, `origin.go`, `guard_test.go`,
-`origin_test.go`)
+The checks every request gets (`guard.go`, `host.go`, `origin.go`,
+`guard_test.go`, `host_test.go`, `origin_test.go`)
 
+- `Host` must be exactly the agent's own address, `127.0.0.1:<port>` (#101):
+  `localhost`, another name, the right name on another port, no port, an IPv6
+  form, a trailing dot and no `Host` at all are all the uniform rejection. A
+  `Host` naming an origin in `Options.AllowedOrigins` is not accepted either:
+  the allowlist is about which page may call, this about which socket the
+  caller thinks it is talking to, and the dev proxy already forwards with the
+  agent's own `Host` (`packages/web/dev/agent-proxy.ts`). `hostMustBeTheOwnAddress`
+  and `hostAllowed` are the rule, and `rule_test.go` holds them to their comment
 - the token is presented as `Authorization: Bearer` or the `token` query
-  parameter, which is how the startup URL carries it
-- `Origin` must be exactly the agent's own origin or one in
-  `Options.AllowedOrigins`. A request with no `Origin` is rejected, except
-  (#58) a `GET`/`HEAD` with no `Upgrade` whose single `Sec-Fetch-Site` is
-  `same-origin` or `none`; the token is still required. So `POST`, `DELETE`
-  and the WebSocket handshake always need an allowed `Origin`.
-  `originRequired` and `fetchSiteVouches` are the rule, and `rule_test.go`
-  fails when their code and the comment beside them disagree, so change both
+  parameter, which is how the startup URL carries it. Once the guard has read
+  it, it strips the `token` parameter from `r.URL` (`stripToken`, #103), so no
+  handler and no path-cleaning redirect's `Location` can carry it; every other
+  byte of the query is left as it arrived
+- `Origin` must be exactly the agent's own origin, `http://127.0.0.1:<port>`,
+  or one in `Options.AllowedOrigins`. `http://localhost:<port>` is not the
+  agent's own origin (#102, decided beside `newOriginPolicy`): localhost
+  resolves to whatever the host says, and no page the agent hands out has that
+  origin; a configured `http://localhost:<port>` is still allowed. A request
+  with no `Origin` is rejected, except (#58) a `GET`/`HEAD` with no `Upgrade`
+  whose single `Sec-Fetch-Site` is `same-origin` or `none`; the token is still
+  required. So `POST`, `DELETE` and the WebSocket handshake always need an
+  allowed `Origin`. `originRequired` and `fetchSiteVouches` are the rule, and
+  `rule_test.go` fails when their code and the comment beside them disagree, so
+  change both
+- headers over `maxHeaderBytes` (64 KiB) get `431` before any check and are not
+  acted on, at any size over it (#105). `net/http`'s own cap allows 4096 bytes
+  of slack, so the guard measures the request itself (`headersWithinCap`,
+  `server.go`) and answers `431` with nothing about the token, the origin or
+  the routes
 - every failed check, and an unauthorized request to a path that does not
-  exist, gets the same `404` with the same body and headers, and both checks
-  run before either is acted on (`TestEveryRejectionIsTheSameAnswer`). A
-  refused WebSocket upgrade is turned into the same `404` by `handshakeWriter`
-  in `channel.go`. `packages/web/src/api/client.ts` relies on this
+  exist, gets the same `404` with the same body and headers, and all three
+  checks run before any of them is acted on
+  (`TestEveryRejectionIsTheSameAnswer`). A refused WebSocket upgrade is turned
+  into the same `404` by `handshakeWriter` in `channel.go`.
+  `packages/web/src/api/client.ts` relies on this
 - `DisableGeneralOptionsHandler` is set because `net/http` answered `OPTIONS *`
   ahead of the guard; `bypass_test.go` sends raw requests to keep any request
   shape from getting a `2xx` without the token

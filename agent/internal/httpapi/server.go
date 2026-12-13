@@ -56,8 +56,51 @@ const (
 	idleTimeout = 2 * time.Minute
 	// maxHeaderBytes caps the headers a request may carry. net/http's default
 	// is 1MB, which is a lot of memory to hand an unauthorized caller.
+	//
+	// It is not a cap net/http enforces where it is written (#105): the
+	// server reads the request line and the headers through a limit of
+	// MaxHeaderBytes + 4096 ("bufio slop", Server.initialReadLimitSize), and
+	// answers 431 only when that larger limit is hit. So headers of 64 KiB + 1
+	// byte were read, parsed and served -- an authorized POST /api/roots with
+	// 64 KiB + 1 of headers authorized the directory -- while 128 KiB got 431.
+	// The guard enforces the written number itself, with headersWithinCap
+	// below; what net/http does above it is unchanged and still the backstop.
 	maxHeaderBytes = 64 << 10
 )
+
+// headersWithinCap reports whether a request's headers are within
+// maxHeaderBytes.
+//
+// The size is measured from the parsed request rather than counted off the
+// wire, because by the time any Go code of ours runs the wire is gone: this
+// reconstructs what net/http read, as it would have been written. The request
+// line, every header name with each of its values, the Host net/http moved out
+// of the header map, and the blank line that ends them.
+//
+// It is a reconstruction, so it is accurate to a few bytes and not to the
+// byte: a name spelled in another case has the same length, but a header sent
+// without the space after its colon, or with extra optional whitespace, is
+// counted as the canonical spelling. That is good enough for what the cap is
+// for -- refusing kilobytes of headers -- and the direction of the error is
+// not load-bearing either way, because net/http's own limit, 4096 bytes
+// further up, still catches anything this is short of.
+func headersWithinCap(r *http.Request) bool {
+	// "<method> <target> <proto>\r\n", then "\r\n" for the blank line.
+	size := len(r.Method) + len(r.RequestURI) + len(r.Proto) + 2 + 2 + 2
+	// Host is not in the header map: net/http reads it into Request.Host.
+	if r.Host != "" {
+		size += len("Host") + 2 + len(r.Host) + 2
+	}
+	for name, values := range r.Header {
+		for _, value := range values {
+			size += len(name) + 2 + len(value) + 2
+			if size > maxHeaderBytes {
+				return false
+			}
+		}
+	}
+	return size <= maxHeaderBytes
+}
 
 // Options configures a Server. The zero value is what the agent uses: every
 // field is optional, and the two that matter most, the address and the port,
@@ -161,7 +204,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies}
 	server := &Server{
 		token:    token,
 		listener: listener,
@@ -178,10 +221,13 @@ func New(options Options) (*Server, error) {
 			// exactly the signal the uniform rejection exists to withhold.
 			// Disabling it sends OPTIONS * through the guard like anything
 			// else. This is the only request shape net/http serves ahead of
-			// Handler that it also lets us take back; the two it does not,
-			// 400 for a request with no Host and 431 for headers over the
-			// cap, are answered before a handler could exist and distinguish
-			// none of the checks from each other.
+			// Handler that it also lets us take back. The two it does not are
+			// 400 for a request with no Host, or with two (#101's rule never
+			// sees one), and 431 for headers past net/http's own limit; both
+			// are answered before a handler could exist, and they distinguish
+			// none of the checks from each other. Headers over the written
+			// cap but inside that limit are the guard's to answer, which is
+			// headersWithinCap above (#105).
 			DisableGeneralOptionsHandler: true,
 			ReadHeaderTimeout:            readHeaderTimeout,
 			ReadTimeout:                  readTimeout,

@@ -160,12 +160,6 @@ func (f *fixture) bodiesAndHeaders(t *testing.T) {
 		invalid := f.invalidAnswer(t, route)
 		target, _ := route.build(t, route.row.valid(f))
 		for _, c := range f.bodyCorpus(t, route, marker) {
-			if issue, failing := bodyIssues[route.pattern+" "+c.name]; failing {
-				t.Run(route.pattern+" with a body "+c.name, func(t *testing.T) {
-					skipForIssue(t, issue, "the route accepts this body")
-				})
-				continue
-			}
 			header := f.a.authorized()
 			switch c.contentType {
 			case "":
@@ -193,9 +187,6 @@ func (f *fixture) bodiesAndHeaders(t *testing.T) {
 			}
 		}
 		t.Run(route.pattern+" with a body that never ends", func(t *testing.T) {
-			if issue, failing := neverEndingBodyIssues[route.pattern]; failing {
-				skipForIssue(t, issue, "net/http reads up to 256 KiB more of an unread body before it answers")
-			}
 			f.neverEndingBody(t, route, target)
 		})
 	}
@@ -217,25 +208,6 @@ func (f *fixture) bodiesAndHeaders(t *testing.T) {
 			t.Errorf("the agent has %d open descriptors after the corpus, %d before", after, fdBefore)
 		}
 	}
-}
-
-// bodyIssues are the bodies a route accepts against the shipped controls.
-var bodyIssues = map[string]int{
-	"POST /api/pipelines a lone \\ud800":    106,
-	"POST /api/pipelines a NUL in a string": 106,
-}
-
-// neverEndingBodyIssues are the routes whose answer to a body that never
-// ends waits for more than twice their cap.
-var neverEndingBodyIssues = map[string]int{
-	"POST /api/roots":     104,
-	"DELETE /api/roots":   104,
-	"POST /api/pipelines": 104,
-	// The working-copy routes (#43), 8192 bytes each.
-	"POST /api/workcopies/apply":      104,
-	"POST /api/workcopies/restore":    104,
-	"POST /api/workcopies/discard":    104,
-	"DELETE /api/workcopies/snapshot": 104,
 }
 
 // neverEndingBody sends a chunked body that never ends: twice the cap and
@@ -311,9 +283,6 @@ func (f *fixture) headersOverTheCap(t *testing.T) {
 	before := snapshot(t, f.s.settings)
 	for _, size := range []int{64<<10 + 1, 64<<10 + 4096, 128 << 10} {
 		t.Run(fmt.Sprintf("%d bytes", size), func(t *testing.T) {
-			if size < 72<<10 {
-				skipForIssue(t, 105, "net/http allows 4096 bytes of slack over MaxHeaderBytes and buffers more")
-			}
 			f.headerOverTheCap(t, target, size)
 		})
 	}

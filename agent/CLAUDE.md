@@ -191,17 +191,16 @@ as the `Security boundary suite` step.
   `internal/httpapi/CLAUDE.md`
 - a case that fails against the shipped controls is filed and skipped with
   `skipForIssue(t, <issue>, ...)`. `TestSecuritySkipsEachNameAnIssue` fails
-  any other skip. Today: #102 (`Origin: http://localhost:<port>` is
-  accepted), #103 (a path-cleaning redirect keeps `?token=` in `Location`),
-  #104 (a body that never ends, on routes whose cap is under 256 KiB), #105
-  (headers just over 64 KiB are served) and #106 (a create `name` with a NUL
-  or a lone surrogate)
+  any other skip. Today there are none: #101 to #106 are closed, with the Host
+  check, the refusal of `Origin: http://localhost:<port>` as the agent's own,
+  the token kept out of a redirect's `Location`, a body over its cap answered
+  without overreading, `431` for headers over the cap at any size, and a create
+  refusing a NUL or a lone surrogate in its text fields
 - the static process scans are #37's (`internal/projectfs/boundary_test.go`,
   `internal/process/*_test.go`). This suite only checks at run time that no
   request starts anything. It reads `internal/process/programs.go` for the
   executables to put on `PATH`, and no other source but `routes.go` and the
   pattern constants
-- what it does not reach: a `GET` with the token, a foreign `Host` and no
-  `Origin` (#101 decides whether `Host` is checked), and attacks that need
-  write access to the user's files as the user, such as a hard link to
-  `connections.json` planted in a root or a file planted in `workcopies/`
+- what it does not reach: attacks that need write access to the user's files
+  as the user, such as a hard link to `connections.json` planted in a root or a
+  file planted in `workcopies/`

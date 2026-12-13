@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"regexp"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
@@ -175,7 +174,7 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		location, revision, ok := readWorkcopyRequest(r, "revision", revisionPattern)
+		location, revision, ok := readWorkcopyRequest(w, r, "revision", revisionPattern)
 		if !ok {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
@@ -196,7 +195,7 @@ func (g *guard) workcopyRestoreRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		location, id, ok := readWorkcopyRequest(r, "snapshot", snapshotIDPattern)
+		location, id, ok := readWorkcopyRequest(w, r, "snapshot", snapshotIDPattern)
 		if !ok {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
@@ -217,7 +216,7 @@ func (g *guard) workcopyDiscardRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		location, revision, ok := readWorkcopyRequest(r, "revision", revisionPattern)
+		location, revision, ok := readWorkcopyRequest(w, r, "revision", revisionPattern)
 		if !ok {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
@@ -238,7 +237,7 @@ func (g *guard) workcopySnapshotRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		location, id, ok := readWorkcopyRequest(r, "snapshot", snapshotIDPattern)
+		location, id, ok := readWorkcopyRequest(w, r, "snapshot", snapshotIDPattern)
 		if !ok {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
@@ -275,12 +274,12 @@ func reportOf(report *workcopy.Report) WorkcopyReport {
 // strings, a key that is not root, directory or field exactly, a key given
 // twice, root or field missing or empty, or an empty directory. It is read
 // token by token, for the reason readRootRequest gives.
-func readWorkcopyRequest(r *http.Request, field string, pattern *regexp.Regexp) (catalog.Location, string, bool) {
+func readWorkcopyRequest(w http.ResponseWriter, r *http.Request, field string, pattern *regexp.Regexp) (catalog.Location, string, bool) {
 	if !isJSONContentType(r.Header.Values("Content-Type")) {
 		return catalog.Location{}, "", false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxWorkcopyRequestBytes+1))
-	if err != nil || len(body) > maxWorkcopyRequestBytes || !utf8.Valid(body) {
+	body, ok := readRequestBody(w, r, maxWorkcopyRequestBytes)
+	if !ok {
 		return catalog.Location{}, "", false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))

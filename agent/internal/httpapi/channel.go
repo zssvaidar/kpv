@@ -20,7 +20,7 @@ import (
 // answering something it should not.
 //
 // What matters is that it is registered in the same function, on the same mux,
-// inside the same wrap, so it is behind the token and origin checks for
+// inside the same wrap, so it is behind the Host, token and origin checks for
 // exactly the reason the rows are. Nothing about it is checked later or
 // separately. channel_test.go walks what newHandler registers rather than what
 // apiRoutes returns, so this route is covered by the same rejection matrix the
@@ -30,8 +30,9 @@ const channelPattern = "GET /api/channel"
 // channelRoute is the handler for the channel endpoint.
 //
 // By the time it runs, the request has already presented the right token and
-// an allowed origin: the guard wraps the mux, so both checks happen before the
-// handshake is even looked at, let alone accepted. That ordering is the first
+// an allowed origin to the agent's own address: the guard wraps the mux, so
+// all three checks happen before the handshake is even looked at, let alone
+// accepted. That ordering is the first
 // acceptance criterion of #5 and it is not implemented here -- it is inherited,
 // which is the point of there being one boundary.
 //

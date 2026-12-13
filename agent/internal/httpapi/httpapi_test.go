@@ -127,6 +127,11 @@ type request struct {
 	// body, when set, is sent as the request body. "" sends none, which is
 	// what every case written before this field existed sends.
 	body string
+	// host, when set, is the Host the request carries, in place of the
+	// address it is really sent to. It is how a test sends the Host a page on
+	// a rebound name sends (#101); "" sends the address, which is what every
+	// case written before this field existed sends.
+	host string
 }
 
 func (ts *testServer) do(t *testing.T, want request) response {
@@ -167,6 +172,12 @@ func (ts *testServer) do(t *testing.T, want request) response {
 		for _, value := range values {
 			r.Header.Add(name, value)
 		}
+	}
+
+	if want.host != "" {
+		// Request.Host overrides the URL's host in the Host header net/http
+		// writes, and changes nothing about where the request is sent.
+		r.Host = want.host
 	}
 
 	if want.asterisk {

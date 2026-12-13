@@ -6,8 +6,8 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 )
@@ -115,7 +115,7 @@ func (g *guard) pipelinesCreateRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		request, ok := readCreateRequest(r)
+		request, ok := readCreateRequest(w, r)
 		if !ok {
 			writePipelinesError(w, &catalog.Error{Kind: catalog.KindInvalid})
 			return
@@ -162,18 +162,41 @@ func readOpenQuery(r *http.Request) (catalog.Location, bool) {
 // exactly once and spelled exactly so.
 var createFields = []string{"root", "name", "language", "sourceTopic", "destinationTopic", "networkMode"}
 
+// createTextFields are the fields whose value is free text the user wrote and
+// the create writes into the new pipeline.yaml, so they are the ones
+// holdsControlCharacter is asked about (#106). The other three are not free
+// text: root has to be a listed root, which projectfs resolves and which
+// refuses a NUL in a path, and language and networkMode have to be values the
+// pipeline schema's enumerations name.
+var createTextFields = []string{"name", "sourceTopic", "destinationTopic"}
+
 // readCreateRequest reads a CreatePipelineRequest body, or false for anything
 // that is not exactly one: a Content-Type other than application/json, a body
-// over the cap or not UTF-8, anything but one JSON object, a key that is not
-// one of createFields exactly (a key that matches one only ignoring case is
-// refused), a key given twice, a field missing or not a string. It is read
-// token by token, for the reason readRootRequest gives.
-func readCreateRequest(r *http.Request) (catalog.CreateRequest, bool) {
+// over the cap or not UTF-8, a lone surrogate escape anywhere in it, anything
+// but one JSON object, a key that is not one of createFields exactly (a key
+// that matches one only ignoring case is refused), a key given twice, a field
+// missing or not a string, and a name, sourceTopic or destinationTopic
+// holding a C0 control character. It is read token by token, for the reason
+// readRootRequest gives.
+//
+// Why the two Unicode rules are here and not in schema/pipeline.schema.json,
+// which is where a rule about a name belongs (#106 offered the choice, and
+// @CLAUDE.md says the schema is the source of truth): because half of the
+// rule cannot be expressed there. By the time anything could validate the
+// decoded request, "\ud800" is already U+FFFD -- encoding/json substitutes the
+// replacement character for a lone surrogate escape without saying so -- and
+// U+FFFD is text a name may legitimately hold, so a schema pattern would
+// either miss the escape or refuse the character. Only the bytes the client
+// sent can tell those apart, and this is the one place that has them. The
+// other half, a NUL or another C0 control character, could have been a
+// pattern on the schema's name; it is written beside this one instead so that
+// the rule for a create's text is in one place and one place only.
+func readCreateRequest(w http.ResponseWriter, r *http.Request) (catalog.CreateRequest, bool) {
 	if !isJSONContentType(r.Header.Values("Content-Type")) {
 		return catalog.CreateRequest{}, false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxCreateRequestBytes+1))
-	if err != nil || len(body) > maxCreateRequestBytes || !utf8.Valid(body) {
+	body, ok := readRequestBody(w, r, maxCreateRequestBytes)
+	if !ok || holdsLoneSurrogateEscape(body) {
 		return catalog.CreateRequest{}, false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -210,10 +233,98 @@ func readCreateRequest(r *http.Request) (catalog.CreateRequest, bool) {
 	if len(values) != len(createFields) || values["root"] == "" {
 		return catalog.CreateRequest{}, false
 	}
+	for _, field := range createTextFields {
+		if holdsControlCharacter(values[field]) {
+			return catalog.CreateRequest{}, false
+		}
+	}
 	return catalog.CreateRequest{
 		Root: values["root"], Name: values["name"], Language: values["language"],
 		SourceTopic: values["sourceTopic"], DestinationTopic: values["destinationTopic"], NetworkMode: values["networkMode"],
 	}, true
+}
+
+// holdsControlCharacter reports whether text holds a C0 control character:
+// U+0000, the NUL that no name, topic or file on disk can carry, and the
+// thirty-one others, none of which is text a user typed into a name. It is
+// deliberately the C0 block and nothing more: U+007F and the C1 block are not
+// refused, because #106 is about what a create writes into pipeline.yaml
+// unprintably, not about which Unicode text is tasteful.
+func holdsControlCharacter(text string) bool {
+	return strings.ContainsFunc(text, func(r rune) bool { return r < 0x20 })
+}
+
+// holdsLoneSurrogateEscape reports whether a JSON body holds a \uD800-\uDFFF
+// escape that is not one half of a surrogate pair, high or low, anywhere in
+// it (#106).
+//
+// Anywhere, rather than in the three fields the rule is about, because for
+// this body they are the same thing: a create is one flat object of strings,
+// an escape outside a string is not JSON and is refused for that, and an
+// escape inside a key leaves a key that is not one of createFields. Checking
+// the bytes is also the only way to see one at all, since the decoder has
+// replaced it by the time a value is read.
+//
+// A pair is not refused: "\ud83d\ude00" is how JSON spells an emoji
+// outside the basic plane, and a name may hold one. The scan walks escape
+// sequences rather than searching for "\u", so a backslash that is itself
+// escaped -- "\\ud800", which is a backslash followed by the five
+// characters "ud800" -- is not read as an escape.
+func holdsLoneSurrogateEscape(body []byte) bool {
+	for index := 0; index < len(body); {
+		if body[index] != '\\' {
+			index++
+			continue
+		}
+		value, width, ok := unicodeEscapeAt(body, index)
+		if !ok {
+			// Any other escape, "\\" included, which is what keeps the
+			// backslashes counted: both of its bytes are stepped over here.
+			index += 2
+			continue
+		}
+		switch {
+		case value >= 0xD800 && value <= 0xDBFF:
+			// A high surrogate, which has to be followed at once by a low one.
+			next, nextWidth, nextOK := unicodeEscapeAt(body, index+width)
+			if !nextOK || next < 0xDC00 || next > 0xDFFF {
+				return true
+			}
+			index += width + nextWidth
+		case value >= 0xDC00 && value <= 0xDFFF:
+			// A low surrogate on its own: a pair's low half was stepped over
+			// above, so reaching one here means there was no high half.
+			return true
+		default:
+			index += width
+		}
+	}
+	return false
+}
+
+// unicodeEscapeAt reads a \uXXXX escape at index and returns its value and
+// the number of bytes it takes. It reports false for anything else, a \u that
+// is not followed by four hexadecimal digits included.
+func unicodeEscapeAt(body []byte, index int) (value int, width int, ok bool) {
+	const escape = len(`\uXXXX`)
+	if index+escape > len(body) || body[index] != '\\' || body[index+1] != 'u' {
+		return 0, 0, false
+	}
+	for _, digit := range body[index+2 : index+escape] {
+		nibble := 0
+		switch {
+		case digit >= '0' && digit <= '9':
+			nibble = int(digit - '0')
+		case digit >= 'a' && digit <= 'f':
+			nibble = int(digit-'a') + 10
+		case digit >= 'A' && digit <= 'F':
+			nibble = int(digit-'A') + 10
+		default:
+			return 0, 0, false
+		}
+		value = value<<4 | nibble
+	}
+	return value, escape, true
 }
 
 // writePipelinesError answers a failed pipeline request from the *catalog.Error

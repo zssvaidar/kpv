@@ -106,6 +106,13 @@ func (tree *pipelinesTree) list(t *testing.T) PipelineList {
 	return list
 }
 
+// inName is the valid create body with raw JSON written into its name, as it
+// is written here: the point of these cases is the bytes a client sent, which
+// json.Marshal would escape away.
+func inName(valid, raw string) string {
+	return strings.Replace(valid, `"name":"Orders"`, `"name":"`+raw+`"`, 1)
+}
+
 func createBody(root, name string) string {
 	body, _ := json.Marshal(map[string]string{
 		"root": root, "name": name, "language": "go", "sourceTopic": "orders.v1",
@@ -399,6 +406,26 @@ func TestACreateBodyTheEndpointWillNotReasonAboutIsInvalid(t *testing.T) {
 		"over the cap":          {strings.Replace(valid, `"Orders"`, `"`+strings.Repeat("a", maxCreateRequestBytes)+`"`, 1), []string{"application/json"}},
 		"invalid UTF-8":         {strings.Replace(valid, "Orders", "Orders\xff", 1), []string{"application/json"}},
 		"an empty body":         {"", []string{"application/json"}},
+		// #106: a NUL, a lone surrogate escape and the other C0 control
+		// characters, in each field whose value is free text the create
+		// writes into pipeline.yaml. encoding/json decodes "\ud800" to U+FFFD
+		// without saying so, which is why the escape is refused from the
+		// bytes.
+		"a NUL in the name":                     {inName(valid, `Orders\u0000`), []string{"application/json"}},
+		"a raw NUL in the name":                 {strings.Replace(valid, "Orders", "Orders\x00", 1), []string{"application/json"}},
+		"a lone high surrogate in the name":     {inName(valid, `Orders\ud800`), []string{"application/json"}},
+		"a lone low surrogate in the name":      {inName(valid, `Orders\udc00`), []string{"application/json"}},
+		"a lone surrogate in upper case":        {inName(valid, `Orders\uD800`), []string{"application/json"}},
+		"a high surrogate followed by a letter": {inName(valid, `\ud800Orders`), []string{"application/json"}},
+		"a high surrogate at the end":           {inName(valid, `Orders\ud83d`), []string{"application/json"}},
+		"a tab in the name":                     {inName(valid, `Orders\u0009`), []string{"application/json"}},
+		"a line feed in the name":               {inName(valid, `Orders\n`), []string{"application/json"}},
+		"an escape in the name":                 {inName(valid, `Orders\u001b[31m`), []string{"application/json"}},
+		"a NUL in the source topic":             {strings.Replace(valid, "orders.v1", `orders.v1\u0000`, 1), []string{"application/json"}},
+		"a lone surrogate in the source topic":  {strings.Replace(valid, "orders.v1", `orders.v1\udbff`, 1), []string{"application/json"}},
+		"a NUL in the destination topic":        {strings.Replace(valid, "billing.v1", `billing.v1\u0000`, 1), []string{"application/json"}},
+		"a lone surrogate in another field":     {strings.Replace(valid, `"docker"`, `"docker\ud800"`, 1), []string{"application/json"}},
+		"a lone surrogate in a key":             {strings.Replace(valid, `"name"`, `"nam\ud800e"`, 1), []string{"application/json"}},
 	}
 	for name, test := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -469,5 +496,87 @@ func TestPipelineRequestsLogKindsAndNoPath(t *testing.T) {
 	}
 	if strings.Contains(logs, tree.home) || strings.Contains(logs, "secret") {
 		t.Errorf("a log line carries a path or a name: %s", logs)
+	}
+}
+
+// The other half of #106: a name that is valid Unicode text is still created,
+// surrogate pairs included. A create body is UTF-8, so an emoji can arrive as
+// its own bytes or as the pair of escapes JSON spells it with, and both are
+// the same name.
+func TestACreateNameMayHoldAnyValidText(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	plain := createBody(tree.root, "Orders")
+
+	for name, body := range map[string]string{
+		"an emoji in its own bytes":    createBody(tree.root, "Orders 😀"),
+		"an emoji as a surrogate pair": inName(plain, `Orders \ud83d\ude00`),
+		"two pairs in a row":           inName(plain, `Orders \ud83d\ude00\ud83d\ude01`),
+		"a pair in upper case":         inName(plain, `Orders \uD83D\uDE00`),
+		"a replacement character":      createBody(tree.root, "Orders �"),
+		"an escaped backslash":         inName(plain, `Orders \\ud800`),
+		"a quote and a solidus":        inName(plain, `Orders \" \/`),
+		"an escape that is not one":    inName(plain, `Orders \u0041`),
+		"a non-ASCII name":             createBody(tree.root, "Zamówienia klientów"),
+	} {
+		t.Run(name, func(t *testing.T) {
+			answer := tree.create(t, body)
+			if answer.Status != http.StatusOK {
+				t.Fatalf("a create with %s was answered %s", name, answer)
+			}
+		})
+	}
+}
+
+// The two rules, as functions, with the cases that say what they are.
+func TestTheCreateTextRulesRefuseOnlyWhatTheySay(t *testing.T) {
+	t.Parallel()
+
+	for text, holds := range map[string]bool{
+		"":           false,
+		"Orders":     false,
+		"Orders 😀":   false,
+		"Orders �":   false,
+		"Zamówienia": false,
+		"a b":        false,
+		"":          false,
+		"":          false,
+		"x\x00":      true,
+		"\x00":       true,
+		"x\ty":       true,
+		"x\ny":       true,
+		"x\ry":       true,
+		"x\x1b[31m":  true,
+		"x\x1fy":     true,
+	} {
+		if got := holdsControlCharacter(text); got != holds {
+			t.Errorf("holdsControlCharacter(%q) is %v, want %v", text, got, holds)
+		}
+	}
+
+	for body, holds := range map[string]bool{
+		`{"name":"Orders"}`:                   false,
+		`{"name":"\ud83d\ude00"}`:             false,
+		`{"name":"\uD83D\uDE00"}`:             false,
+		`{"name":"\ud83d\ude00\ud83d\ude01"}`: false,
+		`{"name":"\u0041"}`:                   false,
+		`{"name":"\\ud800"}`:                  false,
+		`{"name":"\\\\ud800"}`:                false,
+		`{"name":"\u00e9\u0041"}`:             false,
+		`{"name":"\ud800"}`:                   true,
+		`{"name":"\udc00"}`:                   true,
+		`{"name":"\ud800x"}`:                  true,
+		`{"name":"\ud800\u0041"}`:             true,
+		`{"name":"\ud800\\ude00"}`:            true,
+		`{"name":"\\\ud800"}`:                 true,
+		`{"name":"\ude00\ud83d"}`:             true,
+		`{"name":"\udbff"}`:                   true,
+		`{"name":"\udfff"}`:                   true,
+		`{"name":"x\ud80"}`:                   false,
+		`{"name":"x\ud800`:                    true,
+	} {
+		if got := holdsLoneSurrogateEscape([]byte(body)); got != holds {
+			t.Errorf("holdsLoneSurrogateEscape(%s) is %v, want %v", body, got, holds)
+		}
 	}
 }

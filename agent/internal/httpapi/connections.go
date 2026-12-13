@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"unicode/utf8"
 
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
@@ -119,7 +118,7 @@ func (g *guard) connectionsCreateRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		draft, ok := readConnectionRequest(r, connectionRecordFields)
+		draft, ok := readConnectionRequest(w, r, connectionRecordFields)
 		if !ok {
 			writeConnectionsError(w, &connections.Error{Kind: connections.KindInvalid})
 			return
@@ -140,7 +139,7 @@ func (g *guard) connectionsUpdateRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		draft, ok := readConnectionRequest(r, connectionUpdateFields)
+		draft, ok := readConnectionRequest(w, r, connectionUpdateFields)
 		if !ok {
 			writeConnectionsError(w, &connections.Error{Kind: connections.KindInvalid})
 			return
@@ -161,7 +160,7 @@ func (g *guard) connectionsDeleteRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		draft, ok := readConnectionRequest(r, connectionDeleteFields)
+		draft, ok := readConnectionRequest(w, r, connectionDeleteFields)
 		if !ok {
 			writeConnectionsError(w, &connections.Error{Kind: connections.KindInvalid})
 			return
@@ -273,13 +272,13 @@ func summaryOf(summary connections.Summary) ConnectionSummary {
 // and so that a credential's string token is wrapped in a secrets.Secret
 // (connections.Credential) the moment it is read and never sits in a
 // decoded document.
-func readConnectionRequest(r *http.Request, allowed map[string]bool) (connections.Draft, bool) {
+func readConnectionRequest(w http.ResponseWriter, r *http.Request, allowed map[string]bool) (connections.Draft, bool) {
 	draft := connections.Draft{Document: map[string]any{}, Credentials: map[string]secrets.Secret{}}
 	if !isJSONContentType(r.Header.Values("Content-Type")) {
 		return draft, false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxConnectionRequestBytes+1))
-	if err != nil || len(body) > maxConnectionRequestBytes || !utf8.Valid(body) {
+	body, ok := readRequestBody(w, r, maxConnectionRequestBytes)
+	if !ok {
 		return draft, false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))

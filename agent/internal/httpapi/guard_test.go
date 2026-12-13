@@ -212,13 +212,18 @@ func TestANewlyAddedRouteCannotSkipTheChecks(t *testing.T) {
 	if err != nil {
 		t.Fatalf("build the origin policy: %v", err)
 	}
+	// The address this guard answers for, which every request below is
+	// addressed to (#101): a guard with no address answers nothing, so the
+	// test would otherwise pass for the wrong reason.
+	const own = "127.0.0.1:1234"
+	const target = "http://" + own + "/api/added-without-a-thought"
 
 	reached := make(chan struct{}, 1)
 	added := route{"GET /api/added-without-a-thought", func(w http.ResponseWriter, _ *http.Request) {
 		reached <- struct{}{}
 		_, _ = w.Write([]byte("the handler ran"))
 	}}
-	handler := newHandler(&guard{token: token, origins: origins, logger: discardLogger()}, append(apiRoutes(), added))
+	handler := newHandler(&guard{token: token, origins: origins, logger: discardLogger(), address: own}, append(apiRoutes(), added))
 
 	call := func(r *http.Request) *httptest.ResponseRecorder {
 		recorded := httptest.NewRecorder()
@@ -228,12 +233,21 @@ func TestANewlyAddedRouteCannotSkipTheChecks(t *testing.T) {
 
 	for name, build := range map[string]func() *http.Request{
 		"with no token": func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/api/added-without-a-thought", nil)
+			r := httptest.NewRequest(http.MethodGet, target, nil)
 			r.Header.Set("Origin", "https://ui.example")
 			return r
 		},
 		"with no origin": func() *http.Request {
-			r := httptest.NewRequest(http.MethodGet, "/api/added-without-a-thought", nil)
+			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r.Header.Set(authorizationHeader, "Bearer "+token.Secret())
+			return r
+		},
+		// A new route inherits the Host rule too (#101), for the same
+		// structural reason it inherits the other two.
+		"with a foreign Host": func() *http.Request {
+			r := httptest.NewRequest(http.MethodGet, target, nil)
+			r.Host = "rebind.example:1234"
+			r.Header.Set("Origin", "https://ui.example")
 			r.Header.Set(authorizationHeader, "Bearer "+token.Secret())
 			return r
 		},
@@ -249,7 +263,7 @@ func TestANewlyAddedRouteCannotSkipTheChecks(t *testing.T) {
 		}
 	}
 
-	authorized := httptest.NewRequest(http.MethodGet, "/api/added-without-a-thought", nil)
+	authorized := httptest.NewRequest(http.MethodGet, target, nil)
 	authorized.Header.Set("Origin", "https://ui.example")
 	authorized.Header.Set(authorizationHeader, "Bearer "+token.Secret())
 	if recorded := call(authorized); recorded.Body.String() != "the handler ran" {
@@ -309,7 +323,6 @@ func TestTheOriginAllowlistIsExact(t *testing.T) {
 
 	allowed := []string{
 		server.URL(),
-		"http://localhost:" + itoa(server.Port()),
 		"http://localhost:5173",
 		"https://ui.example",
 		"HTTPS://UI.EXAMPLE",
@@ -327,6 +340,11 @@ func TestTheOriginAllowlistIsExact(t *testing.T) {
 		"https://ui.example:8443",
 		"http://127.0.0.1:1",
 		"http://localhost:5174",
+		// The agent's own port spelled "localhost", which was its own origin
+		// until #102 decided it is not. It is refused here while
+		// http://localhost:5173, the same name on the dev server's port, is
+		// allowed above: one is configured, the other was inferred.
+		"http://localhost:" + itoa(server.Port()),
 		"null",
 		"",
 		"https://ui.example/",

@@ -312,11 +312,4 @@ func TestSecuritySkipsEachNameAnIssue(t *testing.T) {
 			})
 		}
 	}
-	for what, issues := range map[string]map[string]int{"bodyIssues": bodyIssues, "neverEndingBodyIssues": neverEndingBodyIssues} {
-		for name, issue := range issues {
-			if issue <= 0 {
-				t.Errorf("%s holds %q with no issue number", what, name)
-			}
-		}
-	}
 }

@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"regexp"
-	"unicode/utf8"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 )
@@ -108,7 +107,7 @@ func (g *guard) sourceWriteRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		write, ok := readSourceWriteRequest(r)
+		write, ok := readSourceWriteRequest(w, r)
 		if !ok {
 			writeSourceError(w, &catalog.Error{Kind: catalog.KindInvalid})
 			return
@@ -159,12 +158,12 @@ func readSourceQuery(r *http.Request) (catalog.Location, string, bool) {
 // lowercase hex SHA-256, an expectedAbsent that is not true, or neither or
 // both of those two. It is read token by token, for the reason
 // readRootRequest gives.
-func readSourceWriteRequest(r *http.Request) (catalog.SourceWrite, bool) {
+func readSourceWriteRequest(w http.ResponseWriter, r *http.Request) (catalog.SourceWrite, bool) {
 	if !isJSONContentType(r.Header.Values("Content-Type")) {
 		return catalog.SourceWrite{}, false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxSourceRequestBytes+1))
-	if err != nil || len(body) > maxSourceRequestBytes || !utf8.Valid(body) {
+	body, ok := readRequestBody(w, r, maxSourceRequestBytes)
+	if !ok {
 		return catalog.SourceWrite{}, false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))

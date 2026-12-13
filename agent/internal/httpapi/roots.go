@@ -111,7 +111,7 @@ func (g *guard) rootsAuthorizeRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		path, ok := readRootRequest(r)
+		path, ok := readRootRequest(w, r)
 		if !ok {
 			writeRootsError(w, RootsErrorKindInvalid, "")
 			return
@@ -134,7 +134,7 @@ func (g *guard) rootsRevokeRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		path, ok := readRootRequest(r)
+		path, ok := readRootRequest(w, r)
 		if !ok {
 			writeRootsError(w, RootsErrorKindInvalid, "")
 			return
@@ -193,12 +193,12 @@ func rootListOf(roots []projectfs.RootStatus) RootList {
 // The object is read token by token rather than unmarshalled, because
 // encoding/json keeps the last of two duplicate keys and matches a key
 // case-insensitively, and neither is a request to work out the intent of.
-func readRootRequest(r *http.Request) (string, bool) {
+func readRootRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
 	if !isJSONContentType(r.Header.Values("Content-Type")) {
 		return "", false
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxRootRequestBytes+1))
-	if err != nil || len(body) > maxRootRequestBytes || !utf8.Valid(body) {
+	body, ok := readRequestBody(w, r, maxRootRequestBytes)
+	if !ok {
 		return "", false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
@@ -228,6 +228,42 @@ func readRootRequest(r *http.Request) (string, bool) {
 		return "", false
 	}
 	return path, true
+}
+
+// readRequestBody reads a request body of at most limit bytes, and is how
+// every body-taking route reads one. It answers false for a body over the
+// limit, a body that could not be read, and a body that is not UTF-8, and it
+// answers no bytes of it: the caller refuses the request without looking at
+// what it holds.
+//
+// The body goes through http.MaxBytesReader rather than io.LimitReader, and
+// that is the whole of #104. With a limit reader the handler stops reading at
+// the cap and answers, and net/http then discards up to 256 KiB
+// (maxPostHandlerReadBytes) of the body the handler left unread before it
+// writes that answer out. For a cap under 256 KiB -- 4096 for a root, 8192
+// for a create or a working-copy request -- that means a client sending a
+// chunked body that never ends got no answer until about 256 KiB more had
+// arrived, and #46 requires the answer, or the connection closing, before the
+// client has sent twice the cap.
+//
+// http.MaxBytesReader tells the server the limit was hit (it calls
+// requestTooLarge on the ResponseWriter), so the unread rest is never
+// discarded, the connection is marked to close and the answer goes out at
+// once. It needs the ResponseWriter to do that, which is why every read
+// function below takes one.
+//
+// The limit is the cap itself: a body of exactly the cap reads cleanly and
+// one byte more is refused, which is the same boundary io.LimitReader drew,
+// and every body over it now also marks the connection to close. What the
+// route answers is unchanged -- its own invalid, with its own fixed sentence
+// -- because the error says only that the body is too long, which is what the
+// length said before.
+func readRequestBody(w http.ResponseWriter, r *http.Request, limit int) ([]byte, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, int64(limit)))
+	if err != nil || len(body) > limit || !utf8.Valid(body) {
+		return nil, false
+	}
+	return body, true
 }
 
 // isJSONContentType accepts exactly one Content-Type, application/json, with

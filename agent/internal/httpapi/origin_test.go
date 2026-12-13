@@ -332,3 +332,62 @@ func TestAnUpgradeRequestGetsNoRelaxation(t *testing.T) {
 		t.Errorf("an upgrade with an allowed Origin was answered %q with body %q; the origin rule should have let it reach the routes", status, body)
 	}
 }
+
+// The agent's own origin is one spelling (#102). http://localhost:<port> was
+// its own origin too until the decision beside newOriginPolicy was taken, and
+// #46's "who may call" criterion wants it refused: localhost resolves to
+// whatever the host says, and no page the agent hands out has that origin.
+//
+// The near spellings are here as well, so that the decision is pinned rather
+// than the one string.
+func TestLocalhostIsNotTheAgentOwnOrigin(t *testing.T) {
+	t.Parallel()
+	server := startServer(t, Options{})
+	secret := server.Token().Secret()
+	port := itoa(server.Port())
+
+	refused := map[string]string{
+		"localhost":                 "http://localhost:" + port,
+		"localhost in another case": "http://LOCALHOST:" + port,
+		"localhost with a dot":      "http://localhost.:" + port,
+		"localhost over https":      "https://localhost:" + port,
+		"the IPv6 loopback":         "http://[::1]:" + port,
+		"the IPv4-mapped loopback":  "http://[::ffff:127.0.0.1]:" + port,
+		"127.0.0.1 with a dot":      "http://127.0.0.1.:" + port,
+		"127.1":                     "http://127.1:" + port,
+		"0.0.0.0":                   "http://0.0.0.0:" + port,
+	}
+	for name, origin := range refused {
+		answer := server.do(t, request{token: secret, origins: []string{origin}})
+		if answer.Status != rejectionStatus || answer.Body != rejectionBody {
+			t.Errorf("the origin %s (%q) was answered %d %q, want the uniform rejection", name, origin, answer.Status, answer.Body)
+		}
+	}
+
+	// On the channel handshake too, which is the other thing #46 checks.
+	handshake := request{
+		path: "/api/channel", queryToken: secret,
+		origins: []string{"http://localhost:" + port}, headers: upgradeHeaders(t),
+	}
+	if answer := server.do(t, handshake); answer.Status != rejectionStatus || answer.Body != rejectionBody {
+		t.Errorf("a handshake from http://localhost:<port> was answered %d %q, want the uniform rejection", answer.Status, answer.Body)
+	}
+
+	// The allowlist says so as well, and says it with one entry: the startup
+	// line prints what a client may send, so an origin that is not answered
+	// may not be printed either.
+	if origins := server.AllowedOrigins(); len(origins) != 1 || origins[0] != server.URL() {
+		t.Errorf("the allowlist is %v, want exactly the agent's own origin %q", origins, server.URL())
+	}
+
+	// The control: the one spelling is answered, and a configured localhost
+	// origin -- which is how a deployment that wants it asks for it -- is too.
+	if answer := server.do(t, request{token: secret, origins: []string{server.URL()}}); answer.Status != http.StatusOK {
+		t.Errorf("the agent's own origin was rejected: %s", answer)
+	}
+	configured := startServer(t, Options{AllowedOrigins: []string{"http://localhost:5173"}})
+	answer := configured.do(t, request{token: configured.Token().Secret(), origins: []string{"http://localhost:5173"}})
+	if answer.Status != http.StatusOK {
+		t.Errorf("a configured localhost origin was rejected: %s", answer)
+	}
+}

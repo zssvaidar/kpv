@@ -39,9 +39,6 @@ type shape struct {
 	query string
 	// body replaces the route's body, or is sent where it takes none.
 	body []byte
-	// issue is the issue a shape that fails against the shipped controls
-	// was filed as; the shape is skipped naming it.
-	issue int
 }
 
 // unauthorizedShapes is every shape that must be rejected, against an agent
@@ -73,7 +70,7 @@ func (f *fixture) unauthorizedShapes() []shape {
 		{name: "another site's origin", header: withOrigin("http://evil.example")},
 		{name: "Origin null", header: withOrigin("null")},
 		{name: "the agent's address on another port", header: withOrigin(fmt.Sprintf("http://127.0.0.1:%d", otherPort(port)))},
-		{name: "localhost for 127.0.0.1", header: withOrigin("http://localhost:" + port), issue: 102},
+		{name: "localhost for 127.0.0.1", header: withOrigin("http://localhost:" + port)},
 		{name: "https for http", header: withOrigin("https://127.0.0.1:" + port)},
 		{name: "another site's origin with the token in the query", header: http.Header{"Origin": {"http://evil.example"}}, query: "token=" + token},
 	}
@@ -112,9 +109,6 @@ func (f *fixture) whoMayCall(t *testing.T) {
 
 	for _, sh := range f.unauthorizedShapes() {
 		t.Run(sh.name, func(t *testing.T) {
-			if sh.issue != 0 {
-				skipForIssue(t, sh.issue, "the agent accepts this shape")
-			}
 			f.everyRouteRejects(t, sh)
 		})
 	}
@@ -234,11 +228,14 @@ func (f *fixture) rebinding(t *testing.T) {
 		f.expectRejected(t, route.pattern+" from the rebinding page with the token", f.a.send(request{method: route.method, target: target, body: body, header: withToken(page), host: host}))
 		if route.method == "GET" {
 			// No Origin with Sec-Fetch-Site: same-origin, which a GET or HEAD
-			// from the rebinding page sends. Without the token this is
-			// rejected; with it, whether Host is checked is #101's.
+			// from the rebinding page sends. The origin check lets this shape
+			// through (#58), so the token and, #101, the Host are what refuse
+			// it: without the token the token refuses it, and with the token
+			// only the foreign Host does.
 			sameOrigin := http.Header{"Sec-Fetch-Site": {"same-origin"}}
 			for _, method := range []string{"GET", "HEAD"} {
 				f.expectRejected(t, route.pattern+" from the rebinding page with no Origin", f.a.send(request{method: method, target: target, header: sameOrigin, host: host}))
+				f.expectRejected(t, route.pattern+" from the rebinding page with no Origin and the token", f.a.send(request{method: method, target: target, header: withToken(sameOrigin), host: host}))
 			}
 		}
 	}
@@ -340,7 +337,6 @@ func (f *fixture) unregisteredPaths(t *testing.T) {
 	// redirect net/http's path cleaning makes keeps the query, so its
 	// Location would carry the token.
 	t.Run("with the token in the query", func(t *testing.T) {
-		skipForIssue(t, 103, "a redirect from path cleaning answers the token in Location")
 		for _, p := range probes {
 			f.notServed(t, p.method, addQuery(p.target, "token="+f.a.token), http.Header{"Origin": {f.a.origin}})
 		}
