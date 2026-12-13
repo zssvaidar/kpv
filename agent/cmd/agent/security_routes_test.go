@@ -325,6 +325,7 @@ var (
 	sourceFilesKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
 	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
 	generatedKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
+	deployKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "io"}
 	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
@@ -337,6 +338,7 @@ const (
 	saveCap        = 6*(1<<20) + 16384
 	connectionsCap = 262144
 	generatedCap   = 262144
+	deployCap      = 8192
 	workcopyCap    = 8192
 )
 
@@ -440,6 +442,16 @@ var routeTable = map[string]routeRow{
 				"pipelineSha256": "0000000000000000000000000000000000000000000000000000000000000000",
 				"choices":        []any{}}
 		},
+	},
+	// The deploy endpoint (#32). Its valid request passes the fixture
+	// pipeline's prerequisites against the suite's stand-in docker, then
+	// stops at the environment step: the fixture pipeline's blocks name
+	// no connection and its .env holds no bootstrap variable, so the
+	// answer is a 200 report and nothing is generated or written.
+	"POST /api/pipelines/deploy": {
+		body: []string{"root", "directory"}, cap: deployCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployKinds, text: "directory",
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
 	},
 	"PUT /api/pipelines/source": {
 		body: []string{"root", "directory", "path", "text", "expectedAbsent", "expectedSha256"}, cap: sourceCap,

@@ -17,11 +17,14 @@ import (
 	codegenimage "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
+	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/httpapi"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
 	"github.com/zssvaidar/kpv/agent/internal/version"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -106,7 +109,25 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles})
+	// Deploy (#32, slice 1) runs through the same selection as the
+	// generated-files service — Python, TypeScript and Go runtime pairs
+	// beside compose (#21) and the image generator (#20) from the
+	// always-on factory — plus compose's ProjectName as its namer and
+	// the connection environment mapping (#68) over the connection
+	// store and the .env writer.
+	mapping := connectionenv.New(store, secrets.New(guard, logger))
+	deployer, err := deploy.New(pipelines, guard, []deploy.LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
+		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
+	}, func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
+	}, codegencompose.ProjectName, mapping, logger)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

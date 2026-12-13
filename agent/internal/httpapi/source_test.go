@@ -438,6 +438,12 @@ func TestTheServedHandlerIsExactlyTheGuardedOne(t *testing.T) {
 // by token into a connections.Draft, credentials as secrets.Secret (#24). And
 // the store's in-process read with credentials, Get, is for #68 and #25,
 // never a handler.
+//
+// #32's refinement, stated: a field *named* Connection on a deploy shape
+// (deploy.Problem's, and the generated DeployProblem's it fills) holds a
+// connection's name, never its credentials, so a selector's field name is
+// not the generated type. What stays refused is the type itself: a bare
+// Connection/ConnectionUpdate, or connections.Connection selecting it.
 func TestNoHandlerHoldsACredentialAsAString(t *testing.T) {
 	t.Parallel()
 	fileSet, files := parsePackage(t)
@@ -446,19 +452,25 @@ func TestNoHandlerHoldsACredentialAsAString(t *testing.T) {
 		if strings.HasSuffix(name, "_gen.go") {
 			continue
 		}
+		selectors := map[*ast.Ident]bool{}
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch typed := node.(type) {
-			case *ast.Ident:
-				if typed.Name == "Connection" || typed.Name == "ConnectionUpdate" {
-					t.Errorf("%s uses the generated %s, which holds credentials as strings", name, typed.Name)
-				}
 			case *ast.SelectorExpr:
+				selectors[typed.Sel] = true
+				if (typed.Sel.Name == "Connection" || typed.Sel.Name == "ConnectionUpdate") &&
+					isIdentNamed(typed.X, "connections") {
+					t.Errorf("%s uses the generated %s, which holds credentials as strings", name, typed.Sel.Name)
+				}
 				written := source(t, fileSet, typed)
 				if typed.Sel.Name == "Get" && strings.Contains(written, "connections") {
 					t.Errorf("%s calls %s, the in-process read with credentials", name, written)
 				}
 				if written == "connections.Draft" {
 					sawDraft = true
+				}
+			case *ast.Ident:
+				if (typed.Name == "Connection" || typed.Name == "ConnectionUpdate") && !selectors[typed] {
+					t.Errorf("%s uses the generated %s, which holds credentials as strings", name, typed.Name)
 				}
 			}
 			return true
@@ -467,4 +479,10 @@ func TestNoHandlerHoldsACredentialAsAString(t *testing.T) {
 	if !sawDraft {
 		t.Fatal("no file builds a connections.Draft, so this test is looking at the wrong thing")
 	}
+}
+
+// isIdentNamed reports whether expression is the bare identifier name.
+func isIdentNamed(expression ast.Expr, name string) bool {
+	ident, ok := expression.(*ast.Ident)
+	return ok && ident.Name == name
 }

@@ -1,0 +1,70 @@
+package deploy
+
+import (
+	"errors"
+
+	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+)
+
+// ErrorKind says why a deploy never ran. The values are
+// schema/deploy.schema.json's DeployErrorKind. A deploy that ran —
+// including one stopped by an environment refusal, a generation conflict
+// or a failed build — is not an error here: it answers the report.
+type ErrorKind string
+
+const (
+	// KindInvalid is a request that is not well formed: an empty root, a
+	// directory name that is not a single name, or wiring refused at New.
+	KindInvalid ErrorKind = "invalid"
+	// KindNotAuthorized is a root the roots store does not hold, or no
+	// longer holds because it was revoked.
+	KindNotAuthorized ErrorKind = "notAuthorized"
+	// KindRootUnavailable is a stored root that is unavailable; Reason
+	// says why.
+	KindRootUnavailable ErrorKind = "rootUnavailable"
+	// KindNotFound is no listed pipeline at that location.
+	KindNotFound ErrorKind = "notFound"
+	// KindUnreadable is a pipeline.yaml that did not load.
+	KindUnreadable ErrorKind = "unreadable"
+	// KindUnavailable is a pipeline language with no wired generator;
+	// nothing is generated or written.
+	KindUnavailable ErrorKind = "unavailable"
+	// KindPrerequisites is Docker or Compose v2 unavailable (the
+	// prereq.Check finding); Sentences carries each failing entry's
+	// fixed sentence. Nothing is generated or written, .env included.
+	KindPrerequisites ErrorKind = "prerequisites"
+	// KindIO is a guard refusal resolving the opened directory, a wired
+	// generator that is nil, or anything else before a report exists.
+	KindIO ErrorKind = "io"
+)
+
+// Error is the one failure this package reports for a deploy that never
+// ran. It carries a kind, the root's reason for a rootUnavailable and the
+// failing prereq entries' sentences for prerequisites — never a path
+// beyond the location asked for, never a value and never an underlying
+// error's text, so httpapi can answer it as it is.
+type Error struct {
+	Kind ErrorKind
+	// Reason is why the root is unavailable, set with KindRootUnavailable.
+	Reason projectfs.ErrorKind
+	// Sentences is each unavailable prerequisite's own sentence, set
+	// with KindPrerequisites, Docker before Compose.
+	Sentences []string
+}
+
+func (e *Error) Error() string {
+	out := "deploy: " + string(e.Kind)
+	if e.Reason != "" {
+		out += " (" + string(e.Reason) + ")"
+	}
+	return out
+}
+
+// KindOf is the kind of a *Error, "" for anything else.
+func KindOf(err error) ErrorKind {
+	var fault *Error
+	if errors.As(err, &fault) && fault != nil {
+		return fault.Kind
+	}
+	return ""
+}

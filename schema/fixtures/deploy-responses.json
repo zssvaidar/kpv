@@ -1,0 +1,529 @@
+{
+  "requests": {
+    "valid": [
+      {
+        "name": "a pipeline in a directory of a root",
+        "why": "the addressed pipeline is opened, its environment written, its files generated and its project brought up",
+        "body": { "root": "/home/user/code", "directory": "orders" }
+      },
+      {
+        "name": "the root itself is the pipeline",
+        "why": "directory is absent for a root holding pipeline.yaml at its top",
+        "body": { "root": "/home/user/code/orders" }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no root",
+        "why": "every deploy names the listed root the pipeline is in",
+        "body": { "directory": "orders" }
+      },
+      {
+        "name": "an empty root",
+        "why": "an empty root names no listed root",
+        "body": { "root": "" }
+      },
+      {
+        "name": "an empty directory",
+        "why": "directory is left out for a root that is itself the pipeline, never sent empty",
+        "body": { "root": "/home/user/code", "directory": "" }
+      },
+      {
+        "name": "a directory that is not a string",
+        "why": "the address is two names",
+        "body": { "root": "/home/user/code", "directory": 3 }
+      },
+      {
+        "name": "an extra field",
+        "why": "a deploy takes exactly root and directory; no flag may ride along",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "force": true
+        }
+      }
+    ]
+  },
+  "reports": {
+    "valid": [
+      {
+        "name": "a clean deploy",
+        "why": "every step ran; cleanup is skipped because the up succeeded",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Image orders-abc123:latest Built\nContainer orders-abc123-container Started\n"
+            },
+            { "step": "cleanup", "status": "skipped" }
+          ]
+        }
+      },
+      {
+        "name": "an environment refusal naming the variable, block and connection",
+        "why": "nothing was generated or built, and no value is anywhere in the report",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "failed" },
+            { "step": "generate", "status": "skipped" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": {
+            "kind": "environmentRefused",
+            "variable": "KPV_SOURCE_SASL_PASSWORD",
+            "blockId": "source",
+            "connection": "eu-cluster"
+          }
+        }
+      },
+      {
+        "name": "generation conflicts listing their paths",
+        "why": "a hand-edited generated file stops the deploy before anything is built; the .env write stands",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": {
+            "kind": "conflicts",
+            "paths": ["compose.yaml", "runtime.py"]
+          }
+        }
+      },
+      {
+        "name": "a generator failure named",
+        "why": "nothing was built; the failing generator is named",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "generatorFailed", "generator": "python" }
+        }
+      },
+      {
+        "name": "a generation failure with its paths",
+        "why": "refused generator paths are a generateFailed, paths listed",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "generateFailed", "paths": ["Dockerfile"] }
+        }
+      },
+      {
+        "name": "a failed build, cleaned up",
+        "why": "the up step's redacted bounded output says what failed, the cleanup down ran, and nothing is left running",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            {
+              "step": "up",
+              "status": "failed",
+              "output": "ERROR: failed to build: RUN gradle dependencies FAILED\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "ok",
+              "output": "Container orders-abc123-container Removed\n"
+            }
+          ],
+          "problem": { "kind": "upFailed", "processKind": "exited" }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no steps",
+        "why": "a report always names every step",
+        "body": {}
+      },
+      {
+        "name": "an unknown step",
+        "why": "the steps are the operation's, in its order",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "stream", "status": "ok" },
+            { "step": "cleanup", "status": "skipped" }
+          ]
+        }
+      },
+      {
+        "name": "an unknown status",
+        "why": "statuses are ok, failed and skipped",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "running" },
+            { "step": "environment", "status": "skipped" },
+            { "step": "generate", "status": "skipped" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ]
+        }
+      },
+      {
+        "name": "an unknown problem kind",
+        "why": "problem kinds are the operation's fixed words",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "failed" },
+            { "step": "generate", "status": "skipped" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "mystery" }
+        }
+      },
+      {
+        "name": "an extra field holding a value",
+        "why": "an error carries no value, and a report carries none outside the redacted output",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "ok" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "env": "KPV_SOURCE_SASL_PASSWORD=x"
+        }
+      }
+    ]
+  },
+  "errors": {
+    "valid": [
+      {
+        "name": "invalid",
+        "why": "the body shape was refused before anything ran",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root and its pipeline directory"
+        }
+      },
+      {
+        "name": "notAuthorized",
+        "why": "the root is not held by the roots store",
+        "body": {
+          "error": "notAuthorized",
+          "message": "this is not an authorized project directory"
+        }
+      },
+      {
+        "name": "rootUnavailable",
+        "why": "the one kind that carries its reason",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "notFound",
+        "why": "no listed pipeline at that root and directory",
+        "body": {
+          "error": "notFound",
+          "message": "there is no pipeline in this directory"
+        }
+      },
+      {
+        "name": "unreadable",
+        "why": "pipeline.yaml did not load",
+        "body": {
+          "error": "unreadable",
+          "message": "this pipeline.yaml could not be read"
+        }
+      },
+      {
+        "name": "unavailable",
+        "why": "no generator is wired for the pipeline's language",
+        "body": {
+          "error": "unavailable",
+          "message": "no generator is wired for this pipeline's language yet"
+        }
+      },
+      {
+        "name": "prerequisites",
+        "why": "Docker is not installed, so Compose is not either; sentences says each, and nothing was written",
+        "body": {
+          "error": "prerequisites",
+          "message": "Docker and Compose v2 are needed to deploy, and they are not both available",
+          "sentences": [
+            "Docker is not installed.",
+            "Compose is not installed, because Docker is not installed."
+          ]
+        }
+      },
+      {
+        "name": "io",
+        "why": "a guard refusal before the deploy could run",
+        "body": {
+          "error": "io",
+          "message": "the pipeline could not be deployed"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "an unknown kind",
+        "why": "the error kinds are the route's fixed table",
+        "body": { "error": "mystery", "message": "x" }
+      },
+      {
+        "name": "no message",
+        "why": "every kind answers with its fixed sentence",
+        "body": { "error": "io" }
+      },
+      {
+        "name": "an unknown reason",
+        "why": "root reasons are the open route's words",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "gone"
+        }
+      },
+      {
+        "name": "prerequisites with no sentences",
+        "why": "the kind that carries the entries' sentences does not drop them",
+        "body": {
+          "error": "prerequisites",
+          "message": "Docker and Compose v2 are needed to deploy, and they are not both available",
+          "sentences": []
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "an error carries no path and no underlying text",
+        "body": {
+          "error": "io",
+          "message": "the pipeline could not be deployed",
+          "path": "/home/user/code/orders/generated"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "reports": [
+      {
+        "name": "output on the generate step",
+        "why": "only the up and cleanup runs have captured output; a generation step never does",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed", "output": "some output" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "generateFailed" }
+        }
+      },
+      {
+        "name": "a problem with every step ok",
+        "why": "a problem is present exactly when a step failed",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "ok" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "conflicts", "paths": ["runtime.py"] }
+        }
+      },
+      {
+        "name": "a failed step with no problem",
+        "why": "every failure the operation can report is named as a problem",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ]
+        }
+      },
+      {
+        "name": "steps out of order",
+        "why": "the report lists the steps in the order they run",
+        "body": {
+          "steps": [
+            { "step": "environment", "status": "ok" },
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "ok" },
+            { "step": "cleanup", "status": "skipped" }
+          ]
+        }
+      },
+      {
+        "name": "a step missing",
+        "why": "all five steps are always named, reached or not",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "ok" }
+          ]
+        }
+      },
+      {
+        "name": "a generator named on a conflicts problem",
+        "why": "generator rides exactly with kind generatorFailed",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": {
+            "kind": "conflicts",
+            "paths": ["runtime.py"],
+            "generator": "python"
+          }
+        }
+      },
+      {
+        "name": "a generator failure with no generator named",
+        "why": "generator rides exactly with kind generatorFailed, both ways",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "generatorFailed" }
+        }
+      },
+      {
+        "name": "conflicts with no paths",
+        "why": "a conflicts problem lists the conflicted paths, always",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": { "kind": "conflicts" }
+        }
+      },
+      {
+        "name": "paths on an up failure",
+        "why": "paths ride with conflicts and generateFailed only; an up failure is about the run, in its output",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "failed" },
+            { "step": "cleanup", "status": "ok" }
+          ],
+          "problem": {
+            "kind": "upFailed",
+            "processKind": "exited",
+            "paths": ["Dockerfile"]
+          }
+        }
+      },
+      {
+        "name": "a variable on a conflicts problem",
+        "why": "variable, blockId and connection ride with environmentRefused only",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "failed" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "problem": {
+            "kind": "conflicts",
+            "paths": ["runtime.py"],
+            "variable": "KPV_SOURCE_BOOTSTRAP_SERVERS"
+          }
+        }
+      },
+      {
+        "name": "an up failure with no process kind",
+        "why": "processKind rides exactly with kind upFailed",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "failed" },
+            { "step": "cleanup", "status": "ok" }
+          ],
+          "problem": { "kind": "upFailed" }
+        }
+      }
+    ],
+    "errors": [
+      {
+        "name": "rootUnavailable with no reason",
+        "why": "reason is present exactly when error is rootUnavailable",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable"
+        }
+      },
+      {
+        "name": "an invalid error with a reason",
+        "why": "reason is present exactly when error is rootUnavailable",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root and its pipeline directory",
+          "reason": "io"
+        }
+      },
+      {
+        "name": "prerequisites with no sentences",
+        "why": "sentences is present exactly when error is prerequisites, both ways",
+        "body": {
+          "error": "prerequisites",
+          "message": "Docker and Compose v2 are needed to deploy, and they are not both available"
+        }
+      },
+      {
+        "name": "an io error with sentences",
+        "why": "sentences is present exactly when error is prerequisites",
+        "body": {
+          "error": "io",
+          "message": "the pipeline could not be deployed",
+          "sentences": ["Docker is not installed."]
+        }
+      }
+    ]
+  }
+}

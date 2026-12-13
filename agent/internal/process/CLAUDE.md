@@ -24,7 +24,10 @@ Leave `Run` (`process.go`), `group_*.go` and the allowlists in
 `boundary_test.go` (`processAllowance`, `processImportAllowlist`,
 `processObjectAllowlist`, `cmdSelections`) alone. #37 took four QA rounds to
 close every route around them; a program needs none of them changed. A cap on
-concurrent children is #94, job objects on Windows #95.
+concurrent children is #94, job objects on Windows #95. (#32 is the one
+landed exception, reviewed as a security change: `RunCompose` beside
+`Run`, both over the shared `execute` core, with the boundary updates
+its reasons state in `boundary_test.go`.)
 
 ## What the scans do not see
 
@@ -65,12 +68,18 @@ them:
     and `"C"` fail by being absent. No type parameter, generic type or
     instantiation
   - names of `os`, `os/exec` and `syscall`: only `processObjectAllowlist`
-  - `exec.CommandContext` appears once, as the callee of a call, in `Run`.
-    Every `*exec.Cmd` and every use of `exec.Cmd` is inside `Run`; no
-    expression has type `exec.Cmd` (no literal, copy, dereference or
-    `new(exec.Cmd)`). Of the command it selects only `cmdSelections`, `Start`
-    and `Wait` only as a callee, `Cancel` only as an assignment's target
-  - nothing made in `Run` leaves it: the package's one function literal is
+  - `exec.CommandContext` appears once, as the callee of a call, in
+    `execute` (process.go), the one core `Run` and `RunCompose` share
+    since #32 — `runnerFunction` in the boundary test names it now, with
+    the reason there. Every `*exec.Cmd` and every use of `exec.Cmd` is
+    inside `execute`; no expression has type `exec.Cmd` (no literal,
+    copy, dereference or `new(exec.Cmd)`). Of the command it selects only
+    `cmdSelections`, `Start` and `Wait` only as a callee, `Cancel` only as
+    an assignment's target. `os.Stat` is on `processObjectAllowlist` for
+    `RunCompose`'s directory validation alone, and `internal/process` is
+    on the filesystem scan's allowed map for that one Stat; both state
+    their reason in `boundary_test.go`
+  - nothing made in `execute` leaves it: the package's one function literal is
     the command's `Cancel`. No package-level variable can hold a function
     (func, chan, pointer or non-`error` interface), is written after its
     declaration, or has its address taken
@@ -118,11 +127,44 @@ them:
   loads a file (`-e`, `--eval`, `-p`, `--print`, `-r`, `--require`,
   `--import`)
 
+  #32 adds `DockerComposeUp` and `DockerComposeDown`, for
+  `internal/deploy`, the only entries with a template slot and the only
+  ones `Run` refuses: handed one, `Run` answers `invalidProgram`
+  before anything starts (it tells by the `{project}` slot in the
+  entry's arguments), so the slot can be filled only by `RunCompose`
+  (see below) — never executed literally. Both are `docker`
+  with `dockerEnv` passthrough and an 8 MiB stdout cap: up is
+  `compose -f generated/compose.yaml -p {project} up -d --build` with a
+  10-minute timeout (a build that pulls bases legitimately takes
+  minutes; builder-pinned, `deploy/CLAUDE.md`), down is the same prefix
+  with `down` and 2 minutes
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:
   `TestMain` hands a run whose first argument is the fake's marker to the
   fake (`fake_test.go` here, `internal/parser/fake_test.go`)
+- `RunCompose(ctx, name, project, dir)` (compose.go, #32) is the one
+  entry point besides `Run`, and only `DockerComposeUp` /
+  `DockerComposeDown` may name it — any other name is
+  `invalidArgument` before anything starts. It validates inside this
+  package, before starting anything: `project` against
+  `^[a-z0-9][a-z0-9_-]*$` capped at 64 bytes (the leading-dash and
+  separator shapes a flag injection or a path would need are refused by
+  the first-byte rule), and `dir` absolute, existing and a directory
+  (the one `os.Stat`). It substitutes the template's one `{project}`
+  whole argument — a template with no slot or two is refused — sets
+  `cmd.Dir` to `dir` (where `Run` sets `/`), writes no stdin, and then
+  behaves exactly as `Run` through the shared `execute` core: same
+  timeout, caps, group kill and kinds. The one declared difference
+  besides the directory: it answers the captured stdout and retained
+  stderr on failure too (`execute` captures them either way; `Run`
+  discards them on failure, as it always has), because deploy's report
+  is built from a failed build's output. No caller-chosen flag,
+  executable, environment value or further argument reaches the child:
+  the project is the only substitution, validated here. `Run`'s own
+  contract is unchanged; `internal/deploy` is on `processImporters`
+  for this entry point alone
 - `Run` takes nothing else from its caller. Input reaches the child only as
   `stdin`, written and then closed; a child that exits 0 without reading it
   succeeds
@@ -147,7 +189,8 @@ them:
 - every error is a `*process.Error` with a `Kind`: `invalidProgram`,
   `notFound`, `exited` (with `ExitCode`), `signaled` (with `Signal`, the OS's
   description such as `terminated`, not `SIGTERM`), `timedOut`, `canceled`,
-  `outputTooLarge`, `unsupported`, `startFailed`. `Stderr` holds what was
-  kept wherever a child ran
+  `outputTooLarge`, `unsupported`, `startFailed`, and `invalidArgument`
+  (RunCompose's project/ directory refusal, before anything starts; `Run`
+  never answers it). `Stderr` holds what was kept wherever a child ran
 - `Run` is safe to call concurrently (`TestRunsInParallelDoNotMix` under
   `-race`)

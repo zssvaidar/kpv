@@ -26,6 +26,15 @@ const (
 	// internal/tsparser's embedded script (acorn, then the sidecar) and then
 	// the call carrying the source.
 	NodeParser Name = "nodeParser"
+	// DockerComposeUp brings a pipeline's Compose project up (#32): docker
+	// compose with the generated file and the validated {project} slot
+	// (compose.go). One call builds (the compose file's build section)
+	// then starts detached.
+	DockerComposeUp Name = "dockerComposeUp"
+	// DockerComposeDown takes the same project down: compose down with the
+	// same validated slot. Deploy's cleanup after a failed up, never a
+	// user operation of its own (#33 owns that).
+	DockerComposeDown Name = "dockerComposeDown"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -37,10 +46,12 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // variable names passed through from the agent, a timeout and a stdout cap.
 // Nothing in a request can add to or change an entry.
 //
-// #38, #39 and #51 each add their own entries here, as a reviewed edit to
-// this one file, with a Name constant above it. The four #51 entries are
+// #38, #39, #51 and #32 each add their own entries here, as a reviewed edit
+// to this one file, with a Name constant above it. The four #51 entries are
 // internal/prereq's probes; PythonParser is internal/pythonparser's (#38),
-// NodeParser internal/tsparser's (#39).
+// NodeParser internal/tsparser's (#39); the two DockerCompose entries are
+// internal/deploy's (#32), the only entries with a {project} slot, run
+// only through RunCompose (compose.go), never through Run.
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
 // timeout or stdout cap is not positive.
@@ -57,6 +68,17 @@ var programs = map[Name]Program{
 		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
 	NodeParser: newProgram("node", []string{"--input-type=module", "-"}, nil,
 		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
+	// #32's bounds (builder-pinned, deploy/CLAUDE.md): an up builds images
+	// and may pull bases, which legitimately take minutes, so 10 minutes;
+	// a down stops and removes, so 2 minutes. Both keep the parser-scale
+	// 8 MiB stdout cap: one byte more kills the run as outputTooLarge,
+	// exactly as Run's other entries behave.
+	DockerComposeUp: newProgram("docker",
+		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "up", "-d", "--build"}, dockerEnv,
+		Limits{Timeout: 10 * time.Minute, MaxStdout: 8 << 20}),
+	DockerComposeDown: newProgram("docker",
+		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "down"}, dockerEnv,
+		Limits{Timeout: 2 * time.Minute, MaxStdout: 8 << 20}),
 }
 
 // Lookup answers the table's entry for name.

@@ -1,0 +1,201 @@
+// RunCompose (#32): the template entry point's validation at its real
+// surface, and the one substituted argument list it runs. The fake docker
+// is a script this test puts on PATH in a scratch directory; it records
+// its argv and working directory into the directory it was run from, so a
+// refusal is proved by the absence of its record, and a run by the exact
+// argv — never by a string the entry point built in memory.
+
+package process
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// fakeDocker puts a script named docker on a scratch PATH and answers the
+// directory RunCompose runs it in. The script appends one line per call
+// to calls.txt in its working directory: argv joined by spaces, then a
+// second line with pwd. It prints fake-out on stdout and fake-err on
+// stderr, and exits with the number in exit.txt when that file is there.
+func fakeDocker(t *testing.T) (dir string) {
+	t.Helper()
+	if _, err := os.Lstat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh for the fake docker")
+	}
+	bin := t.TempDir()
+	// Builtins only (read, printf, echo, pwd): PATH is the fake's own
+	// directory alone, as RunCompose's child sees it.
+	script := "#!/bin/sh\n" +
+		"{ printf '%s' \"$0\"; for a in \"$@\"; do printf ' <%s>' \"$a\"; done; printf '\\n'; pwd; } >> calls.txt\n" +
+		"echo fake-out\n" +
+		"echo fake-err >&2\n" +
+		"if [ -f exit.txt ]; then read code < exit.txt; exit \"$code\"; fi\n" +
+		"exit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	return t.TempDir()
+}
+
+func dockerCalls(t *testing.T, dir string) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(dir, "calls.txt"))
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func TestRunComposeRefusesAnInvalidProjectBeforeAnythingStarts(t *testing.T) {
+	dir := fakeDocker(t)
+	for _, project := range []string{
+		"../x",                                  // a path
+		"-p",                                    // flag-shaped: the injection the slot exists to stop
+		"-leading-dash",                         //
+		"Uppercase",                             // the pattern is lowercase only
+		"has space",                             //
+		"has/slash",                             //
+		"has\\backslash",                        //
+		"_leading-underscore",                   // must start alphanumeric
+		"",                                      //
+		strings.Repeat("a", maxProjectLength+1), // over the cap
+		"éclair",                                // non-ASCII
+		"dot.name",                              //
+	} {
+		_, err := RunCompose(context.Background(), DockerComposeUp, project, dir)
+		if KindOf(err) != KindInvalidArgument {
+			t.Errorf("project %q: kind is %s (%v), want invalidArgument", project, KindOf(err), err)
+		}
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("an invalid project started docker anyway: %s", calls)
+	}
+}
+
+func TestRunComposeRefusesAnInvalidDirectoryBeforeAnythingStarts(t *testing.T) {
+	dir := fakeDocker(t)
+	file := filepath.Join(dir, "a-file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		"orders",                      // relative
+		"./orders",                    //
+		filepath.Join(dir, "missing"), // absolute but gone
+		file,                          // a file, not a directory
+		"",                            //
+		dir + "\x00x",                 // NUL
+	} {
+		_, err := RunCompose(context.Background(), DockerComposeUp, "orders-abc123", bad)
+		if KindOf(err) != KindInvalidArgument {
+			t.Errorf("dir %q: kind is %s (%v), want invalidArgument", bad, KindOf(err), err)
+		}
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("an invalid directory started docker anyway: %s", calls)
+	}
+}
+
+func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
+	dir := fakeDocker(t)
+	for _, name := range []Name{DockerInfo, DockerComposeVersion, Python3Version, NodeVersion, PythonParser, NodeParser, "noSuchProgram"} {
+		_, err := RunCompose(context.Background(), name, "orders-abc123", dir)
+		if KindOf(err) != KindInvalidArgument {
+			t.Errorf("name %q: kind is %s, want invalidArgument (only the two compose entries may use RunCompose)", name, KindOf(err))
+		}
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("a non-compose entry started docker: %s", calls)
+	}
+}
+
+// N2: the two compose entries run only through RunCompose, never
+// through Run — Run refuses a template entry before anything starts,
+// rather than executing it with a literal {project} argument.
+func TestRunRefusesTheComposeTemplateEntries(t *testing.T) {
+	dir := fakeDocker(t)
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown} {
+		program, found := Lookup(name)
+		if !found {
+			t.Fatalf("%s is not in the program table", name)
+		}
+		if _, err := Run(context.Background(), program, nil); KindOf(err) != KindInvalidProgram {
+			t.Errorf("Run(%s): kind is %s (%v), want invalidProgram (compose entries run only through RunCompose)", name, KindOf(err), err)
+		}
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("Run started a compose entry anyway: %s", calls)
+	}
+}
+
+func TestRunComposeSubstitutesTheOneSlotAndRunsInTheDirectory(t *testing.T) {
+	dir := fakeDocker(t)
+	out, err := RunCompose(context.Background(), DockerComposeUp, "orders-abc123", dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(out.Stdout) != "fake-out\n" || string(out.Stderr) != "fake-err\n" {
+		t.Errorf("output is stdout %q stderr %q", out.Stdout, out.Stderr)
+	}
+	calls := dockerCalls(t, dir)
+	// $0 is the script's own path (the resolved executable), not argv[0].
+	firstLine := strings.SplitN(calls, "\n", 2)[0]
+	if !strings.HasSuffix(firstLine, "/docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <up> <-d> <--build>") {
+		t.Fatalf("the up run was:\n%s\nwant argv: docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <up> <-d> <--build> in %s", calls, dir)
+	}
+	if !strings.Contains(calls, dir+"\n") {
+		t.Fatalf("the run's working directory was not %s:\n%s", dir, calls)
+	}
+
+	if _, err := RunCompose(context.Background(), DockerComposeDown, "orders-abc123", dir); err != nil {
+		t.Fatal(err)
+	}
+	wantDown := "/docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <down>\n" + dir + "\n"
+	if calls := dockerCalls(t, dir); !strings.HasSuffix(calls, wantDown) {
+		t.Fatalf("the down run was not appended as:\n%s\nall calls:\n%s", wantDown, calls)
+	}
+}
+
+func TestRunComposeAnswersCapturedOutputOnFailure(t *testing.T) {
+	dir := fakeDocker(t)
+	if err := os.WriteFile(filepath.Join(dir, "exit.txt"), []byte("3"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := RunCompose(context.Background(), DockerComposeUp, "orders-abc123", dir)
+	if KindOf(err) != KindExited {
+		t.Fatalf("kind is %s (%v), want exited", KindOf(err), err)
+	}
+	// Run discards this on failure; RunCompose answers it, which is what
+	// deploy's report is built from.
+	if string(out.Stdout) != "fake-out\n" || string(out.Stderr) != "fake-err\n" {
+		t.Errorf("failure output is stdout %q stderr %q", out.Stdout, out.Stderr)
+	}
+}
+
+func TestValidProjectMatchesTheComposePattern(t *testing.T) {
+	for _, good := range []string{"a", "orders", "orders-1", "a_b-c9", strings.Repeat("a", maxProjectLength)} {
+		if !validProject(good) {
+			t.Errorf("%q refused", good)
+		}
+	}
+	for _, bad := range []string{"", "-x", "_x", "X", "x ", "x.y", strings.Repeat("a", maxProjectLength+1)} {
+		if validProject(bad) {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	if args, ok := substitute([]string{"compose", "{project}", "up"}, "proj"); !ok || args[1] != "proj" {
+		t.Errorf("substitute = %v, %v", args, ok)
+	}
+	for _, template := range [][]string{{"compose", "up"}, {"{project}", "{project}"}, {"x{project}"}} {
+		if _, ok := substitute(template, "proj"); ok {
+			t.Errorf("template %v substituted, want refusal (one whole-argument slot exactly)", template)
+		}
+	}
+}

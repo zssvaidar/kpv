@@ -42,6 +42,33 @@ func base64Secret(secret secrets.Secret) secrets.Secret {
 	return secrets.NewSecret(base64Text(secret.Reveal()))
 }
 
+// credentialValues is every value of pick that set holds, revealed for
+// redaction (redact.go): the caller replaces occurrences of these in text
+// that must not carry a credential, and holds nothing else of them. A
+// value absent from set contributes nothing, and an empty one never
+// reaches a replacer.
+func credentialValues(set map[string]secrets.Secret, pick []string) []string {
+	out := make([]string, 0, len(pick))
+	for _, name := range pick {
+		if value, written := set[name]; written {
+			if revealed := value.Reveal(); revealed != "" {
+				out = append(out, revealed)
+			}
+		}
+	}
+	return out
+}
+
+// rawCredential is a credential secret's exact text, for redaction: a PEM
+// key travels in a variable as base64, but its text is a credential beside
+// the encoding wherever both could be echoed.
+func rawCredential(secret *secrets.Secret) string {
+	if secret == nil {
+		return ""
+	}
+	return secret.Reveal()
+}
+
 // secretIsEmpty reports whether a value holds nothing, without the caller
 // taking the value apart itself.
 func secretIsEmpty(secret secrets.Secret) bool {

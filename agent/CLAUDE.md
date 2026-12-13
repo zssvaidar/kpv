@@ -7,7 +7,8 @@ package under `internal/` has its own `CLAUDE.md`.
 
 These rules are tests that read the non-test source, so breaking one fails
 `go test ./...` rather than review. `cmd/agent` wires `httpapi`, `catalog`,
-`connections`, `workcopy`, `generated` and `projectfs` together.
+`connections`, `connectionenv`, `deploy`, `workcopy`, `generated` and
+`projectfs` together.
 
 - `internal/httpapi` may not import `os`, `io/fs`, `io/ioutil`,
   `path/filepath`, `embed`, `os/exec` or `internal/pipeline`, and uses only the
@@ -108,6 +109,20 @@ These rules are tests that read the non-test source, so breaking one fails
   generators `cmd/agent`'s factory builds for the location — compose (#21)
   and the image generator (#20) — so no generator package is imported here
   and httpapi still imports only the generated service
+- `internal/deploy` (#32) imports `internal/catalog`, `internal/codegen`
+  (the framework only), `internal/connectionenv`, `internal/pipeline`,
+  `internal/prereq`, `internal/process` and `internal/projectfs` and
+  nothing else in the agent, nor `os` or `path/filepath`; no lower package
+  imports it, and `internal/httpapi`, which holds a `*deploy.Store`,
+  imports neither `internal/codegen` nor `internal/pipeline` nor
+  `internal/process` (`internal/deploy/source_test.go`,
+  `internal/httpapi/source_test.go`). Selection is the generated
+  service's: the runtime generator its language wires plus the always-on
+  generators `cmd/agent`'s factory builds for the location — compose
+  (#21) and the image generator (#20) — and compose's `ProjectName`
+  arrives as a `ProjectNamer` func, so no generator package is imported
+  here either. It is on `processImporters` for `process.RunCompose`
+  alone
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)
@@ -134,8 +149,8 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/process` imports no other agent package
   (`internal/process/source_test.go`). Only the packages on
   `processImporters` in `internal/projectfs/boundary_test.go` may import it:
-  `internal/parser`, `internal/prereq`, `internal/pythonparser` and
-  `internal/tsparser`
+  `internal/parser`, `internal/prereq`, `internal/pythonparser`,
+  `internal/tsparser` and `internal/deploy`
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path

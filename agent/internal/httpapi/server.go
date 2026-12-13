@@ -31,6 +31,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/channel"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
@@ -151,6 +152,12 @@ type Options struct {
 	// Generated serves none of those routes, and they answer the uniform
 	// rejection.
 	Generated *generated.Store
+	// Deploy is what the deploy endpoint (#32) runs through, built over
+	// the same catalog and guard with the wired language generators, the
+	// always-on generators, the project namer and the connection
+	// environment mapping. The caller owns it. A nil Deploy serves no
+	// deploy route, and it answers the uniform rejection.
+	Deploy *deploy.Store
 }
 
 // Server is the agent's local HTTP API, bound and ready to serve.
@@ -211,7 +218,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy}
 	server := &Server{
 		token:    token,
 		listener: listener,
