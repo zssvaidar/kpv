@@ -189,6 +189,38 @@ describe('the tabs', () => {
     expect(html).not.toContain('print(2)');
   });
 
+  it('gives tabs whose paths differ only in a separator distinct ids, each panel labelled by its own tab', async () => {
+    // Offline leaves both tabs' Save blocked, so the save-reason id family
+    // (the same encoding) is in the markup too.
+    const ready = await setup({ offline: 'Agent not reachable' });
+    ready.tree.setStepPaths(['src/a.py', 'src-a.py']);
+    await openFile(ready, 'src/a.py', sourceBody('src/a.py', 'a = 1\n'));
+    await openFile(ready, 'src-a.py', sourceBody('src-a.py', 'a = 2\n'));
+    const html = draw(ready);
+    const values = (pattern: RegExp) =>
+      [...html.matchAll(pattern)].map((match) => match[1] ?? '');
+    const tabIds = values(/ id="(code-tab-[^"]*)"/g);
+    const labelledBy = values(/aria-labelledby="(code-tab-[^"]*)"/g);
+    expect(tabIds).toHaveLength(2);
+    expect(new Set(tabIds).size).toBe(2);
+    expect(labelledBy).toEqual(tabIds);
+    const reasonIds = values(/ id="(code-save-reason-[^"]*)"/g);
+    const describedBy = values(/aria-describedby="(code-save-reason-[^"]*)"/g);
+    expect(reasonIds).toHaveLength(2);
+    expect(new Set(reasonIds).size).toBe(2);
+    expect(describedBy).toEqual(reasonIds);
+    for (const id of [...tabIds, ...reasonIds]) {
+      expect(id).toMatch(/^[A-Za-z0-9-]+$/);
+    }
+    // The ids are the same on a second render of this mounted view.
+    const redrawn = draw(ready);
+    expect(
+      [...redrawn.matchAll(/ id="(code-tab-[^"]*)"/g)].map(
+        (match) => match[1] ?? '',
+      ),
+    ).toEqual(tabIds);
+  });
+
   it('shows highlighting by extension in the host', async () => {
     const ready = await setup();
     ready.tree.expand('src');

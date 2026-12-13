@@ -175,7 +175,7 @@ export function CodeView(props: {
               <button
                 type="button"
                 role="tab"
-                id={`code-tab-${slug(path)}`}
+                id={`code-tab-${pathId(path)}`}
                 aria-selected={path === active}
                 className="code-tab-name"
                 onClick={() => tree.activateTab(path)}
@@ -214,7 +214,7 @@ export function CodeView(props: {
               key={path}
               className="code-pane"
               role="tabpanel"
-              aria-labelledby={`code-tab-${slug(path)}`}
+              aria-labelledby={`code-tab-${pathId(path)}`}
               hidden={!shown || undefined}
             >
               <p className="code-pane-path">
@@ -276,7 +276,7 @@ export function CodeView(props: {
                         aria-describedby={
                           view.saveBlocked === null
                             ? undefined
-                            : `code-save-reason-${slug(path)}`
+                            : `code-save-reason-${pathId(path)}`
                         }
                         onClick={() => sources.save(path)}
                       >
@@ -297,7 +297,7 @@ export function CodeView(props: {
                     {view.generated || view.saveBlocked === null ? null : (
                       <span
                         className="code-reason"
-                        id={`code-save-reason-${slug(path)}`}
+                        id={`code-save-reason-${pathId(path)}`}
                       >
                         {view.saveBlocked}
                       </span>
@@ -313,8 +313,23 @@ export function CodeView(props: {
   );
 }
 
-function slug(path: string): string {
-  return path.replace(/[^A-Za-z0-9]+/g, '-');
+// The part of a tab or save-reason id that names `path`, made so distinct
+// paths never share an id: letters and digits stand for themselves, and
+// every other character stands for its code point in hex between hyphens
+// (`/` is `-2f-`, `-` is `-2d-`, `.` is `-2e-`), so `src/a.py` and
+// `src-a.py` differ. A hyphen in the result can only have come from such
+// an encoding — a literal hyphen is encoded itself — so the encoding
+// reads back one character at a time. The result holds only letters,
+// digits and hyphens, is the same on every render, and is a valid id
+// after the prefixes the callers put before it.
+function pathId(path: string): string {
+  let id = '';
+  for (const char of path) {
+    id += /[A-Za-z0-9]/.test(char)
+      ? char
+      : `-${char.codePointAt(0)?.toString(16) ?? ''}-`;
+  }
+  return id;
 }
 
 function TreeEntryView(props: {
