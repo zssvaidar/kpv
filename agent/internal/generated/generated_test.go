@@ -35,10 +35,11 @@ func generator() codegen.Generator {
 // for wiring tests that are not about selection.
 func noAlwaysOn(catalog.Location) []codegen.Generator { return nil }
 
-// composeAlwaysOn is the factory cmd/agent wires (#21): the compose
-// generator bound to the location being served.
-func composeAlwaysOn(location catalog.Location) []codegen.Generator {
-	return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory)}
+// productionAlwaysOn is the factory cmd/agent wires (#21, #20): beside
+// whichever runtime pair selects, the compose generator bound to the
+// location being served, then the image generator, in that order.
+func productionAlwaysOn(location catalog.Location) []codegen.Generator {
+	return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
 }
 
 // wired returns a real catalog and guard over a scratch home, for the one
@@ -165,7 +166,7 @@ func TestTypeScriptPipelineSelectsTheRealGenerator(t *testing.T) {
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
-	}, composeAlwaysOn, discardLogger())
+	}, productionAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +307,7 @@ func TestGoPipelineNoLongerAnswersUnavailable(t *testing.T) {
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
-	}, composeAlwaysOn, discardLogger())
+	}, productionAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,13 +380,10 @@ func TestComposeJoinsTheSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	alwaysOn := func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{codegenimage.New(), codegencompose.NewFor(location.Root, location.Directory)}
-	}
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
-	}, alwaysOn, discardLogger())
+	}, productionAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +414,7 @@ func TestComposeJoinsTheSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := codegen.Run(context.Background(), dir, opened.Pipeline,
-		codegenpython.New(), codegenimage.New(), codegencompose.NewFor(root, "orders")); err != nil {
+		codegenpython.New(), codegencompose.NewFor(root, "orders"), codegenimage.New()); err != nil {
 		t.Fatalf("the selection's run: %v", err)
 	}
 	for _, path := range []string{"Dockerfile", "Dockerfile.dockerignore"} {
@@ -616,9 +614,7 @@ func TestImageJoinsTheSelection(t *testing.T) {
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
 		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
-	}, func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
-	}, discardLogger())
+	}, productionAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}

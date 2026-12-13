@@ -26,6 +26,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
+	imagepkg "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	pythonpkg "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
@@ -35,7 +36,8 @@ import (
 
 // generatedTree is a scratch home with one authorized root, code/, served
 // by a server whose generated service previews and resolves through the
-// Python generator pair and the compose always-on factory cmd/agent wires.
+// Python generator pair beside the always-on factory cmd/agent wires:
+// compose for the location, then image.
 type generatedTree struct {
 	home, root string
 	roots      *projectfs.Roots
@@ -76,7 +78,7 @@ func newGeneratedTree(t *testing.T) *generatedTree {
 	store, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: pythonpkg.New()},
 	}, func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory)}
+		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory), imagepkg.New()}
 	}, discardLogger())
 	if err != nil {
 		t.Fatal(err)
@@ -424,13 +426,15 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 		t.Fatalf("the report's problem is %+v, want conflicts for the two not-regular files left", report.Problem)
 	}
 	for path, want := range map[string]GeneratedStatus{
-		"__init__.py":      GeneratedStatusDiscarded,
-		"__main__.py":      GeneratedStatusNotRegularFile,
-		"kafka_adapter.py": GeneratedStatusNotRegularFile,
-		"old.py":           GeneratedStatusDeleted,
-		"pipeline.py":      GeneratedStatusDiscarded,
-		"requirements.txt": GeneratedStatusUnchanged,
-		"runtime.py":       GeneratedStatusRegenerated,
+		"Dockerfile":              GeneratedStatusWritten,
+		"Dockerfile.dockerignore": GeneratedStatusWritten,
+		"__init__.py":             GeneratedStatusDiscarded,
+		"__main__.py":             GeneratedStatusNotRegularFile,
+		"kafka_adapter.py":        GeneratedStatusNotRegularFile,
+		"old.py":                  GeneratedStatusDeleted,
+		"pipeline.py":             GeneratedStatusDiscarded,
+		"requirements.txt":        GeneratedStatusUnchanged,
+		"runtime.py":              GeneratedStatusRegenerated,
 	} {
 		if got := reportByPath(t, report, path); got.Status != want {
 			t.Errorf("%s is %s in %+v, want %s", path, got.Status, report.Files, want)
@@ -473,6 +477,21 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	}
 	if _, listed := byPath["kafka_adapter.py"]; listed {
 		t.Errorf("the manifest lists the directory: %+v", manifest.Files)
+	}
+	// The image generator cmd/agent wires beside compose wrote its two
+	// files through the route: the manifest hashes are its real output's.
+	opened, err := tree.catalog.Open(catalog.Location{Root: tree.root, Directory: "orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageFiles, err := imagepkg.New().Generate(opened.Pipeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range imageFiles {
+		if byPath[file.Path] != shaOf(string(file.Content)) {
+			t.Errorf("the manifest's %s hash is %s, want the image generator's %s", file.Path, byPath[file.Path], shaOf(string(file.Content)))
+		}
 	}
 	sameTreeText(t, "everything outside generated/", outsideBefore, sourcetest.Snapshot(t, tree.root, generatedRel))
 
