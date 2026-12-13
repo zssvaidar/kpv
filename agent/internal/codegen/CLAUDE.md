@@ -12,8 +12,9 @@ model; the running agent reaches it only through `internal/generated`
   a generator behaving. The real generators are #17-#19, which follow the runtime
   contract in `internal/runtimecontract/CLAUDE.md` (#89), refusals included;
   the tests use a fake single-file one (`fake` in `helpers_test.go`)
-- the Python generator is `python/` (#17, `python/CLAUDE.md`); the runtime
-  tests of all three share `casetest/` (`casetest/CLAUDE.md`), which reads
+- the Python generator is `python/` (#17, `python/CLAUDE.md`) and the
+  TypeScript generator is `typescript/` (#18, `typescript/CLAUDE.md`); the
+  runtime tests of all three share `casetest/` (`casetest/CLAUDE.md`), which reads
   #89's and #90's cases and judges what a runtime reports
 - `Run(ctx, dir, model, generators...)` takes the pipeline directory as a
   `projectfs.Path`; it does not decide where a pipeline lives (#48). Only

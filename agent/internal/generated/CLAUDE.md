@@ -17,10 +17,11 @@ choices)` both open the pipeline fresh through `catalog.Open` (model,
   directory through the guard again (`guard.Resolve(doc.Dir)`), and select
   the generator wired for `doc.Pipeline.Language`. A language with no
   wired pair is `unavailable` before anything is examined, shown or
-  written. `cmd/agent` wires exactly one pair today,
-  `{LanguagePython, python.New()}`: the Python generator is the only real
-  one, and TypeScript/Go pipelines answer `unavailable` until #18/#19 land
-  and their pairs join the list. Selection evolvability is the point of
+  written. `cmd/agent` wires two pairs today,
+  `{LanguagePython, python.New()}` and
+  `{LanguageTypescript, typescript.New()}` (#17, #18): Go pipelines answer
+  `unavailable` until #19 lands and its pair joins the list. Selection
+  evolvability is the point of
   the explicit pairing: a language-agnostic generator (#20, #21) joining
   later changes selection here, not in callers
 - `Resolve` compares the fresh document's hash with `pipelineSHA256`
