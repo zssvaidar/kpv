@@ -634,17 +634,17 @@ func TestTheValueRulesAreTheConnectionSchemas(t *testing.T) {
 	if pattern, _ := stringRule("bootstrapServer")["pattern"].(string); pattern != bootstrapServerPattern {
 		t.Errorf("the bootstrap pattern is not the schema's:\n%s\n%s", pattern, bootstrapServerPattern)
 	}
-	if max, _ := stringRule("bootstrapServers")["maxItems"].(float64); int(max) != maxBootstrapServers {
-		t.Errorf("maxBootstrapServers is %d, the schema's is %v", maxBootstrapServers, max)
+	if limit, _ := stringRule("bootstrapServers")["maxItems"].(float64); int(limit) != maxBootstrapServers {
+		t.Errorf("maxBootstrapServers is %d, the schema's is %v", maxBootstrapServers, limit)
 	}
 	for _, field := range []string{"saslUsername", "saslPassword"} {
-		if max, _ := stringRule(field)["maxLength"].(float64); int(max) != maxSASLFieldLength {
-			t.Errorf("maxSASLFieldLength is %d, the schema's %s is %v", maxSASLFieldLength, field, max)
+		if limit, _ := stringRule(field)["maxLength"].(float64); int(limit) != maxSASLFieldLength {
+			t.Errorf("maxSASLFieldLength is %d, the schema's %s is %v", maxSASLFieldLength, field, limit)
 		}
 	}
 	for _, field := range []string{"certificatePem", "privateKeyPem"} {
-		if max, _ := stringRule(field)["maxLength"].(float64); int(max) != maxPEMLength {
-			t.Errorf("maxPEMLength is %d, the schema's %s is %v", maxPEMLength, field, max)
+		if limit, _ := stringRule(field)["maxLength"].(float64); int(limit) != maxPEMLength {
+			t.Errorf("maxPEMLength is %d, the schema's %s is %v", maxPEMLength, field, limit)
 		}
 	}
 	for _, pair := range []struct {
