@@ -11,8 +11,9 @@
 // (source_test.go), so no production file reaches a file through it. The
 // files are ordinary .go files because the go command does not let one
 // package's tests import a package that has only _test.go files in it;
-// internal/projectfs's boundary test therefore allows this package the
-// directory reads below, and no other.
+// internal/projectfs's boundary test therefore allows this package to read
+// directories for the source tests and snapshot trees for them, and no
+// other package.
 package sourcetest
 
 import (
