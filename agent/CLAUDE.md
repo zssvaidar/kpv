@@ -37,6 +37,12 @@ These rules are tests that read the non-test source, so breaking one fails
   and nothing else in the agent, nor `os`, `path/filepath` or
   `internal/projectfs` (`internal/codegen/golang/source_test.go`): a pure
   generator, `codegen.Run` writes
+- `internal/codegen/image` (#20) imports `internal/codegen`,
+  `internal/pipeline` and `internal/runtimecontract` and nothing else in
+  the agent, nor `os`, `path/filepath` or `internal/projectfs`
+  (`internal/codegen/image/source_test.go`): a pure generator,
+  `codegen.Run` writes, emitting `Dockerfile` and
+  `Dockerfile.dockerignore` as a function of the model's language only
 - `internal/codegen/compose` (#21) imports `internal/codegen` and
   `internal/pipeline` and nothing else in the agent, nor `os`,
   `path/filepath` or `internal/projectfs`
@@ -100,9 +106,8 @@ These rules are tests that read the non-test source, so breaking one fails
   (`internal/generated/source_test.go`, `internal/httpapi/source_test.go`).
   Selection is the runtime generator its language wires plus the always-on
   generators `cmd/agent`'s factory builds for the location — compose (#21)
-  today, the image generator (#20) joining the same list when it lands — so
-  no generator package is imported here and httpapi still imports only the
-  generated service
+  and the image generator (#20) — so no generator package is imported here
+  and httpapi still imports only the generated service
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)

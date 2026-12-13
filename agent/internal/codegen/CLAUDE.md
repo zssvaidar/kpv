@@ -11,8 +11,8 @@ model; the running agent reaches it only through `internal/generated`
   decides whether each path may be written, so the boundary does not depend on
   a generator behaving. The runtime generators are #17-#19, which follow the runtime
   contract in `internal/runtimecontract/CLAUDE.md` (#89), refusals included;
-  `compose/` (#21) emits beside them without following it; the tests use a
-  fake single-file one (`fake` in `helpers_test.go`)
+  `compose/` (#21) and `image/` (#20) emit beside them without following it;
+  the tests use a fake single-file one (`fake` in `helpers_test.go`)
 - the Python generator is `python/` (#17, `python/CLAUDE.md`), the
   TypeScript generator is `typescript/` (#18, `typescript/CLAUDE.md`) and
   the Go generator is `golang/` (#19, `golang/CLAUDE.md`); the runtime
@@ -20,8 +20,9 @@ model; the running agent reaches it only through `internal/generated`
   #89's and #90's cases and judges what a runtime reports. Beside a runtime,
   every pipeline also gets the language-agnostic ones: `compose/` (#21,
   `compose/CLAUDE.md`) emits `compose.yaml` from a location bound at
-  construction (`NewFor`), and the image generator (#20) will join it when
-  it lands; `internal/generated` selects runtime-by-language plus the
+  construction (`NewFor`), and `image/` (#20, `image/CLAUDE.md`) emits the
+  runtime `Dockerfile` and `Dockerfile.dockerignore` from the language
+  alone; `internal/generated` selects runtime-by-language plus the
   always-on factory `cmd/agent` wires for the location
 - `Run(ctx, dir, model, generators...)` takes the pipeline directory as a
   `projectfs.Path`; it does not decide where a pipeline lives (#48). Only

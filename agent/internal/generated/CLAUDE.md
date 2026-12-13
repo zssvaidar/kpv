@@ -24,8 +24,8 @@ choices)` both open the pipeline fresh through `catalog.Open` (model,
   today, `{LanguagePython, python.New()}`,
   `{LanguageTypescript, typescript.New()}` and
   `{LanguageGo, golang.New()}` (#17, #18, #19), and a factory returning
-  `compose.NewFor(loc.Root, loc.Directory)` (#21); the image generator
-  (#20) joins that same returned list when it lands. Selection
+  `compose.NewFor(loc.Root, loc.Directory)` (#21) and `image.New()` (#20).
+  Selection
   evolvability is the point of the explicit pairing plus the factory: a
   language-agnostic generator joining later changes selection here, not in
   callers, and this package imports no generator package. A factory
@@ -77,13 +77,14 @@ Tests
   stores a TypeScript pipeline previews against the real TypeScript
   output (#18) while a Go (and Python) pipeline previews and resolves, a
   language with no pair wired in its store answering unavailable (#19);
-  `TestComposeJoinsTheSelection` runs the real Python generator and the
-  real compose generator beside a fixture image generator for #20 through
-  the selection — no false orphan/unowned for `compose.yaml` or the image
-  files after a run, Resolve regenerating `compose.yaml` when the ID
-  changes, a root-is-itself-the-pipeline location selecting compose for
-  `""`, and a nil always-on generator refused as `generator` with nothing
-  written
+  `TestComposeJoinsTheSelection` runs the real Python, compose and image
+  generators through the selection — no false orphan/unowned for
+  `compose.yaml` or the image files after a run, Resolve regenerating
+  `compose.yaml` when the ID changes, a root-is-itself-the-pipeline location
+  selecting compose for `""`, and a nil always-on generator refused as
+  `generator` with nothing written; `TestImageJoinsTheSelection` runs all
+  three languages through the same factory `cmd/agent` wires and holds the
+  image files owned with the real generator's bytes (#20)
 - the routes end to end — preview hashes and texts against fixture
   bytes and `python.New()` computed in-test, stale and wrong-verb
   choices, a changed `pipelineSha256`, language gating, the rejection

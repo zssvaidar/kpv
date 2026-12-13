@@ -11,9 +11,9 @@
 //
 // cmd/agent wires the Python, TypeScript and Go runtime pairs (#17-#19)
 // and the always-on factory returning the compose generator (#21) for the
-// location; the image generator (#20) joins that same factory list when it
-// lands. A pipeline whose language has no wired runtime generator answers
-// kind unavailable on both operations and nothing is shown or written,
+// location and the image generator (#20). A pipeline whose language has no
+// wired runtime generator answers kind unavailable on both operations and
+// nothing is shown or written,
 // however many always-on generators exist. Selection is by the opened
 // document's language plus its location, never by passing every generator
 // to every pipeline: a runtime generator refuses a non-matching model, and
@@ -50,7 +50,7 @@ type LanguageGenerator struct {
 // location. Every pipeline gets them beside its runtime generator, whatever
 // its language: compose (#21) is bound to its location by NewFor, so the
 // factory is called per locate with the opened document's location, and the
-// image generator (#20) joins the same returned list when it lands.
+// image generator (#20) joins the same returned list.
 // cmd/agent wires the factory, keeping generator-package imports there.
 type GeneratorFactory func(location catalog.Location) []codegen.Generator
 
