@@ -51,7 +51,8 @@
 // run treats like any file no manifest lists: adopted when they hold exactly
 // the bytes it would write, otherwise unowned and not overwritten, so a next
 // run with a different model refuses until they are removed. That fails
-// closed and is accepted; discarding such a file is #70's.
+// closed and is accepted; discarding such a file by the user's choice is
+// Resolve's (#70).
 //
 // What this does not do, written down so the edges are known: two agent
 // processes running against the same directory are not kept apart (two runs
