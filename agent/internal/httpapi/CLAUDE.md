@@ -40,17 +40,22 @@ Adding a route
   underlying error: a `projectfs` refusal can describe what is outside the
   roots. The pipeline errors' schema
   problems are the one exception: they describe the document, not the disk
-- a request body is `application/json` and bounded; `/api/roots` reads it
-  token by token (at most 4096 bytes, one object, `path` once and nothing
-  else), because `encoding/json` keeps the last of two keys and matches keys
-  case-insensitively (`roots.go`). `POST /api/pipelines` reads its six string
-  fields the same way (at most 8192 bytes, each once, spelled exactly)
+- a request body is `application/json` and bounded; the five body routes
+  share one strict object reader (`readObjectFields` in `roots.go`, over the
+  `readJSONBody` prologue): one object, each key once and spelled exactly,
+  nothing after the closing brace, because `encoding/json` keeps the last of
+  two keys and matches keys case-insensitively. Values stay raw until each
+  route reads its own fields — strings on most routes, flat values and
+  credentials on connections, the pipeline document on save — at each route's
+  own cap (`/api/roots` 4096 bytes with `path` and nothing else,
+  `POST /api/pipelines` 8192 bytes with its six string fields, and so on)
 - the connection bodies (`POST`, `PUT`, `DELETE /api/connections`) are read the
   same way, at most 262144 bytes (`maxConnectionRequestBytes`: three PEM
   fields of up to 65536 characters and the rest), each field once and spelled
   exactly, and no object anywhere inside. A body over the cap is refused
   `invalid` without being read further or echoed
-- every body is read through `readRequestBody` (`roots.go`), which goes through
+- every body is read through `readJSONBody` (`roots.go`: the Content-Type and
+  then `readRequestBody`), which goes through
   `http.MaxBytesReader` rather than `io.LimitReader` (#104): over the cap it
   marks the connection to close, so a body that never ends is answered
   `invalid` without `net/http` discarding up to 256 KiB of it first. Exactly at
@@ -64,8 +69,9 @@ The connection endpoints (`connections.go`, #24)
   left. They go through the `*connections.Store` in `Options.Connections`,
   wired in `cmd/agent/main.go` with the same catalog for its reference check
 - a credential (`saslPassword`, `tlsClientKey`) is wrapped in a
-  `secrets.Secret` the moment its token is read (`connections.Credential`),
-  never decoded into the generated `Connection` or `ConnectionUpdate`, which
+  `secrets.Secret` as its field is read (`connections.Credential`): its bytes
+  stay raw until then and never sit in a decoded document, never decoded into
+  the generated `Connection` or `ConnectionUpdate`, which
   hold them as strings, and the store's in-process `Get` is never called here
   (`TestNoHandlerHoldsACredentialAsAString`). A summary says only
   `saslPasswordSet` and `tlsClientKeySet`

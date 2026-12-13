@@ -1,10 +1,7 @@
 package httpapi
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"time"
@@ -272,39 +269,24 @@ func reportOf(report *workcopy.Report) WorkcopyReport {
 // Content-Type other than application/json, a body over
 // maxWorkcopyRequestBytes or not UTF-8, anything but one JSON object of
 // strings, a key that is not root, directory or field exactly, a key given
-// twice, root or field missing or empty, or an empty directory. It is read
-// token by token, for the reason readRootRequest gives.
+// twice, root or field missing or empty, or an empty directory. The object
+// is read by readObjectFields, for the reason it gives.
 func readWorkcopyRequest(w http.ResponseWriter, r *http.Request, field string, pattern *regexp.Regexp) (catalog.Location, string, bool) {
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return catalog.Location{}, "", false
-	}
-	body, ok := readRequestBody(w, r, maxWorkcopyRequestBytes)
+	body, ok := readJSONBody(w, r, maxWorkcopyRequestBytes)
 	if !ok {
 		return catalog.Location{}, "", false
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+	sent, ok := readObjectFields(body, map[string]bool{"root": true, "directory": true, field: true})
+	if !ok {
 		return catalog.Location{}, "", false
 	}
 	fields := map[string]string{}
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, isString := key.(string)
-		if err != nil || !isString || (name != "root" && name != "directory" && name != field) {
-			return catalog.Location{}, "", false
-		}
-		value, err := decoder.Token()
-		text, isText := value.(string)
-		if _, seen := fields[name]; err != nil || !isText || seen {
+	for name, raw := range fieldsByName(sent) {
+		text, isString := stringValue(raw)
+		if !isString {
 			return catalog.Location{}, "", false
 		}
 		fields[name] = text
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
-		return catalog.Location{}, "", false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return catalog.Location{}, "", false
 	}
 	root, directory, value := fields["root"], fields["directory"], fields[field]
 	_, hasDirectory := fields["directory"]

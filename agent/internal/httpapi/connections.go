@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 
 	"github.com/zssvaidar/kpv/agent/internal/connections"
@@ -268,54 +267,39 @@ func summaryOf(summary connections.Summary) ConnectionSummary {
 // object. A body over the cap is refused without being read further or
 // echoed. Whether the values make a valid connection is the store's to say.
 //
-// The object is read token by token, for the reason readRootRequest gives,
-// and so that a credential's string token is wrapped in a secrets.Secret
-// (connections.Credential) the moment it is read and never sits in a
-// decoded document.
+// The object is read by readObjectFields, for the reason it gives. Its
+// fields are then read here in the order they were sent, and a credential's
+// text is wrapped in a secrets.Secret (connections.Credential) at once, so
+// it never sits in a decoded document: Document holds only the other fields,
+// and a credential's bytes stay raw until Credential takes them.
 func readConnectionRequest(w http.ResponseWriter, r *http.Request, allowed map[string]bool) (connections.Draft, bool) {
 	draft := connections.Draft{Document: map[string]any{}, Credentials: map[string]secrets.Secret{}}
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return draft, false
-	}
-	body, ok := readRequestBody(w, r, maxConnectionRequestBytes)
+	body, ok := readJSONBody(w, r, maxConnectionRequestBytes)
 	if !ok {
 		return draft, false
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+	fields, ok := readObjectFields(body, allowed)
+	if !ok {
 		return draft, false
 	}
-	seen := map[string]bool{}
-	for decoder.More() {
-		token, err := decoder.Token()
-		key, isString := token.(string)
-		if err != nil || !isString || !allowed[key] || seen[key] {
-			return draft, false
-		}
-		seen[key] = true
-		if connections.IsCredential(key) {
-			value, err := decoder.Token()
-			text, isText := value.(string)
-			if err != nil || !isText {
+	for _, field := range fields {
+		if connections.IsCredential(field.name) {
+			text, isText := stringValue(field.raw)
+			if !isText {
 				return draft, false
 			}
-			secret, problems := connections.Credential(key, text)
-			draft.Credentials[key] = secret
+			secret, problems := connections.Credential(field.name, text)
+			draft.Credentials[field.name] = secret
 			draft.Problems = append(draft.Problems, problems...)
 			continue
 		}
+		decoder := json.NewDecoder(bytes.NewReader(field.raw))
+		decoder.UseNumber()
 		value, ok := readFlatValue(decoder)
 		if !ok {
 			return draft, false
 		}
-		draft.Document[key] = value
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
-		return draft, false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return draft, false
+		draft.Document[field.name] = value
 	}
 	return draft, true
 }

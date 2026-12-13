@@ -212,8 +212,9 @@ var createTextFields = []string{"name", "sourceTopic", "destinationTopic"}
 // but one JSON object, a key that is not one of createFields exactly (a key
 // that matches one only ignoring case is refused), a key given twice, a field
 // missing or not a string, and a name, sourceTopic or destinationTopic
-// holding a C0 control character. It is read token by token, for the reason
-// readRootRequest gives.
+// holding a C0 control character. The object itself is read by
+// readObjectFields, for the reason it gives; the surrogate scan stays here,
+// on the body bytes, before it runs.
 //
 // Why the two Unicode rules are here and not in schema/pipeline.schema.json,
 // which is where a rule about a name belongs (#106 offered the choice, and
@@ -228,43 +229,25 @@ var createTextFields = []string{"name", "sourceTopic", "destinationTopic"}
 // pattern on the schema's name; it is written beside this one instead so that
 // the rule for a create's text is in one place and one place only.
 func readCreateRequest(w http.ResponseWriter, r *http.Request) (catalog.CreateRequest, bool) {
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return catalog.CreateRequest{}, false
-	}
-	body, ok := readRequestBody(w, r, maxCreateRequestBytes)
+	body, ok := readJSONBody(w, r, maxCreateRequestBytes)
 	if !ok || holdsLoneSurrogateEscape(body) {
-		return catalog.CreateRequest{}, false
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
 		return catalog.CreateRequest{}, false
 	}
 	known := map[string]bool{}
 	for _, field := range createFields {
 		known[field] = true
 	}
+	fields, ok := readObjectFields(body, known)
+	if !ok {
+		return catalog.CreateRequest{}, false
+	}
 	values := map[string]string{}
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, isString := key.(string)
-		if err != nil || !isString || !known[name] {
-			return catalog.CreateRequest{}, false
-		}
-		if _, seen := values[name]; seen {
-			return catalog.CreateRequest{}, false
-		}
-		value, err := decoder.Token()
-		text, isString := value.(string)
-		if err != nil || !isString {
+	for name, raw := range fieldsByName(fields) {
+		text, isString := stringValue(raw)
+		if !isString {
 			return catalog.CreateRequest{}, false
 		}
 		values[name] = text
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
-		return catalog.CreateRequest{}, false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return catalog.CreateRequest{}, false
 	}
 	if len(values) != len(createFields) || values["root"] == "" {
 		return catalog.CreateRequest{}, false
@@ -376,55 +359,37 @@ var saveFields = []string{"root", "directory", "pipeline", "expectedSha256"}
 // pipeline or expectedSha256 missing, a field of the wrong type, an empty
 // root or directory, an expectedSha256 that is not a lowercase hex SHA-256,
 // or a pipeline that is not one JSON object or holds a key twice anywhere
-// inside it. The top level is read token by token, for the reason
-// readRootRequest gives; the pipeline is taken as the exact bytes it was sent
-// as and handed to the catalog, which validates it against the pipeline
-// schema.
+// inside it. The top level is read by readObjectFields; the pipeline is taken
+// as the exact bytes it was sent as and handed to the catalog, which validates
+// it against the pipeline schema.
 func readSaveRequest(w http.ResponseWriter, r *http.Request) (catalog.SaveRequest, bool) {
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return catalog.SaveRequest{}, false
-	}
-	body, ok := readRequestBody(w, r, maxSaveRequestBytes)
+	body, ok := readJSONBody(w, r, maxSaveRequestBytes)
 	if !ok {
-		return catalog.SaveRequest{}, false
-	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
 		return catalog.SaveRequest{}, false
 	}
 	known := map[string]bool{}
 	for _, field := range saveFields {
 		known[field] = true
 	}
+	fields, ok := readObjectFields(body, known)
+	if !ok {
+		return catalog.SaveRequest{}, false
+	}
 	values := map[string]string{}
 	var document json.RawMessage
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, isString := key.(string)
-		if err != nil || !isString || !known[name] {
-			return catalog.SaveRequest{}, false
-		}
-		if _, seen := values[name]; seen || (name == "pipeline" && document != nil) {
-			return catalog.SaveRequest{}, false
-		}
-		if name == "pipeline" {
-			if err := decoder.Decode(&document); err != nil || !isJSONObject(document) {
+	for _, field := range fields {
+		if field.name == "pipeline" {
+			if !isJSONObject(field.raw) {
 				return catalog.SaveRequest{}, false
 			}
+			document = field.raw
 			continue
 		}
-		value, err := decoder.Token()
-		text, isString := value.(string)
-		if err != nil || !isString {
+		text, isString := stringValue(field.raw)
+		if !isString {
 			return catalog.SaveRequest{}, false
 		}
-		values[name] = text
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
-		return catalog.SaveRequest{}, false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return catalog.SaveRequest{}, false
+		values[field.name] = text
 	}
 	root, hasRoot := values["root"]
 	directory, hasDirectory := values["directory"]
