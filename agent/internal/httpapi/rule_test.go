@@ -163,3 +163,50 @@ func TestTheGuardAsksTheOriginPolicyAboutTheWholeRequest(t *testing.T) {
 		return true
 	})
 }
+
+// The Host rule, pinned the same way (#101): the code and the comment beside
+// it have to be the same rule, and each spelling the comment says is refused
+// has to be refused by hostAllowed.
+//
+// Changing either one without the other fails here. So does dropping the
+// sentence that records the decision about Options.AllowedOrigins, which is
+// the part of the rule a reader would otherwise have to guess was deliberate.
+func TestTheHostRuleIsTheDocumentedOne(t *testing.T) {
+	t.Parallel()
+
+	if !hostMustBeTheOwnAddress {
+		t.Fatal("hostMustBeTheOwnAddress is false, but the documented rule in host.go is that only the agent's own address is answered; change one or the other deliberately")
+	}
+
+	const own = "127.0.0.1:41234"
+	if !hostAllowed(own, own) {
+		t.Fatalf("hostAllowed(%q, %q) is false, so the agent would answer nothing at all", own, own)
+	}
+	// Every spelling the rule names, as the rule names it.
+	refused := map[string]string{
+		"localhost":            "localhost:41234",
+		"another name":         "rebind.example:41234",
+		"another port":         "127.0.0.1:41235",
+		"no port":              "127.0.0.1",
+		"an IPv6 form":         "[::1]:41234",
+		"a trailing dot":       "127.0.0.1.:41234",
+		"nothing at all":       "",
+		"the own origin":       "http://127.0.0.1:41234",
+		"the address and more": "127.0.0.1:41234 ",
+	}
+	for name, host := range refused {
+		if hostAllowed(host, own) {
+			t.Errorf("hostAllowed(%q, %q) is true, but the rule in host.go refuses %s", host, own, name)
+		}
+	}
+
+	doc := docOf(t, "hostAllowed")
+	for _, part := range []string{"localhost", "rebinding", "port", "IPv6", "trailing dot", "two Host values", "AllowedOrigins", "dev proxy", "Fail closed"} {
+		if !strings.Contains(doc, part) {
+			t.Errorf("the rule beside hostAllowed no longer mentions %q, which is one of the cases it decides", part)
+		}
+	}
+	if len(doc) < 1500 {
+		t.Errorf("the rule beside hostAllowed is %d characters, which is too short to be the reasoning it is supposed to record", len(doc))
+	}
+}

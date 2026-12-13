@@ -3,6 +3,7 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
@@ -31,6 +32,12 @@ type guard struct {
 	token   Token
 	origins *originPolicy
 	logger  *slog.Logger
+	// address is the agent's own address, 127.0.0.1 and the port the kernel
+	// gave it, and it is the only Host a request may carry (#101, host.go).
+	// The zero value is no address at all, which every request's Host
+	// differs from, so a guard built without one answers nothing: that is
+	// the fail-closed direction, and only a test builds one.
+	address string
 	// channel is the push channel the WebSocket route serves (#5). It rides
 	// on the guard because newHandler is handed the guard and the route
 	// table, and nothing else: the table's rows are plain handlers with no
@@ -71,28 +78,97 @@ type guard struct {
 }
 
 // wrap returns next behind the checks. Every request, including one that
-// matches no route at all, is answered by the rejection below unless it
-// carries the right token and an allowed origin.
+// matches no route at all, is answered by the rejection below unless it is
+// addressed to the agent's own Host and carries the right token and an
+// allowed origin.
 func (g *guard) wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Both checks run before either is acted on, and the token check runs
-		// first. Short-circuiting here would make a missing token measurably
-		// cheaper than a wrong one and a bad origin cheaper than both, which
-		// is the same leak the uniform response below exists to close; `&&`
-		// would short-circuit, so the results are computed into variables
-		// first and only then combined.
+		// The header cap, ahead of the checks and so ahead of every route
+		// (#105). It is not one of the checks and it does not answer like
+		// one: it is the limit in maxHeaderBytes, enforced here because
+		// net/http's own enforcement of it is not a hard cap, and it says
+		// nothing about the token, the origin or which paths exist. See
+		// headersWithinCap in server.go for the bound and why it is measured
+		// rather than trusted.
+		if !headersWithinCap(r) {
+			g.logger.Debug("refused a request whose headers are over the cap", "method", r.Method, "path", r.URL.Path)
+			rejectHeadersTooLarge(w)
+			return
+		}
+		// All three checks run before any of them is acted on, in the order
+		// they are written. Short-circuiting here would make a missing token
+		// measurably cheaper than a wrong one and a bad origin cheaper than
+		// both, which is the same leak the uniform response below exists to
+		// close; `&&` would short-circuit, so the results are computed into
+		// variables first and only then combined.
+		hostOK := g.addressedToThisAgent(r)
 		tokenOK := g.token.matches(presentedToken(r))
 		originOK := g.origins.allowsRequest(r)
-		if !tokenOK || !originOK {
-			// Which of the two failed is deliberately not recorded, not even
+		if !hostOK || !tokenOK || !originOK {
+			// Which of the three failed is deliberately not recorded, not even
 			// in the log, so that a log the operator pastes somewhere cannot
 			// answer the question the response refuses to.
 			g.logger.Debug("rejected a request to the agent API", "method", r.Method, "path", r.URL.Path)
 			reject(w)
 			return
 		}
+		// The token has been read, and this is where it stops travelling with
+		// the request (#103). See stripToken.
+		stripToken(r)
 		next.ServeHTTP(w, r)
 	})
+}
+
+// stripToken removes the token query parameter from the request's URL, which
+// the guard has just read and nothing downstream may see.
+//
+// It exists because of what net/http does with the URL after the guard: a
+// request to an unclean path ("//api//connections", "/api/health/..") is
+// answered by http.ServeMux with a 301 whose Location it builds from
+// r.URL.Path and r.URL.RawQuery, so the token the startup URL carries came
+// back in a response header (#103, #46: the token "is never in ... a response
+// body or header (Location included)"). Stripping it here fixes that at the
+// source rather than at each place a URL could be written out: after this,
+// no handler, no redirect and no log line can carry it, because it is not in
+// the request any more.
+//
+// RequestURI is left alone, as net/http sets it: it is the bytes the client
+// sent, nothing in this package reads it, and rewriting it would mean a
+// handler could not tell what was received. Only r.URL, which is what
+// net/http builds answers from, is rewritten.
+func stripToken(r *http.Request) {
+	if r.URL == nil || r.URL.RawQuery == "" {
+		return
+	}
+	if stripped := withoutTokenParameter(r.URL.RawQuery); stripped != r.URL.RawQuery {
+		r.URL.RawQuery = stripped
+	}
+}
+
+// withoutTokenParameter is a raw query string with every token parameter
+// taken out of it, and every other byte of it left exactly as it arrived.
+//
+// It works on the raw string rather than on url.Values so that re-encoding
+// cannot change a query a handler then reads: a pair whose key or value
+// net/url would refuse to parse is passed through untouched, and the order of
+// what is left is the order it was sent in.
+//
+// A pair is dropped when net/url reads it as a token parameter, which is
+// exactly what presentedToken saw: "%74oken=<secret>" presents the token, so
+// it leaves with it. A pair net/url refuses -- a bad escape, or the semicolon
+// it has rejected as a separator since Go 1.17 -- is kept as it is, because
+// the guard never read a token out of it and no handler sees it either:
+// r.URL.Query() drops the same pair.
+func withoutTokenParameter(rawQuery string) string {
+	pairs := strings.Split(rawQuery, "&")
+	kept := make([]string, 0, len(pairs))
+	for _, pair := range pairs {
+		if values, err := url.ParseQuery(pair); err == nil && values.Has(tokenParameter) {
+			continue
+		}
+		kept = append(kept, pair)
+	}
+	return strings.Join(kept, "&")
 }
 
 // The one rejection every failed check produces.
@@ -113,6 +189,34 @@ const (
 	rejectionBody        = "not found\n"
 	rejectionContentType = "text/plain; charset=utf-8"
 )
+
+// The answer to a request whose headers are over maxHeaderBytes (#105).
+//
+// It is 431 rather than the uniform rejection, and deliberately so: net/http
+// answers 431 itself for a larger request, before any handler exists, so a
+// caller can already learn that there is a header cap. What it could not
+// learn, and what this closes, is where the cap is -- and, far worse, that a
+// request between the two bounds was *served*. The status is the same one
+// net/http would have sent, so the two bounds answer alike; the body says
+// nothing about the token, the origin or which paths exist.
+const (
+	tooLargeStatus = http.StatusRequestHeaderFieldsTooLarge
+	tooLargeBody   = "request header fields too large\n"
+)
+
+func rejectHeadersTooLarge(w http.ResponseWriter) {
+	header := w.Header()
+	header.Set("Content-Type", rejectionContentType)
+	header.Set("Cache-Control", "no-store")
+	header.Set("X-Content-Type-Options", "nosniff")
+	// The headers were read in full, but whatever body follows them was not,
+	// and a client that sent 64 KiB of headers is not one to keep a connection
+	// open for. net/http closes the connection after this answer, as it does
+	// after its own 431.
+	header.Set("Connection", "close")
+	w.WriteHeader(tooLargeStatus)
+	_, _ = w.Write([]byte(tooLargeBody))
+}
 
 func reject(w http.ResponseWriter) {
 	header := w.Header()

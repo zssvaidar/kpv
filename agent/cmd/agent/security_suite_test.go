@@ -263,7 +263,11 @@ func generateKey(t *testing.T) (key, certificate string) {
 // skipForIssue skips a case that fails against the shipped controls. Such a
 // case is not fixed here: it is filed as its own issue, and the skip names
 // it. TestSecuritySkipsEachNameAnIssue holds that every skip in the suite
-// goes through here with a positive issue number written as a literal.
+// goes through here with a positive issue number written as a literal. No
+// case is skipped today (#101 to #106 are closed), so nothing calls it; it
+// stays because it is half of that rule, and the next case filed uses it.
+//
+//nolint:unused // the suite skips nothing today; see TestSecuritySkipsEachNameAnIssue
 func skipForIssue(t *testing.T, issue int, why string) {
 	t.Helper()
 	if issue <= 0 {
@@ -310,13 +314,6 @@ func TestSecuritySkipsEachNameAnIssue(t *testing.T) {
 				}
 				return true
 			})
-		}
-	}
-	for what, issues := range map[string]map[string]int{"bodyIssues": bodyIssues, "neverEndingBodyIssues": neverEndingBodyIssues} {
-		for name, issue := range issues {
-			if issue <= 0 {
-				t.Errorf("%s holds %q with no issue number", what, name)
-			}
 		}
 	}
 }
