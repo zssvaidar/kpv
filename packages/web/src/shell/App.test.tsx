@@ -14,6 +14,8 @@ import {
 import { codeWords } from '../blocks/source-buffer.ts';
 import { graphFixtures } from '../graph/fixtures.ts';
 import { App, discardQuestion, leaveQuestion, Shell } from './App.tsx';
+import { createGeneratedController } from '../generated/controller.ts';
+import { generatedWords } from '../generated/words.ts';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
 import { createSourcesController } from './sources.ts';
@@ -540,5 +542,102 @@ describe('the staged changes of an opened pipeline (#43)', () => {
     const html = await openedWithReview([], false, { unreadable: true });
     expect(text(html)).toContain(reviewWords.unreadable);
     expect(html).toContain('Open the review');
+  });
+});
+
+describe('the generated files of an opened pipeline (#70)', () => {
+  async function openedWithGenerated(files: unknown[] | null, open = false) {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    const location = { root: '/home/user/code/app', directory: 'billing' };
+    controller.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: graphFixtures['every-block-type'],
+      }),
+    );
+    await agent.settle();
+    const generated = createGeneratedController(agent.client, location);
+    generated.setOnline(true);
+    const read = agent.next('GET', '/api/pipelines/generated/preview');
+    if (files === null) {
+      read.answer(json(503, { error: 'unavailable', message: 'm' }));
+    } else {
+      read.answer(
+        json(200, {
+          ...location,
+          pipelineSha256: 'a'.repeat(64),
+          files,
+        }),
+      );
+    }
+    await agent.settle();
+    if (open) generated.show();
+    const sources = createSourcesController(agent.client, location);
+    return renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={controller}
+        sources={sources}
+        generated={generated}
+      />,
+    );
+  }
+
+  const conflicted = [
+    {
+      path: 'main.py',
+      status: 'modified',
+      expectedSha256: 'b'.repeat(64),
+      diskText: 'yours\n',
+      generatedText: 'generated\n',
+    },
+  ];
+
+  it('shows how many files are conflicted beside the staged summary, with a control that opens the panel', async () => {
+    const html = await openedWithGenerated(conflicted);
+    expect(text(html)).toContain(generatedWords.conflicts(1));
+    expect(html).toContain('Review generated files');
+    expect(html).not.toContain('class="generated"');
+  });
+
+  it('shows neither entry nor panel when clean', async () => {
+    const html = await openedWithGenerated([]);
+    expect(html).not.toContain('generated-summary');
+    expect(html).not.toContain('Review generated files');
+  });
+
+  it('shows the entry when the read failed typed, so unavailable explains itself', async () => {
+    const html = await openedWithGenerated(null);
+    expect(html).toContain('generated-summary');
+    expect(text(html)).toContain('No generator is wired');
+    expect(html).toContain('Open generated files');
+  });
+
+  it('draws the panel above the graph once opened', async () => {
+    const html = await openedWithGenerated(conflicted, true);
+    expect(html).toContain('class="generated"');
+    expect(html).toContain('main.py');
+    expect(html).toContain('data-kind="removed"');
+  });
+
+  it('shows nothing for a fixture pipeline with no opened entry', () => {
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(html).not.toContain('generated-summary');
+    expect(html).not.toContain('generated/preview');
   });
 });

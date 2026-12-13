@@ -112,6 +112,13 @@ import {
   createReviewController,
   type ReviewController,
 } from '../review/controller.ts';
+import {
+  createGeneratedController,
+  type GeneratedController,
+} from '../generated/controller.ts';
+import { generatedEntry } from '../generated/choices.ts';
+import { GeneratedPanel } from '../generated/GeneratedPanel.tsx';
+import { generatedErrorSentence, generatedWords } from '../generated/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
 import { reviewWords } from '../review/words.ts';
@@ -195,6 +202,8 @@ export function Shell(props: {
   review?: ReviewController;
   /** The code view's tree and tabs (#15); by default one per opened pipeline. */
   codeTree?: CodeTreeController;
+  /** The generated-files view (#70); by default one per opened pipeline. */
+  generated?: GeneratedController;
 }) {
   const { state, client } = props;
   const [screen, setScreen] = useState(props.screen ?? 'pipelines');
@@ -362,6 +371,24 @@ export function Shell(props: {
     review?.subscribe ?? noSubscription,
     () => review?.current() ?? null,
     () => review?.current() ?? null,
+  );
+  // The generated-file conflicts of the opened pipeline (#70): one
+  // controller per opened entry, read when it is drawn and after a resolve.
+  const generated = useMemo(
+    () =>
+      props.generated ??
+      (openedEntry === null
+        ? null
+        : createGeneratedController(client, openedEntry.location)),
+    [props.generated, openedEntry, client],
+  );
+  useEffect(() => {
+    generated?.setOnline(connectedNow);
+  }, [generated, connectedNow]);
+  const generatedState = useSyncExternalStore(
+    generated?.subscribe ?? noSubscription,
+    () => generated?.current() ?? null,
+    () => generated?.current() ?? null,
   );
   const stagedFiles = reviewState?.review?.files;
   const stagedPaths = useMemo(
@@ -643,6 +670,46 @@ export function Shell(props: {
         confirm={ask}
       />
     );
+  // The generated-file conflicts (#70), beside the staged summary: shown
+  // when a preview has conflicts or the last read failed (generatedEntry),
+  // hidden before a read answers and when clean. The summary sits above
+  // the graph/code switch, so it is reachable from either view; the code
+  // tree itself gets no second entry point.
+  const genEntry = generatedEntry(
+    generatedState?.preview ?? null,
+    generatedState?.readFailure ?? null,
+  );
+  const generatedSummary =
+    generated === null || !genEntry.shown ? null : (
+      <div className="generated-summary" role="status">
+        {genEntry.conflicts === 0 ? null : (
+          <span>{generatedWords.conflicts(genEntry.conflicts)}</span>
+        )}
+        {genEntry.conflicts > 0 ||
+        generatedState?.readFailure == null ? null : (
+          <span>{generatedErrorSentence(generatedState.readFailure)}</span>
+        )}{' '}
+        <button
+          type="button"
+          onClick={() => {
+            generated.show();
+          }}
+        >
+          {genEntry.label}
+        </button>
+      </div>
+    );
+  const generatedPanel =
+    generated === null ||
+    generatedState === null ||
+    !generatedState.open ? null : (
+      <GeneratedPanel
+        state={generatedState}
+        actions={generated}
+        offline={offline}
+        confirm={ask}
+      />
+    );
   // The graph/code switch (#15): only for a pipeline opened from disk, never
   // for a fixture, which has neither an entry nor a sources controller here.
   // The code view, once opened, stays mounted in its own wrapper below and
@@ -757,7 +824,9 @@ export function Shell(props: {
             {saveControls}
             {envNotice}
             {stagedSummary}
+            {generatedSummary}
             {reviewPanel}
+            {generatedPanel}
             {viewSwitch}
             {graphOrCode}
           </>
@@ -771,7 +840,9 @@ export function Shell(props: {
             {saveControls}
             {envNotice}
             {stagedSummary}
+            {generatedSummary}
             {reviewPanel}
+            {generatedPanel}
             {viewSwitch}
             {graphOrCode}
           </>
