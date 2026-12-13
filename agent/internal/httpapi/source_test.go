@@ -90,7 +90,7 @@ func TestNothingInThisPackageCanReachTheFilesystem(t *testing.T) {
 
 	// internal/process is banned beside os/exec: a route never starts a
 	// process, not even a fixed-table one (#37).
-	banned := []string{"os", "io/fs", "io/ioutil", "path/filepath", "embed", "os/exec", "github.com/zssvaidar/kpv/agent/internal/process", "github.com/zssvaidar/kpv/agent/internal/pipeline"}
+	banned := []string{"os", "io/fs", "io/ioutil", "path/filepath", "embed", "os/exec", "github.com/zssvaidar/kpv/agent/internal/process", "github.com/zssvaidar/kpv/agent/internal/pipeline", "github.com/zssvaidar/kpv/agent/internal/codegen"}
 	for name, file := range files {
 		for _, path := range sourcetest.ImportPaths(t, file) {
 			for _, forbidden := range banned {

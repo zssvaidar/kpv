@@ -28,6 +28,7 @@ entry in `.prettierignore` and the ESLint ignores (`eslint.config.mjs`).
 | `source.schema.json`     | `agent/internal/httpapi/sources_models_gen.go`                                                        | `fixtures/source-responses.json`    | `source-fixtures.test.ts`, `httpapi/sources_fixtures_test.go`                                         |
 | `parser.schema.json`     | `agent/internal/parser/models_gen.go`                                                                 | `fixtures/parser-results.json`      | `parser-fixtures.test.ts`, `parser/fixtures_test.go`                                                  |
 | `workcopy.schema.json`   | `agent/internal/httpapi/workcopies_models_gen.go`                                                     | `fixtures/workcopy-responses.json`  | `workcopy-fixtures.test.ts`, `httpapi/workcopies_fixtures_test.go`                                    |
+| `generated.schema.json`  | `agent/internal/httpapi/generated_models_gen.go`                                                      | `fixtures/generated-responses.json` | `generated-fixtures.test.ts`, `httpapi/generated_fixtures_test.go`                                    |
 
 The generators are pinned: `go-jsonschema` as a `tool` directive in
 `agent/go.mod`, `json-schema-to-typescript` and `json-schema-to-zod` as root
@@ -153,6 +154,21 @@ What a schema change can break without the change looking wrong
   `drift`, never `ready`; a summary has `reason` exactly when unavailable)
   are held by `workcopy-fixtures.test.ts` and
   `httpapi/workcopies_fixtures_test.go` with `pairingViolations`
+- `generated.schema.json` (#70) copies `pipelines.schema.json`'s
+  `pipelineRootReason` as `generatedRootReason`; generation fails when they
+  differ. Its pairings (a preview file's `expectedSha256` exactly when a
+  regular disk file exists to hash, `diskText`/`generatedText` together
+  exactly when both sides are text-eligible — an orphaned file carries
+  `diskText` only, a not-regular/blocked/failed file neither — a choice's
+  `expectedSha256` required for discard/delete and optional for keep, a
+  problem's `generator` exactly when `generatorFailed`, a file report's
+  `at` only when `blocked`, an error's `reason` exactly when
+  `rootUnavailable`) are held by `generated-fixtures.test.ts` and
+  `httpapi/generated_fixtures_test.go` with `pairingViolations`. The
+  statuses, reasons and problem kinds copy slice 1's `codegen` words
+  verbatim (`discarded`, `staleChoice`, `invalidChoice`, …); `generatedPath`
+  carries only a minimum length, and `codegen.checkPath` remains the path
+  authority whose refusals surface per file in the report
 - The channel envelope is its own schema because it carries a pipeline id and
   is not a pipeline, and `internal/channel` may not import `internal/pipeline`
   (`agent/CLAUDE.md`)

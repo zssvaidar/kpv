@@ -29,6 +29,7 @@ const generatedPaths = [
   'schema/source.schema.json',
   'schema/parser.schema.json',
   'schema/workcopy.schema.json',
+  'schema/generated.schema.json',
   'packages/schema/src/generated',
   'agent/internal/pipeline/models_gen.go',
   'agent/internal/pipeline/pipeline.schema.json',
@@ -49,6 +50,8 @@ const generatedPaths = [
   'agent/internal/parser/parser.schema.json',
   'agent/internal/httpapi/workcopies_models_gen.go',
   'agent/internal/httpapi/workcopy.schema.json',
+  'agent/internal/httpapi/generated_models_gen.go',
+  'agent/internal/httpapi/generated.schema.json',
   'agent/internal/tsparser/acorn.mjs',
 ];
 

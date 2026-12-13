@@ -9,6 +9,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/channel"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -75,6 +76,11 @@ type guard struct {
 	// restore and discard through (#43). A nil workcopies answers those
 	// routes with the uniform rejection. No route stages.
 	workcopies *workcopy.Store
+	// generatedFiles is what the generated-files preview and resolve
+	// endpoints (#70) show and act through, carrying the codegen
+	// examination behind it. A nil generatedFiles answers those routes
+	// with the uniform rejection.
+	generatedFiles *generated.Store
 }
 
 // wrap returns next behind the checks. Every request, including one that

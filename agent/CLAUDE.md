@@ -7,7 +7,7 @@ package under `internal/` has its own `CLAUDE.md`.
 
 These rules are tests that read the non-test source, so breaking one fails
 `go test ./...` rather than review. `cmd/agent` wires `httpapi`, `catalog`,
-`connections`, `workcopy` and `projectfs` together.
+`connections`, `workcopy`, `generated` and `projectfs` together.
 
 - `internal/httpapi` may not import `os`, `io/fs`, `io/ioutil`,
   `path/filepath`, `embed`, `os/exec` or `internal/pipeline`, and uses only the
@@ -75,6 +75,12 @@ These rules are tests that read the non-test source, so breaking one fails
   `path/filepath`; no lower package imports it, and `internal/httpapi`, which
   holds a `*workcopy.Store`, names no staging method
   (`internal/workcopy/source_test.go`)
+- `internal/generated` (#70) imports `internal/catalog`, `internal/codegen`,
+  `internal/pipeline` and `internal/projectfs` and nothing else in the agent,
+  nor `os` or `path/filepath`; no lower package imports it, and
+  `internal/httpapi`, which holds a `*generated.Store`, imports neither
+  `internal/codegen` nor `internal/pipeline`
+  (`internal/generated/source_test.go`, `internal/httpapi/source_test.go`)
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)

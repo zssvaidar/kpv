@@ -6,7 +6,7 @@
 // it, and `pnpm run generate:check` (which CI runs) regenerates and fails when
 // the committed output differs, which is also what catches a hand-edit.
 //
-// There are nine schemas, and they are separate files because they describe
+// There are ten schemas, and they are separate files because they describe
 // separate things:
 //   - schema/pipeline.schema.json   the pipeline model
 //   - schema/channel.schema.json    the envelope the agent pushes over the
@@ -36,6 +36,10 @@
 //                                   answer (#43): the working copies, a
 //                                   review, an apply or restore report, a
 //                                   snapshot, or an error
+//   - schema/generated.schema.json  what the generated-files preview and
+//                                   resolve endpoints take and answer (#70):
+//                                   the preview, a resolve request and
+//                                   report, or an error
 // Each one generates the same four artifacts: TypeScript types, Zod schemas,
 // the raw schema as a module, and Go structs plus a copy of the schema the Go
 // module can embed.
@@ -193,6 +197,19 @@ const schemas = [
     goFile: 'workcopies_models_gen.go',
     // The review, the requests, the report and the error are definitions the
     // list does not refer to, and a client needs every one of them.
+    unreachableDefinitions: true,
+  },
+  {
+    file: 'generated.schema.json',
+    prefix: 'generated',
+    rootName: 'GeneratedPreview',
+    rootConst: 'generatedPreviewSchema',
+    rawConst: 'generatedJsonSchema',
+    goPackage: 'httpapi',
+    goDir: join('agent', 'internal', 'httpapi'),
+    goFile: 'generated_models_gen.go',
+    // The resolve request, the report and the error are definitions the
+    // preview does not refer to, and a client needs every one of them.
     unreachableDefinitions: true,
   },
 ];
@@ -562,6 +579,32 @@ const assertTheWorkcopyCopiesMatch = (byFile) => {
 };
 
 /**
+ * The generated-files endpoints (#70) say why a root is unavailable in the
+ * open route's words, and the files cannot share a `$ref`; this keeps the
+ * copy the same.
+ */
+const assertTheGeneratedCopiesMatch = (byFile) => {
+  const opened =
+    byFile['pipelines.schema.json']?.$defs?.pipelineRootReason?.enum;
+  const copied =
+    byFile['generated.schema.json']?.$defs?.generatedRootReason?.enum;
+  if (!Array.isArray(opened) || !Array.isArray(copied)) {
+    throw new Error(
+      'the pipelines pipelineRootReason or the generated generatedRootReason is gone, so nothing is holding the copies to the same reasons',
+    );
+  }
+  if (JSON.stringify(opened) !== JSON.stringify(copied)) {
+    throw new Error(
+      [
+        'the generated-files endpoints and the open route disagree about why a root is unavailable:',
+        `  schema/pipelines.schema.json $defs/pipelineRootReason/enum  ${JSON.stringify(opened)}`,
+        `  schema/generated.schema.json $defs/generatedRootReason/enum  ${JSON.stringify(copied)}`,
+      ].join('\n'),
+    );
+  }
+};
+
+/**
  * A parser stage is a pipeline step, so the contract's stage types copy the
  * step type discriminators of the pipeline schema: every definition there
  * whose required `type` is pinned to one value. The files cannot share a
@@ -787,6 +830,7 @@ const main = async () => {
   assertTheSourceCopiesMatch(byFile);
   assertTheParserStageTypesMatch(byFile);
   assertTheWorkcopyCopiesMatch(byFile);
+  assertTheGeneratedCopiesMatch(byFile);
   const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {
