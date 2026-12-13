@@ -1,0 +1,170 @@
+// The case driver (agent/internal/codegen/casetest/CLAUDE.md): a test-
+// written main module in the scratch pipeline directory, outside
+// generated/, that runs the generated broker-free core against a fake
+// consumer and producer. The test writes this file and a go.mod beside it
+// (module kpv.local/casedriver, replacing kpv.local/runtime with
+// ../generated, and kpv.local/user with .. only when the case pipeline
+// has custom code), then runs `go run -C <casedriver> .` with the case's
+// environment, GOPROXY=off and GOWORK=off.
+//
+//	<pipeline directory> <input.json> <report.json>
+//
+// The fake consumer delivers the input records in order, then sends this
+// process SIGTERM; the fake producer acknowledges every produce but those
+// of a record with produceRefused. The report lists what was acknowledged
+// and what was committed. The pipeline directory argument is kept for the
+// protocol's symmetry; custom code is compiled in, so the core never
+// reads it.
+
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"sort"
+	"syscall"
+	"time"
+
+	"kpv.local/runtime/kpv"
+	"kpv.local/runtime/pipeline"
+)
+
+type header struct {
+	Name  string  `json:"name"`
+	Value *string `json:"value"`
+}
+
+type record struct {
+	Topic          string   `json:"topic,omitempty"`
+	Partition      int32    `json:"partition"`
+	Offset         int64    `json:"offset"`
+	Timestamp      int64    `json:"timestamp"`
+	Key            *string  `json:"key"`
+	Value          *string  `json:"value"`
+	Headers        []header `json:"headers"`
+	ProduceRefused bool     `json:"produceRefused,omitempty"`
+}
+
+type input struct {
+	Records []record `json:"records"`
+}
+
+type commit struct {
+	Partition int32 `json:"partition"`
+	Offset    int64 `json:"offset"`
+}
+
+type report struct {
+	Produced []record `json:"produced"`
+	Commits  []commit `json:"commits"`
+}
+
+func decode(text *string) []byte {
+	if text == nil {
+		return nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(*text)
+	if err != nil || decoded == nil {
+		return []byte{}
+	}
+	return decoded
+}
+
+func encode(data []byte) *string {
+	if data == nil {
+		return nil
+	}
+	encoded := base64.StdEncoding.EncodeToString(data)
+	return &encoded
+}
+
+type fakeConsumer struct {
+	records   []record
+	next      int
+	current   *record
+	signalled bool
+	commits   map[int32]int64
+}
+
+func (c *fakeConsumer) Poll(timeout time.Duration) (*kpv.Received, error) {
+	if c.next < len(c.records) {
+		delivered := c.records[c.next]
+		c.next++
+		c.current = &delivered
+		headers := make([]kpv.Header, len(delivered.Headers))
+		for i, h := range delivered.Headers {
+			headers[i] = kpv.Header{Name: h.Name, Value: decode(h.Value)}
+		}
+		return &kpv.Received{
+			Partition: delivered.Partition,
+			Offset:    delivered.Offset,
+			Timestamp: delivered.Timestamp,
+			Key:       decode(delivered.Key),
+			Value:     decode(delivered.Value),
+			Headers:   headers,
+		}, nil
+	}
+	if !c.signalled {
+		c.signalled = true
+		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	}
+	time.Sleep(5 * time.Millisecond)
+	return nil, nil
+}
+
+func (c *fakeConsumer) Commit(partition int32, offset int64) error {
+	c.commits[partition] = offset
+	return nil
+}
+
+func (c *fakeConsumer) Close() error { return nil }
+
+type fakeProducer struct {
+	consumer *fakeConsumer
+	produced []record
+}
+
+func (p *fakeProducer) Send(topic string, key, value []byte, headers []kpv.Header, timestamp int64) error {
+	if p.consumer.current != nil && p.consumer.current.ProduceRefused {
+		return &kpv.KafkaError{Kind: "produceRefused"}
+	}
+	encoded := make([]header, len(headers))
+	for i, h := range headers {
+		encoded[i] = header{Name: h.Name, Value: encode(h.Value)}
+	}
+	p.produced = append(p.produced, record{
+		Topic: topic, Partition: 0, Offset: int64(len(p.produced)), Timestamp: timestamp,
+		Key: encode(key), Value: encode(value), Headers: encoded,
+	})
+	return nil
+}
+
+func (p *fakeProducer) Flush() error { return nil }
+
+func main() {
+	inputPath, reportPath := os.Args[2], os.Args[3]
+	raw, err := os.ReadFile(inputPath)
+	if err != nil {
+		os.Exit(3)
+	}
+	var in input
+	if err := json.Unmarshal(raw, &in); err != nil {
+		os.Exit(3)
+	}
+	consumer := &fakeConsumer{records: in.Records, commits: map[int32]int64{}}
+	producer := &fakeProducer{consumer: consumer, produced: []record{}}
+	code := kpv.Run(pipeline.Config, func(settings *kpv.Settings) (kpv.Consumer, kpv.Producer, error) {
+		return consumer, producer, nil
+	})
+	commits := []commit{}
+	for partition, offset := range consumer.commits {
+		commits = append(commits, commit{Partition: partition, Offset: offset})
+	}
+	sort.Slice(commits, func(i, j int) bool { return commits[i].Partition < commits[j].Partition })
+	body, err := json.Marshal(report{Produced: producer.produced, Commits: commits})
+	if err == nil {
+		_ = os.WriteFile(reportPath, body, 0o644)
+	}
+	os.Exit(code)
+}

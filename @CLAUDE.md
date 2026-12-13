@@ -38,6 +38,9 @@ Areas
 - `agent/internal/codegen/typescript/CLAUDE.md` - the TypeScript runtime
   generator: its templates, the emitted files, how its cases and end-to-end
   test run (#18)
+- `agent/internal/codegen/golang/CLAUDE.md` - the Go runtime generator:
+  its templates, the emitted files, how its cases, driver and end-to-end
+  test run, and the offline build (#19)
 - `agent/internal/codegen/casetest/CLAUDE.md` - the case runner the three
   runtime tests share: adaptation, the driver protocol, the comparison
 - `agent/internal/runtimecontract/CLAUDE.md` - the contract the generated

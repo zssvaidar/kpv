@@ -1,0 +1,170 @@
+// The end-to-end test's Kafka side, run as its own module beside the
+// scratch pipeline (the test writes its go.mod from the generated
+// go.mod/go.sum, renamed):
+//
+//	e2e setup    <bootstrap> <source> <destination> <partitions>
+//	e2e consume  <bootstrap> <destination>
+//	e2e committed <bootstrap> <group> <source>
+
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/twmb/franz-go/pkg/kgo"
+	"github.com/twmb/franz-go/pkg/kmsg"
+)
+
+func fatal(format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	os.Exit(1)
+}
+
+func client(bootstrap string, extra ...kgo.Opt) *kgo.Client {
+	opts := append([]kgo.Opt{kgo.SeedBrokers(bootstrap)}, extra...)
+	client, err := kgo.NewClient(opts...)
+	if err != nil {
+		fatal("client: %v", err)
+	}
+	return client
+}
+
+func setup(bootstrap, source, destination, partitions string) {
+	count, err := strconv.Atoi(partitions)
+	if err != nil {
+		fatal("partitions: %v", err)
+	}
+	cl := client(bootstrap)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req := &kmsg.CreateTopicsRequest{
+		TimeoutMillis: 30000,
+		Topics: []kmsg.CreateTopicsRequestTopic{
+			{Topic: source, NumPartitions: 1, ReplicationFactor: 1},
+			{Topic: destination, NumPartitions: int32(count), ReplicationFactor: 1},
+		},
+	}
+	respAny, err := cl.Request(ctx, req)
+	if err != nil {
+		fatal("create topics: %v", err)
+	}
+	resp := respAny.(*kmsg.CreateTopicsResponse)
+	for _, topic := range resp.Topics {
+		if topic.ErrorCode != 0 {
+			fatal("topic %s: error code %d", topic.Topic, topic.ErrorCode)
+		}
+	}
+	headers := []kgo.RecordHeader{
+		{Key: "trace", Value: []byte("t-1")},
+		{Key: "bin", Value: []byte{0x00, 0xff}},
+	}
+	for _, value := range []map[string]any{
+		{"kind": "refund", "price": 1, "quantity": 1},
+		{"kind": "order", "price": 2.5, "quantity": 4},
+	} {
+		encoded, _ := json.Marshal(value)
+		record := &kgo.Record{
+			Topic: source, Key: []byte("customer-42"), Value: encoded,
+			Headers: headers, Timestamp: time.UnixMilli(1767225600000),
+		}
+		if err := cl.ProduceSync(context.Background(), record).FirstErr(); err != nil {
+			fatal("produce: %v", err)
+		}
+	}
+}
+
+func consume(bootstrap, destination string) {
+	group := "e2e-consume-" + strconv.FormatInt(time.Now().UnixNano(), 10)
+	cl := client(bootstrap,
+		kgo.ConsumerGroup(group),
+		kgo.ConsumeTopics(destination),
+		kgo.ConsumeResetOffset(kgo.NewOffset().AtStart()),
+	)
+	defer cl.Close()
+	deadline := time.Now().Add(90 * time.Second)
+	for time.Now().Before(deadline) {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		fetches := cl.PollRecords(ctx, 0)
+		cancel()
+		records := fetches.Records()
+		if len(records) == 0 {
+			continue
+		}
+		record := records[0]
+		var value any
+		if err := json.Unmarshal(record.Value, &value); err != nil {
+			fatal("value: %v", err)
+		}
+		headerPairs := [][]string{}
+		for _, h := range record.Headers {
+			headerPairs = append(headerPairs, []string{h.Key, base64.StdEncoding.EncodeToString(h.Value)})
+		}
+		out := map[string]any{
+			"key":       base64.StdEncoding.EncodeToString(record.Key),
+			"value":     value,
+			"headers":   headerPairs,
+			"partition": record.Partition,
+			"timestamp": record.Timestamp.UnixMilli(),
+		}
+		encoded, _ := json.Marshal(out)
+		fmt.Println(string(encoded))
+		// A second record would be the filtered one leaking through.
+		ctx2, cancel2 := context.WithTimeout(context.Background(), 3*time.Second)
+		extra := cl.PollRecords(ctx2, 0)
+		cancel2()
+		if len(extra.Records()) > 0 {
+			fatal("a second record reached the destination")
+		}
+		return
+	}
+	fatal("nothing reached the destination")
+}
+
+func committed(bootstrap, group, source string) {
+	cl := client(bootstrap)
+	defer cl.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req := &kmsg.OffsetFetchRequest{
+		Version: 7,
+		Group:   group,
+		Topics: []kmsg.OffsetFetchRequestTopic{
+			{Topic: source, Partitions: []int32{0}},
+		},
+	}
+	respAny, err := cl.Request(ctx, req)
+	if err != nil {
+		fatal("offset fetch: %v", err)
+	}
+	resp := respAny.(*kmsg.OffsetFetchResponse)
+	if resp.ErrorCode != 0 {
+		fatal("offset fetch error code %d", resp.ErrorCode)
+	}
+	for _, topic := range resp.Topics {
+		for _, partition := range topic.Partitions {
+			fmt.Println(partition.Offset)
+			return
+		}
+	}
+	fatal("no committed offset for %s", source)
+}
+
+func main() {
+	switch os.Args[1] {
+	case "setup":
+		setup(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
+	case "consume":
+		consume(os.Args[2], os.Args[3])
+	case "committed":
+		committed(os.Args[2], os.Args[3], os.Args[4])
+	default:
+		fatal("unknown command %s", os.Args[1])
+	}
+}

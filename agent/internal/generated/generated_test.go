@@ -11,10 +11,12 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
+	codegengolang "github.com/zssvaidar/kpv/agent/internal/codegen/golang"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
@@ -98,7 +100,7 @@ func TestNewRefusesBadWiring(t *testing.T) {
 		t.Fatalf("the Python pair alone: store %v, err %v", store, err)
 	}
 	// A second language with its own generator is the wiring #18 and #19
-	// will add; it is accepted beside the first.
+	// added beside Python's; it is accepted beside the first.
 	if _, err := New(pipelines, guard, []LanguageGenerator{
 		python,
 		{Language: pipeline.LanguageTypescript, Generator: generator()},
@@ -108,10 +110,10 @@ func TestNewRefusesBadWiring(t *testing.T) {
 }
 
 // TestTypeScriptPipelineSelectsTheRealGenerator is the selection #18 adds:
-// with the pairs cmd/agent wires — the real Python and TypeScript
-// generators — a TypeScript pipeline's preview runs against the real
-// TypeScript output instead of answering unavailable, while a Go pipeline
-// (no pair yet, #19) still answers unavailable.
+// with the real Python and TypeScript generators wired — a TypeScript
+// pipeline's preview runs against the real TypeScript output instead of
+// answering unavailable, while a Go pipeline (no pair wired in this
+// store) still answers unavailable.
 func TestTypeScriptPipelineSelectsTheRealGenerator(t *testing.T) {
 	t.Parallel()
 	base, err := filepath.EvalSymlinks(t.TempDir())
@@ -225,6 +227,99 @@ func TestTypeScriptPipelineSelectsTheRealGenerator(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := store.Preview(context.Background(), catalog.Location{Root: root, Directory: "gopipe"}); KindOf(err) != KindUnavailable {
-		t.Errorf("a Go preview: kind %s (%v), want unavailable until #19", KindOf(err), err)
+		t.Errorf("a Go preview: kind %s (%v), want unavailable with no Go pair wired", KindOf(err), err)
+	}
+}
+
+// TestGoPipelineNoLongerAnswersUnavailable is #19's wiring at the service
+// level, with the real Python and Go generators wired: a Go pipeline
+// previews and resolves through its generator, a Python one still does,
+// and a TypeScript one (no pair wired in this store) still answers
+// unavailable.
+func TestGoPipelineNoLongerAnswersUnavailable(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	root := filepath.Join(home, "code")
+	writePipeline := func(directory, language string) {
+		t.Helper()
+		document := []byte(`{"id": "` + directory + `", "language": "` + language + `",
+			"source": {"id": "in", "type": "kafkaSource", "topic": "orders"},
+			"destination": {"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
+			"runtimeConfiguration": {"networkMode": "docker"}}`)
+		yaml, err := pipeline.JSONToYAML(document)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(root, directory)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "pipeline.yaml"), yaml, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePipeline("orders-go", "go")
+	writePipeline("orders-python", "python")
+	writePipeline("orders-typescript", "typescript")
+
+	guard, err := projectfs.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+	browser, err := projectfs.NewBrowser(guard, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = browser.Close() })
+	roots, err := projectfs.OpenRoots(browser, filepath.Join(base, "config", "kpv", "roots.json"), discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roots.Authorize(root); err != nil {
+		t.Fatal(err)
+	}
+	pipelines, err := catalog.New(roots, guard, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := New(pipelines, guard, []LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
+	}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, directory := range []string{"orders-go", "orders-python"} {
+		location := catalog.Location{Root: root, Directory: directory}
+		preview, err := store.Preview(context.Background(), location)
+		if err != nil {
+			t.Fatalf("%s preview: %v", directory, err)
+		}
+		if len(preview.Files) != 0 {
+			t.Errorf("%s preview on a fresh tree conflicts: %+v", directory, preview.Files)
+		}
+		report, err := store.Resolve(context.Background(), location, preview.PipelineSHA256, nil)
+		if err != nil {
+			t.Fatalf("%s resolve: %v", directory, err)
+		}
+		if report.Problem != nil || !report.ManifestWritten {
+			t.Errorf("%s resolve: %+v", directory, report)
+		}
+	}
+	generatedMod, err := os.ReadFile(filepath.Join(root, "orders-go", "generated", "go.mod"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(generatedMod), "module kpv.local/runtime") {
+		t.Errorf("the Go resolve wrote go.mod %q", generatedMod)
+	}
+	if _, err := store.Preview(context.Background(), catalog.Location{Root: root, Directory: "orders-typescript"}); KindOf(err) != KindUnavailable {
+		t.Errorf("a TypeScript pipeline: err %v, want unavailable with no TypeScript pair wired", err)
 	}
 }
