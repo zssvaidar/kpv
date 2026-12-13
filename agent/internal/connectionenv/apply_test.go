@@ -147,6 +147,78 @@ func TestABlockWithNoConnectionAndNoBootstrapVariableStops(t *testing.T) {
 	}
 }
 
+// Removing the connection a previous deploy wrote the tool block from, with
+// nothing set by hand in its place, stops before writing: that block's own
+// bootstrap entry is one this write removes again, so it is no bootstrap
+// variable to count, and the failed apply leaves the .env exactly as it was.
+func TestRemovingAConnectionWithNoHandSetBootstrapStopsAndLeavesTheEnvUnchanged(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, plaintext("in-cluster"))
+	p.create(t, plaintext("out-cluster", "out-1:9092"))
+	if _, err := p.apply(t, Plan{
+		Source:      Block{ID: "orders", Connection: "in-cluster"},
+		Destination: Block{ID: "billing", Connection: "out-cluster"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	before := p.envText(t)
+	if !strings.Contains(before, sourceNames(t).bootstrapServers) {
+		t.Fatalf("the first deploy wrote no source bootstrap variable:\n%s", before)
+	}
+	_, err := p.apply(t, Plan{
+		Source:      Block{ID: "orders"},
+		Destination: Block{ID: "billing", Connection: "out-cluster"},
+	})
+	own := ownError(t, err)
+	if own.Kind != KindBootstrapMissing {
+		t.Fatalf("kind %q: %v", own.Kind, own)
+	}
+	if own.BlockID != "orders" || own.Variable != sourceNames(t).bootstrapServers {
+		t.Errorf("the refusal names block %q variable %q", own.BlockID, own.Variable)
+	}
+	if !mentions(own.Error(), "orders", sourceNames(t).bootstrapServers) {
+		t.Errorf("the message names neither the block nor the variable: %s", own)
+	}
+	if p.envText(t) != before {
+		t.Errorf("the failed apply changed the .env:\n%s", p.envText(t))
+	}
+}
+
+// A hand-set bootstrap line with an empty value is no bootstrap variable,
+// even when a previous deploy's tool block still holds one for the side:
+// the empty line is the one that survives the write, and an empty variable
+// cannot connect.
+func TestAnEmptyHandSetBootstrapDoesNotStandInWhenAConnectionIsRemoved(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, plaintext("in-cluster"))
+	p.create(t, plaintext("out-cluster", "out-1:9092"))
+	if _, err := p.apply(t, Plan{
+		Source:      Block{ID: "orders", Connection: "in-cluster"},
+		Destination: Block{ID: "billing", Connection: "out-cluster"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	source := sourceNames(t)
+	p.writeEnvFile(t, source.bootstrapServers+"=\n"+p.envText(t))
+	before := p.envText(t)
+	_, err := p.apply(t, Plan{
+		Source:      Block{ID: "orders"},
+		Destination: Block{ID: "billing", Connection: "out-cluster"},
+	})
+	own := ownError(t, err)
+	if own.Kind != KindBootstrapMissing {
+		t.Fatalf("kind %q: %v", own.Kind, own)
+	}
+	if own.BlockID != "orders" || own.Variable != source.bootstrapServers {
+		t.Errorf("the refusal names block %q variable %q", own.BlockID, own.Variable)
+	}
+	if p.envText(t) != before {
+		t.Errorf("the failed apply changed the .env:\n%s", p.envText(t))
+	}
+}
+
 // A connection the store does not have stops the mapping with nothing
 // written for either side, and no hand-set value in its place.
 func TestAConnectionTheStoreDoesNotHaveStopsAndWritesNothing(t *testing.T) {
@@ -297,6 +369,32 @@ func TestAPipelineMayNotReserveATableName(t *testing.T) {
 	}
 }
 
+// The same pipeline refusal for a block naming no connection: the message
+// says the pipeline lists the name, not that the block names a connection.
+func TestAPipelineMayNotReserveATableNameForABlockWithNoConnection(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, plaintext("out-cluster"))
+	_, err := p.apply(t, Plan{
+		Source:                   Block{ID: "orders"},
+		Destination:              Block{ID: "billing", Connection: "out-cluster"},
+		EnvironmentVariableNames: []string{sourceNames(t).bootstrapServers},
+	})
+	own := ownError(t, err)
+	if own.Kind != KindReservedName || own.Variable != sourceNames(t).bootstrapServers {
+		t.Fatalf("kind %q variable %q", own.Kind, own.Variable)
+	}
+	if !mentions(own.Error(), sourceNames(t).bootstrapServers, "orders") {
+		t.Errorf("the message does not name the variable and the block: %s", own)
+	}
+	if strings.Contains(own.Error(), "names a connection") {
+		t.Errorf("the message says the block names a connection it does not name: %s", own)
+	}
+	if p.envText(t) != "" {
+		t.Errorf("something was written:\n%s", p.envText(t))
+	}
+}
+
 // Every byte of a value survives the write and the read: the quoting is
 // #23's, and this holds it for the characters that could end a line, open a
 // comment or be expanded.
@@ -404,6 +502,13 @@ func TestAValueTheMappingWillNotWriteIsRefusedByItsVariable(t *testing.T) {
 		record   connections.Connection
 		variable string
 	}{
+		{
+			what: "no bootstrap servers at all",
+			record: connections.Connection{
+				SecurityProtocol: connections.ProtocolPlaintext,
+			},
+			variable: source.bootstrapServers,
+		},
 		{
 			what: "a password carrying a line feed",
 			record: connections.Connection{

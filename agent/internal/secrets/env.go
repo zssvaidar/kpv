@@ -42,6 +42,11 @@ type Entry struct {
 	Value Secret
 	// Line is the entry's 1-based line number.
 	Line int
+	// InBlock is true when the entry sits inside the kpv marker block, and
+	// false when it is a user line outside it. A merged write rewrites the
+	// block and keeps every outside line, so it says which side of a write
+	// an entry survives.
+	InBlock bool
 }
 
 // envLine is what one line of a .env says.
@@ -216,7 +221,9 @@ func analyzeEnv(lines []line, found block) envAnalysis {
 			continue
 		}
 		if parsed.entry {
-			analysis.entries = append(analysis.entries, Entry{Key: parsed.key, Value: NewSecret(parsed.value), Line: index + 1})
+			analysis.entries = append(analysis.entries, Entry{
+				Key: parsed.key, Value: NewSecret(parsed.value), Line: index + 1, InBlock: !outside,
+			})
 		}
 		if outside {
 			if _, seen := analysis.user[parsed.key]; !seen {

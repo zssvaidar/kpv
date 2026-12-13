@@ -73,8 +73,16 @@ func (e *Error) Error() string {
 		out.WriteString("block " + e.BlockID + " names no connection and " + e.Variable +
 			" is not set in " + secrets.EnvFile)
 	case KindReservedName:
-		out.WriteString(e.Variable + " is reserved for this mapping and is set elsewhere while block " +
-			e.BlockID + " names a connection; it was not overwritten")
+		if e.Connection == "" {
+			// The pipeline reserved the name for a block naming no
+			// connection, so the message lists it there rather than
+			// saying the block names a connection.
+			out.WriteString(e.Variable + " is reserved for this mapping and block " +
+				e.BlockID + " lists it in runtimeConfiguration.environmentVariableNames; it was not resolved")
+		} else {
+			out.WriteString(e.Variable + " is reserved for this mapping and is set elsewhere while block " +
+				e.BlockID + " names a connection; it was not overwritten")
+		}
 	case KindInvalidValue:
 		out.WriteString(e.Variable + " cannot be written for block " + e.BlockID + ": " + e.Reason)
 	case KindUnknownSide:

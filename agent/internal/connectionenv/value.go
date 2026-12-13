@@ -42,6 +42,12 @@ func base64Secret(secret secrets.Secret) secrets.Secret {
 	return secrets.NewSecret(base64Text(secret.Reveal()))
 }
 
+// secretIsEmpty reports whether a value holds nothing, without the caller
+// taking the value apart itself.
+func secretIsEmpty(secret secrets.Secret) bool {
+	return secret.Reveal() == ""
+}
+
 // base64Text is the same encoding for a PEM field that is not a credential.
 func base64Text(text string) string {
 	return base64.StdEncoding.EncodeToString([]byte(text))

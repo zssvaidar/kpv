@@ -59,26 +59,29 @@ func Variables(side runtimecontract.Side, connection connections.Connection) (ma
 	}
 
 	// KPV_<SIDE>_BOOTSTRAP_SERVERS: every entry exactly, joined by a comma.
-	if len(connection.BootstrapServers) > 0 {
-		if len(connection.BootstrapServers) > maxBootstrapServers {
-			return nil, refuse(names.bootstrapServers, "the connection names more bootstrap servers than the schema allows")
-		}
-		seen := map[string]bool{}
-		for _, server := range connection.BootstrapServers {
-			if problem := oneVariableValue(server); problem != "" {
-				return nil, refuse(names.bootstrapServers, problem)
-			}
-			if !bootstrapServer.MatchString(server) {
-				return nil, refuse(names.bootstrapServers, "one bootstrap server is not the host:port the schema allows")
-			}
-			lower := strings.ToLower(server)
-			if seen[lower] {
-				return nil, refuse(names.bootstrapServers, "one bootstrap server is named twice")
-			}
-			seen[lower] = true
-		}
-		add(names.bootstrapServers, strings.Join(connection.BootstrapServers, ","))
+	// The schema requires at least one (minItems 1), so a record with none
+	// is refused here rather than written as no variable at all.
+	if len(connection.BootstrapServers) == 0 {
+		return nil, refuse(names.bootstrapServers, "the connection names no bootstrap servers and the schema requires at least one")
 	}
+	if len(connection.BootstrapServers) > maxBootstrapServers {
+		return nil, refuse(names.bootstrapServers, "the connection names more bootstrap servers than the schema allows")
+	}
+	seen := map[string]bool{}
+	for _, server := range connection.BootstrapServers {
+		if problem := oneVariableValue(server); problem != "" {
+			return nil, refuse(names.bootstrapServers, problem)
+		}
+		if !bootstrapServer.MatchString(server) {
+			return nil, refuse(names.bootstrapServers, "one bootstrap server is not the host:port the schema allows")
+		}
+		lower := strings.ToLower(server)
+		if seen[lower] {
+			return nil, refuse(names.bootstrapServers, "one bootstrap server is named twice")
+		}
+		seen[lower] = true
+	}
+	add(names.bootstrapServers, strings.Join(connection.BootstrapServers, ","))
 
 	// KPV_<SIDE>_SECURITY_PROTOCOL: absent means PLAINTEXT, so an unset
 	// protocol is no variable.

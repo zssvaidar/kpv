@@ -64,9 +64,10 @@ The same rule covers a value the connection schema would refuse, so a stored
 record that was never valid, or was hand-edited into the store file, is
 refused here rather than written and found by a runtime at startup: an empty
 value, a protocol or mechanism outside its enum, a SASL field under a
-protocol without SASL or a TLS field under one without TLS, a bootstrap entry
-that is not `host:port`, one named twice, more than the schema allows, a
-username, password or PEM longer than the schema allows, and a client
+protocol without SASL or a TLS field under one without TLS, no bootstrap
+servers at all, a bootstrap entry that is not `host:port`, one named twice,
+more than the schema allows, a username, password or PEM longer than the
+schema allows, and a client
 certificate without its key or a key without its certificate (the absent one
 is named). `TestAValueTheMappingWillNotWriteIsRefusedByItsVariable` is that
 one table.
@@ -87,10 +88,17 @@ remove never touches a line outside the marker block, so user entries stay.
 - a block with no `connection` gets no tool-written variables for its side,
   and the `.env` entries a user put there by hand under those names are kept
   and used
-- a block with no `connection` and no bootstrap variable for its side in the
-  `.env` is `KindBootstrapMissing`, naming the block and the variable, before
-  anything is written: a deploy stops there rather than building a container
-  that cannot connect
+- a block with no `connection` and no bootstrap variable for its side that
+  survives the write is `KindBootstrapMissing`, naming the block and the
+  variable, before anything is written: a deploy stops there rather than
+  building a container that cannot connect. Surviving means a user line
+  outside the marker block holding a value (`Entry.InBlock` is #23's record
+  of which side an entry sits on, and a merged write never touches an
+  outside line, so no read-back after the write is needed). The bootstrap
+  entry a previous deploy wrote inside the block does not count -- this
+  write removes it with the rest of that side's names, so counting it would
+  let removing a `connection` succeed with no bootstrap variable left -- and
+  a hand-set line with an empty value is no variable either
 - a `connection` no stored record has is `KindConnectionNotFound`, naming the
   block and the connection, with nothing written for either side. No
   hand-set value stands in for a connection that was named
@@ -102,7 +110,7 @@ remove never touches a line outside the marker block, so user entries stay.
 
 A user line outside the marker block on one of a connected side's names is
 `KindReservedName`, and the user's line is never changed. It is found in two
-ways, because #23's `Env` does not say which entries are inside the block:
+ways:
 
 - a name the mapping sets: the write itself refuses it
   (`secrets.KindSetOutsideBlock`), so nothing is written at all
@@ -130,7 +138,9 @@ real records in a `connections.Store`, a real pipeline directory inside a
 real `projectfs` root, the merged `.env` write actually performed, and the
 file's own bytes asserted. Each side on its own connection, both on one, a
 side with no `connection` keeping a hand-set value, a dangling name refusing
-before anything is written, switching and removing a connection, the
+before anything is written, switching and removing a connection (including
+removing it with nothing hand-set -- and with only an empty hand-set line --
+in its place, which refuses and leaves the file unchanged), the
 reserved-name collision, a value with `$`, `#`, `=`, quotes, spaces or a
 backslash surviving into the line, and the fail-closed refusal of a stored
 password holding a line feed are all held there, not below it.
@@ -138,9 +148,10 @@ password holding a line feed are all held there, not below it.
 What stays at unit level, and why: the rest of the fail-closed table
 (`Variables` directly), because the connection store refuses those records on
 the way in -- an empty value, a protocol or mechanism outside its enum, a
-SASL field under `PLAINTEXT`, a bootstrap entry that is not `host:port` or
-named twice, an over-long value, a half of a client certificate pair -- so a
-caller cannot reach them through the store. A fake store (`oneConnection`)
+SASL field under `PLAINTEXT`, no bootstrap servers, a bootstrap entry that
+is not `host:port` or named twice, an over-long value, a half of a client
+certificate pair -- so a caller cannot reach them through the store. A fake
+store (`oneConnection`)
 stands in for exactly that: a record the real store would never hold, which
 the mapping must still refuse rather than trust.
 

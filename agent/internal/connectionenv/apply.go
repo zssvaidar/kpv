@@ -77,11 +77,13 @@ type side struct {
 // user entries are left alone.
 //
 // It writes nothing and answers an *Error when a block names a connection
-// the store does not have, when a block names none and the .env has no
-// bootstrap variable for its side, when a value cannot be put in one
-// variable, or when the pipeline reserves one of the names. Deploy stops on
-// any of those before it builds anything. A refusal names the variable, the
-// block and the connection, never a value.
+// the store does not have, when a block names none and no bootstrap variable
+// for its side survives the write (a hand-set line outside the marker block
+// with a value: the entry a previous deploy wrote inside the block is one
+// this write removes, and an empty hand-set value is none), when a value
+// cannot be put in one variable, or when the pipeline reserves one of the
+// names. Deploy stops on any of those before it builds anything. A refusal
+// names the variable, the block and the connection, never a value.
 func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (secrets.Report, error) {
 	sides, err := m.resolve(plan)
 	if err != nil {
@@ -95,14 +97,15 @@ func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (sec
 	if err != nil {
 		return secrets.Report{}, &Error{Kind: KindEnvRefused, Problems: problemsOf(err), cause: err}
 	}
-	present := map[string]bool{}
-	for _, entry := range env.Entries {
-		present[entry.Key] = true
-	}
 	for _, s := range sides {
 		// A side with no connection keeps whatever the user set by hand, and
-		// needs at least the bootstrap variable to start at all.
-		if s.block.Connection == "" && !present[s.names.bootstrapServers] {
+		// needs at least the bootstrap variable to start at all. Judged on
+		// what survives this write: a user line outside the marker block,
+		// which the merged write never touches. The entry a previous deploy
+		// wrote inside the block does not count, because this write removes
+		// it with the rest of that side's names; counting it would let
+		// removing a connection succeed with no bootstrap variable left.
+		if s.block.Connection == "" && !handSet(env, s.names.bootstrapServers) {
 			return secrets.Report{}, &Error{
 				Kind: KindBootstrapMissing, BlockID: s.block.ID, Variable: s.names.bootstrapServers,
 			}
@@ -127,6 +130,22 @@ func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (sec
 		return report, err
 	}
 	return report, nil
+}
+
+// handSet reports whether key has a hand-set value that survives a merged
+// write: a user line outside the marker block holding a value. Entries
+// inside the block are the tool's own and this write rewrites that block, so
+// they say nothing about what is left afterwards. An empty value is no
+// value, and with several user lines the last is the one a reader uses, as
+// the secrets package warns for a duplicated key.
+func handSet(env secrets.Env, key string) bool {
+	present := false
+	for _, entry := range env.Entries {
+		if entry.Key == key && !entry.InBlock {
+			present = !secretIsEmpty(entry.Value)
+		}
+	}
+	return present
 }
 
 // resolve turns each block into its side's variables. A name the store does
@@ -222,9 +241,8 @@ func (m *Mapping) writeRefusal(sides []side, err error) error {
 // userLineOnARemovedName finds the other half of the reserved-name rule: one
 // of a connected side's names that the mapping did not set, and so listed to
 // remove, but that the .env still holds after the write. The block now holds
-// exactly what was set, so such an entry is a user line outside it. #23's
-// Env does not say which entries are inside the block, which is why this is
-// read after the write rather than before it; nothing of the user's was
+// exactly what was set, so such an entry is a user line outside it, and it is
+// read back after the write to find it there; nothing of the user's was
 // changed either way, because a remove never touches a user line.
 func (m *Mapping) userLineOnARemovedName(pipelineDir string, sides []side) error {
 	var connected []side
