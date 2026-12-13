@@ -58,3 +58,37 @@ func TestRedactReplacesEveryResolvedCredentialValue(t *testing.T) {
 		t.Errorf("Redact replaced values no connection resolved:\n%s", redacted)
 	}
 }
+
+// A credential prefix at the very end of the text — what a truncated
+// capture leaves when a value straddles the cut (B1, deploy's retained
+// stderr) — is stripped even though no whole value remains to match:
+// single-line (the password's first 10 bytes) and multi-line (the
+// first half of a PEM text) alike. A prefix in the middle of the text
+// is not at a cut and stays.
+func TestRedactStripsTrailingCredentialPrefixes(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, saslSSL(t, "src-conn", knownPassword))
+	p.create(t, plaintext("dst-conn", "broker-2:9092"))
+	plan := Plan{
+		Source:      Block{ID: "in", Connection: "src-conn"},
+		Destination: Block{ID: "out", Connection: "dst-conn"},
+	}
+	if _, err := p.apply(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	material := testPEMs(t)
+
+	passwordPrefix := "padding\n" + knownPassword[:10]
+	if got := p.mapping.Redact(plan, passwordPrefix); got != "padding\n" {
+		t.Errorf("a trailing password prefix survived: got %q, want the padding alone", got)
+	}
+	pemFragment := "start\n" + material.certificate[:len(material.certificate)/2]
+	if got := p.mapping.Redact(plan, pemFragment); got != "start\n" {
+		t.Errorf("a trailing PEM fragment survived: got %q, want the lead-in alone", got[:min(len(got), 120)])
+	}
+	middle := knownPassword[:10] + "-not-at-the-end\nplain tail"
+	if got := p.mapping.Redact(plan, middle); !strings.Contains(got, knownPassword[:10]) {
+		t.Errorf("Redact stripped a mid-text prefix that no cut left there: %q", got)
+	}
+}

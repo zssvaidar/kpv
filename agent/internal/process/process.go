@@ -154,7 +154,19 @@ var (
 // variables from the agent's environment. Whatever the outcome, every process
 // left in the child's process group is killed before Run returns. Run is safe
 // to call concurrently.
+//
+// Run refuses the two template entries (DockerComposeUp and
+// DockerComposeDown, programs.go): their argument lists hold the
+// {project} slot, which only RunCompose may fill — RunCompose validates
+// the project and substitutes the slot before running, where executing
+// one here would pass the literal slot to the child. The refusal is
+// invalidProgram, before anything starts.
 func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
+	for _, arg := range program.args {
+		if arg == projectSlot {
+			return Output{}, &Error{Kind: KindInvalidProgram, Program: program.executable}
+		}
+	}
 	out, err := execute(ctx, program, program.args, "/", stdin)
 	if err != nil {
 		return Output{}, err

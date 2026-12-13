@@ -126,15 +126,25 @@ argument exists anywhere on this path.
   `processKind: outputTooLarge`, and the stdout captured so far is
   discarded by the cap (the retained stderr still reports). Stderr is
   `process.MaxStderr` — the **first 64 KiB retained**, the rest read
-  and dropped inside `process`, never blocking the child. A failure
-  whose text lies past those bounds is not in the report.
+  and dropped inside `process`, never blocking the child; when it was
+  truncated, the retained text's trailing partial line is dropped
+  before redaction (see Redaction). A failure whose text lies past
+  those bounds is not in the report.
 - **Redaction.** Deploy collects no credential itself: after a
   successful env step it runs the up/cleanup output through
   `connectionenv.Mapping.Redact(plan, …)`, which replaces every
   resolved credential value (SASL username and password, each TLS
   variable's base64 value, and the PEM and client-key texts behind
   them, longest first) with `[redacted]` before the output is returned
-  or logged — output is never logged at all. A hand-set user value is
+  or logged — output is never logged at all. The retained-stderr cut
+  is the one place a whole value can be missing: a value straddling
+  byte 64 KiB leaves its leading bytes at the end of the retained
+  text, which whole-value replacement cannot match — so when the
+  stderr was truncated, deploy drops its trailing partial line before
+  redacting, and `Redact` additionally strips any trailing fragment
+  that is a prefix of a resolved value (a multi-line value cut
+  mid-text), so no credential value or prefix of one reaches the
+  report on either the up or the cleanup path. A hand-set user value is
   not one the mapping resolved and is not redacted. Deploy never runs
   `docker compose config`, which would expand the environment into
   output.
@@ -167,13 +177,19 @@ Feature first, through the real surfaces:
   failure's report and cleanup down, missing docker by PATH (tree
   snapshot unchanged, no `.env`), env refusal, conflicts (env stands,
   no up), credential redaction asserted in the report and the captured
-  log, cancel mid-up with cleanup recorded, unavailable language, and
-  `New`'s wiring refusals. `internal/process/compose_test.go` holds
-  the slot and directory validation at `process`'s own surface (a
-  planted `../x`, leading-dash, uppercase and over-length project and
-  a missing/file directory are refused before the fake docker records
-  anything); `internal/connectionenv/redact_test.go` holds every
-  redacted form against the `.env` the mapping itself wrote.
+  log, a credential straddling the retained-stderr cut asserted absent
+  (whole value and 10-byte prefix) from the report and log on both the
+  up and the cleanup-down paths, a cleanup down that itself fails
+  asserted against the up's unmasked problem, cancel mid-up with
+  cleanup recorded, unavailable language, and `New`'s wiring refusals.
+  `internal/process/compose_test.go` holds the slot and directory
+  validation at `process`'s own surface (a planted `../x`,
+  leading-dash, uppercase and over-length project and a missing/file
+  directory are refused before the fake docker records anything, and
+  `Run` refuses the two template entries outright);
+  `internal/connectionenv/redact_test.go` holds every redacted form
+  against the `.env` the mapping itself wrote, trailing prefixes
+  included.
 - `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it
   unset): real build+up of a fixture service (no Kafka), a deliberate
   build failure (`RUN echo planted-build-boom && exit 1`) reporting
@@ -198,7 +214,10 @@ Feature first, through the real surfaces:
   filter+transform+custom code, asserted keyed with its produced and
   added headers, the transformed and enriched value, its murmur2
   partition (1 for `order-1` over 3 partitions, #89's vector), and its
-  offset committed under the default consumer group `kpv-orders`. A
+  offset committed under the default consumer group `kpv-orders` —
+  expected relative to the partition's log-end offset read before
+  producing (before+1), so the test re-runs against a reused broker
+  whose topic and group already hold an earlier run's record. A
   hand-set `.env` line holding a value with `$`, `#`, `=`, quotes and
   spaces is asserted byte-for-byte from inside the deployed container
   (compared, never printed). Then compose down, clean. Checked

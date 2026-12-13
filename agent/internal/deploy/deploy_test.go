@@ -11,7 +11,6 @@
 package deploy
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -30,6 +29,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // fixtureRuntime emits one plain file, so a hand edit of it is a
@@ -62,7 +62,7 @@ type deployTree struct {
 	store      *connections.Store
 	mapping    *connectionenv.Mapping
 	deploy     *Store
-	logs       *bytes.Buffer
+	logs       *sourcetest.LockedBuffer
 }
 
 func newDeployTree(t *testing.T, dockerfile string) *deployTree {
@@ -76,7 +76,7 @@ func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTr
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree := &deployTree{home: filepath.Join(base, "home"), logs: &bytes.Buffer{}}
+	tree := &deployTree{home: filepath.Join(base, "home"), logs: &sourcetest.LockedBuffer{}}
 	tree.root = filepath.Join(tree.home, "code")
 	tree.pipe = filepath.Join(tree.root, "orders")
 	if err := os.MkdirAll(tree.pipe, 0o755); err != nil {
@@ -195,7 +195,10 @@ func (tree *deployTree) project() string {
 // script's own cat/sleep). The stand-in records every call's argv to
 // $HOME/docker-calls, answers the prereq probes, and behaves by the mode
 // in $HOME/fake-mode: ok (default), fail, echoenv (cat the .env it runs
-// beside), sleep (30s), faildown.
+// beside), sleep (30s), faildown (down fails), faildownup (up and down
+// both fail), straddle (up writes MaxStderr-10 padding bytes and then
+// $HOME/straddle-canary to stderr, then fails), straddledown (up fails
+// plainly and down does the straddle).
 func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
@@ -210,12 +213,14 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"  *) echo \"unexpected docker argv: $*\" >&2; exit 9;;\n" +
 		"esac\n" +
 		"if [ \"$up\" = 1 ]; then\n" +
-		"  if [ \"$mode\" = fail ]; then echo 'build failed: planted-boom' >&2; exit 1; fi\n" +
+		"  if [ \"$mode\" = fail ] || [ \"$mode\" = faildownup ] || [ \"$mode\" = straddledown ]; then echo 'build failed: planted-boom' >&2; exit 1; fi\n" +
+		"  if [ \"$mode\" = straddle ]; then head -c 65526 /dev/zero | tr '\\0' 'x' >&2; cat \"$HOME/straddle-canary\" >&2; exit 1; fi\n" +
 		"  if [ \"$mode\" = echoenv ]; then cat .env; fi\n" +
 		"  if [ \"$mode\" = sleep ]; then sleep 30; fi\n" +
 		"  echo fake-up-ok; exit 0\n" +
 		"fi\n" +
-		"if [ \"$mode\" = faildown ]; then echo 'down failed: planted-down-boom' >&2; exit 1; fi\n" +
+		"if [ \"$mode\" = faildown ] || [ \"$mode\" = faildownup ]; then echo 'down failed: planted-down-boom' >&2; exit 1; fi\n" +
+		"if [ \"$mode\" = straddledown ]; then head -c 65526 /dev/zero | tr '\\0' 'x' >&2; cat \"$HOME/straddle-canary\" >&2; exit 1; fi\n" +
 		"echo fake-down-ok; exit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -260,35 +265,8 @@ func stepOf(t *testing.T, report *Report, name StepName) Step {
 	return Step{}
 }
 
-// snapshotTree is every file under dir by path relative to dir, with its
-// bytes: the tree-equality the missing/prerequisite cases are held to.
-func snapshotTree(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		rel, err := filepath.Rel(dir, path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[rel] = string(data)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
+// sameSnapshot compares two sourcetest.Snapshot trees: the
+// tree-equality the missing/prerequisite cases are held to.
 func sameSnapshot(t *testing.T, what string, before, after map[string]string) {
 	t.Helper()
 	if len(before) != len(after) {
@@ -410,7 +388,7 @@ func TestDeployWithNoDockerAnswersPrerequisitesAndWritesNothing(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
 	tree.plaintextConnections(t)
 	tree.writePipeline(t, "src-conn", "dst-conn")
-	before := snapshotTree(t, tree.pipe)
+	before := sourcetest.Snapshot(t, tree.pipe)
 
 	report, err := tree.deploy.Deploy(context.Background(), tree.location())
 	if report != nil {
@@ -425,7 +403,7 @@ func TestDeployWithNoDockerAnswersPrerequisitesAndWritesNothing(t *testing.T) {
 		fault.Sentences[1] != "Compose is not installed, because Docker is not installed." {
 		t.Errorf("sentences are %q, want Docker's then Compose's", fault.Sentences)
 	}
-	sameSnapshot(t, "a prerequisites refusal", before, snapshotTree(t, tree.pipe))
+	sameSnapshot(t, "a prerequisites refusal", before, sourcetest.Snapshot(t, tree.pipe))
 	if _, err := os.Lstat(filepath.Join(tree.pipe, ".env")); !os.IsNotExist(err) {
 		t.Error("a prerequisites refusal wrote a .env")
 	}
@@ -540,6 +518,137 @@ func TestDeployRedactsCredentialsFromCapturedOutput(t *testing.T) {
 	}
 }
 
+// writeStraddleCanary plants the credential the fake's straddle modes
+// write to stderr just past the retained-stderr cut, with no trailing
+// newline: the file the fake cats to stderr in those modes.
+func (tree *deployTree) writeStraddleCanary(t *testing.T, canary string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tree.home, "straddle-canary"), []byte(canary), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func saslTree(t *testing.T, canary string) *deployTree {
+	t.Helper()
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.createConnection(t, map[string]any{
+		"name": "src-conn", "bootstrapServers": []string{"src-broker:9092"},
+		"securityProtocol": "SASL_PLAINTEXT", "saslMechanism": "PLAIN",
+		"saslUsername": "orders-writer", "saslPassword": canary,
+	})
+	tree.createConnection(t, map[string]any{"name": "dst-conn", "bootstrapServers": []string{"dst-broker:9092"}, "securityProtocol": "PLAINTEXT"})
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	return tree
+}
+
+// B1: a credential straddling the 64 KiB retained-stderr cut must not
+// leave even its leading bytes in the report. The fake writes
+// MaxStderr-10 padding bytes then the whole canary to stderr and
+// fails, so the retained stderr ends with the canary's first 10 bytes
+// — a prefix whole-value redaction cannot match.
+func TestDeployRedactsCredentialStraddlingTheRetainedStderrCut(t *testing.T) {
+	const canary = "s3cr3t-canary-5f1a9c8d7e"
+	tree := saslTree(t, canary)
+	tree.setMode(t, "straddle")
+	tree.writeStraddleCanary(t, canary)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The credential really was the resolved one: Apply wrote it to
+	// the .env the build could echo.
+	if envText := readFile(t, filepath.Join(tree.pipe, ".env")); !strings.Contains(envText, canary) {
+		t.Fatalf("the .env does not hold the password, so the straddle proved nothing:\n%s", envText)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{canary, canary[:10]} {
+		if strings.Contains(string(encoded), leak) {
+			t.Errorf("the report carries %q of the credential", leak)
+		}
+		if strings.Contains(tree.logs.String(), leak) {
+			t.Errorf("a log line carries %q of the credential", leak)
+		}
+	}
+	if up := stepOf(t, report, StepUp); up.Status != StatusFailed {
+		t.Errorf("up is %s, want failed (%+v)", up.Status, report.Steps)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemUpFailed {
+		t.Errorf("problem is %+v, want upFailed", report.Problem)
+	}
+}
+
+// The same straddle against the cleanup-down output path: the down's
+// retained stderr is cut at the same bound and its output goes through
+// the same combined+Redact assembly, so no prefix may survive there
+// either, and the cleanup's failure must not mask the up's problem.
+func TestDeployCleanupRedactsCredentialStraddlingTheRetainedStderrCut(t *testing.T) {
+	const canary = "s3cr3t-canary-5f1a9c8d7e"
+	tree := saslTree(t, canary)
+	tree.setMode(t, "straddledown")
+	tree.writeStraddleCanary(t, canary)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if envText := readFile(t, filepath.Join(tree.pipe, ".env")); !strings.Contains(envText, canary) {
+		t.Fatalf("the .env does not hold the password, so the straddle proved nothing:\n%s", envText)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, leak := range []string{canary, canary[:10]} {
+		if strings.Contains(string(encoded), leak) {
+			t.Errorf("the report carries %q of the credential", leak)
+		}
+		if strings.Contains(tree.logs.String(), leak) {
+			t.Errorf("a log line carries %q of the credential", leak)
+		}
+	}
+	cleanup := stepOf(t, report, StepCleanup)
+	if cleanup.Status != StatusFailed {
+		t.Errorf("cleanup is %s, want failed (the down ran and failed)", cleanup.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemUpFailed || report.Problem.ProcessKind != "exited" {
+		t.Errorf("problem is %+v, want the up's upFailed/exited unmasked by the cleanup", report.Problem)
+	}
+}
+
+// N4: a cleanup down that itself fails is the cleanup step's failed
+// status only — the up's problem remains the answer's reason.
+func TestDeployCleanupFailureKeepsTheUpProblem(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.setMode(t, "faildownup")
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := stepOf(t, report, StepUp)
+	if up.Status != StatusFailed || !strings.Contains(up.Output, "planted-boom") {
+		t.Errorf("up is %+v, want failed with the planted build output", up)
+	}
+	cleanup := stepOf(t, report, StepCleanup)
+	if cleanup.Status != StatusFailed {
+		t.Errorf("cleanup is %s, want failed (the down ran and failed)", cleanup.Status)
+	}
+	if !strings.Contains(cleanup.Output, "planted-down-boom") {
+		t.Errorf("the cleanup output is %q, want the down's planted failure", cleanup.Output)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemUpFailed || report.Problem.ProcessKind != "exited" {
+		t.Errorf("problem is %+v, want the up's upFailed/exited, nothing masked by the cleanup failure", report.Problem)
+	}
+}
+
 func TestDeployCancelMidUpCleansUp(t *testing.T) {
 	tree := newDeployTree(t, fakeDockerfile)
 	tree.fakeDockerOnPath(t)
@@ -594,7 +703,7 @@ func TestDeployUnavailableLanguageWritesNothing(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(yaml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotTree(t, tree.pipe)
+	before := sourcetest.Snapshot(t, tree.pipe)
 	report, err := tree.deploy.Deploy(context.Background(), tree.location())
 	if report != nil {
 		t.Fatalf("an unavailable language answered a report: %+v", report)
@@ -602,7 +711,7 @@ func TestDeployUnavailableLanguageWritesNothing(t *testing.T) {
 	if KindOf(err) != KindUnavailable {
 		t.Fatalf("err kind is %s (%v), want unavailable", KindOf(err), err)
 	}
-	sameSnapshot(t, "an unavailable deploy", before, snapshotTree(t, tree.pipe))
+	sameSnapshot(t, "an unavailable deploy", before, sourcetest.Snapshot(t, tree.pipe))
 }
 
 func TestDeployTwiceRunsUpTwiceWithTheSameProject(t *testing.T) {

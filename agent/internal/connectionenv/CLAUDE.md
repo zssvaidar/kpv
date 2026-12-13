@@ -136,7 +136,12 @@ ways:
   `Variables` rule `Apply` wrote from, and replaces every credential value
   — the SASL username and password, each TLS variable's base64 value, and
   the PEM texts and client key text behind them, longest first — with
-  `[redacted]`. Deploy runs it over captured build output before that
+  `[redacted]`, and then strips a trailing fragment that is a proper
+  prefix of a resolved value — what a truncated capture (deploy's
+  retained stderr cut at `MaxStderr`) leaves when a value straddles
+  the cut, which whole-value replacement cannot match (B1);
+  `TestRedactStripsTrailingCredentialPrefixes` holds it, single-line
+  and multi-line alike. Deploy runs it over captured build output before that
   output is returned or logged. A block naming no connection contributes
   nothing: a hand-set user value is not one this package resolved. The
   reveals stay in `value.go` (`credentialValues`, `rawCredential`), held

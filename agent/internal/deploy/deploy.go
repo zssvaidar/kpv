@@ -421,13 +421,32 @@ func pathsWithStatus(files []codegen.FileReport, statuses map[codegen.Status]boo
 // the retained stderr (its first process.MaxStderr bytes; more was read
 // and dropped inside process). Redaction happens in the caller, over the
 // whole of it, before it is returned anywhere.
+//
+// When the retained stderr was truncated, its trailing partial line is
+// dropped before redaction: the cut can fall inside a credential value
+// (a build echoing the .env, say), leaving the value's leading bytes at
+// the end of the retained text — a prefix no whole-value replacement can
+// match, and one that would otherwise reach the report (B1). The tail
+// was already cut inside process, so dropping its incomplete last line
+// here loses nothing that was retained whole; connectionenv.Redact
+// additionally strips any trailing credential prefix, for a multi-line
+// value cut mid-text. Stdout needs no such drop: the cap empties its
+// buffer on overflow rather than cutting it.
 func combined(out process.Output) string {
 	text := string(out.Stdout)
-	if len(out.Stderr) > 0 {
+	stderr := string(out.Stderr)
+	if out.StderrTruncated {
+		if i := strings.LastIndexByte(stderr, '\n'); i >= 0 {
+			stderr = stderr[:i+1]
+		} else {
+			stderr = ""
+		}
+	}
+	if stderr != "" {
 		if text != "" && !strings.HasSuffix(text, "\n") {
 			text += "\n"
 		}
-		text += string(out.Stderr)
+		text += stderr
 	}
 	return text
 }

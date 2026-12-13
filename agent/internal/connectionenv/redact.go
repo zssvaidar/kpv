@@ -27,7 +27,14 @@ import (
 // builds anything, and Redact is only called on output from a step that
 // ran after a successful Apply. Values are replaced longest first, so a
 // shorter value that happens to occur inside a longer one cannot leave
-// the longer one's remainder behind.
+// the longer one's remainder behind. A trailing fragment is then
+// stripped as well: when the text reaching here was cut (deploy's
+// retained stderr, first process.MaxStderr bytes), a value straddling
+// the cut leaves its leading bytes as the text's suffix — a proper
+// prefix of some value, whole-value replacement cannot see (B1). The
+// longest such suffix is removed, repeatedly, so no value or prefix of
+// one remains at the end of the text; a prefix anywhere else is not at
+// a cut and is left alone.
 func (m *Mapping) Redact(plan Plan, text string) string {
 	if text == "" {
 		return text
@@ -71,5 +78,30 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 	for _, value := range values {
 		text = strings.ReplaceAll(text, value, "[redacted]")
 	}
+	for {
+		longest := 0
+		for _, value := range values {
+			if k := trailingPrefixLength(text, value); k > longest {
+				longest = k
+			}
+		}
+		if longest == 0 {
+			break
+		}
+		text = text[:len(text)-longest]
+	}
 	return text
+}
+
+// trailingPrefixLength is the length of the longest proper prefix of
+// value that is a suffix of text, or 0 when there is none. A whole
+// value (k == len(value)) is excluded: those were replaced above.
+func trailingPrefixLength(text, value string) int {
+	limit := min(len(value)-1, len(text))
+	for k := limit; k >= 1; k-- {
+		if strings.HasSuffix(text, value[:k]) {
+			return k
+		}
+	}
+	return 0
 }

@@ -805,7 +805,7 @@ func typedSetViolations(files []moduleFile, label string) []string {
 		variable, ok := info.Uses[ident].(*types.Var)
 		return ok && variable.Parent() == pkg.Scope()
 	}
-	// No package-level variable can hold a function, so nothing Run makes
+	// No package-level variable can hold a function, so nothing execute makes
 	// can be left where another package reaches it.
 	for _, name := range pkg.Scope().Names() {
 		if variable, ok := pkg.Scope().Lookup(name).(*types.Var); ok && containsFunc(variable.Type(), map[types.Type]bool{}) {
@@ -854,7 +854,7 @@ func typedSetViolations(files []moduleFile, label string) []string {
 		}
 		packageVarTarget := func(node ast.Node, target ast.Expr) {
 			if root := rootIdent(target); root != nil && isPackageVar(root) {
-				report(file, node, "writes to the package-level variable %s; package-level variables keep their initial values, so nothing Run makes can be left in one", root.Name)
+				report(file, node, "writes to the package-level variable %s; package-level variables keep their initial values, so nothing execute makes can be left in one", root.Name)
 			}
 		}
 
@@ -863,7 +863,7 @@ func typedSetViolations(files []moduleFile, label string) []string {
 			case *ast.FuncLit:
 				// The one function literal is the command's Cancel, assigned
 				// in execute. Nothing can read it back (Cancel is selected only
-				// as an assignment's target), so it cannot leave Run; any
+				// as an assignment's target), so it cannot leave execute; any
 				// other closure could carry the command or the call out.
 				assign, _ := parents[typed].(*ast.AssignStmt)
 				allowed := false

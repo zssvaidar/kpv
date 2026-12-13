@@ -116,6 +116,25 @@ func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
 	}
 }
 
+// N2: the two compose entries run only through RunCompose, never
+// through Run — Run refuses a template entry before anything starts,
+// rather than executing it with a literal {project} argument.
+func TestRunRefusesTheComposeTemplateEntries(t *testing.T) {
+	dir := fakeDocker(t)
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown} {
+		program, found := Lookup(name)
+		if !found {
+			t.Fatalf("%s is not in the program table", name)
+		}
+		if _, err := Run(context.Background(), program, nil); KindOf(err) != KindInvalidProgram {
+			t.Errorf("Run(%s): kind is %s (%v), want invalidProgram (compose entries run only through RunCompose)", name, KindOf(err), err)
+		}
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("Run started a compose entry anyway: %s", calls)
+	}
+}
+
 func TestRunComposeSubstitutesTheOneSlotAndRunsInTheDirectory(t *testing.T) {
 	dir := fakeDocker(t)
 	out, err := RunCompose(context.Background(), DockerComposeUp, "orders-abc123", dir)

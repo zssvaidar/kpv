@@ -79,7 +79,7 @@ them:
     `RunCompose`'s directory validation alone, and `internal/process` is
     on the filesystem scan's allowed map for that one Stat; both state
     their reason in `boundary_test.go`
-  - nothing made in `Run` leaves it: the package's one function literal is
+  - nothing made in `execute` leaves it: the package's one function literal is
     the command's `Cancel`. No package-level variable can hold a function
     (func, chan, pointer or non-`error` interface), is written after its
     declaration, or has its address taken
@@ -129,7 +129,10 @@ them:
 
   #32 adds `DockerComposeUp` and `DockerComposeDown`, for
   `internal/deploy`, the only entries with a template slot and the only
-  ones `Run` may not run (see `RunCompose` below). Both are `docker`
+  ones `Run` refuses: handed one, `Run` answers `invalidProgram`
+  before anything starts (it tells by the `{project}` slot in the
+  entry's arguments), so the slot can be filled only by `RunCompose`
+  (see below) — never executed literally. Both are `docker`
   with `dockerEnv` passthrough and an 8 MiB stdout cap: up is
   `compose -f generated/compose.yaml -p {project} up -d --build` with a
   10-minute timeout (a build that pulls bases legitimately takes

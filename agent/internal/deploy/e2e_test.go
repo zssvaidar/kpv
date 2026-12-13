@@ -368,6 +368,13 @@ func TestDeployTwoBrokerEndToEnd(t *testing.T) {
 	// Produce through the deployed image (it carries confluent-kafka),
 	// keyed, with a header, murmur2 partitioning as the runtime uses.
 	image := tree.project() + ":latest"
+	// The log-end offset of the produced record's partition, read
+	// before producing: the committed-offset expectation below is
+	// relative to it (before+1), so this test re-runs against a reused
+	// broker — whose orders.in topic (--if-not-exists above) and
+	// kpv-orders group already hold an earlier run's record — instead
+	// of presuming a fresh broker's offset 1.
+	before := logEndOffset(t, image, sourceBroker, "orders.in", "1")
 	producer := `import sys
 from confluent_kafka import Producer
 bootstrap, topic, key = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -415,8 +422,9 @@ sys.exit(4)
 	}
 	assertRecord(t, recordOut)
 
-	// The committed offset under the pipeline's default consumer group.
-	waitOffset(t, sourceBroker, "kpv-orders", "orders.in", "1", "1")
+	// The committed offset under the pipeline's default consumer
+	// group: log-end before producing, plus the one produced record.
+	waitOffset(t, sourceBroker, "kpv-orders", "orders.in", "1", strconv.FormatInt(before+1, 10))
 
 	// SIGTERM/down clean: compose's down stops the container (the
 	// runtime's 10s SIGTERM rule) and removes it.
@@ -502,6 +510,35 @@ func assertRecord(t *testing.T, out string) {
 	if headers["x-enriched"] != "1" {
 		t.Errorf("the custom code step's header is absent")
 	}
+}
+
+// logEndOffset reads one partition's log-end offset (the next offset
+// to be written) through the deployed image, which carries
+// confluent-kafka — the same harness the producer and consumer below
+// use — under its own throwaway group so the read touches no group
+// the test asserts on.
+func logEndOffset(t *testing.T, image, bootstrap, topic, partition string) int64 {
+	t.Helper()
+	script := `import sys
+from confluent_kafka import Consumer, TopicPartition
+c = Consumer({"bootstrap.servers": sys.argv[1], "group.id": "kpv32-e2e-offset-read", "enable.auto.commit": False})
+low, high = c.get_watermark_offsets(TopicPartition(sys.argv[2], int(sys.argv[3])))
+c.close()
+print(high)
+`
+	out, err := runInImage(t, image, script, bootstrap, topic, partition)
+	if err != nil {
+		t.Fatal("reading the log-end offset before producing failed")
+	}
+	line := strings.TrimSpace(out)
+	if idx := strings.LastIndex(line, "\n"); idx >= 0 {
+		line = strings.TrimSpace(line[idx+1:])
+	}
+	high, err := strconv.ParseInt(line, 10, 64)
+	if err != nil {
+		t.Fatalf("the log-end offset read answered %q, want a number", line)
+	}
+	return high
 }
 
 // waitGroup polls the consumer-groups describe until the group lists
