@@ -1,0 +1,213 @@
+{
+  "$comment": "The shared source-path verdict corpus (#130). Both toolchains read this file and never copy it per language: agent/internal/catalog/sourcepaths_test.go drives the real ReadSource/WriteSource against a fixture pipeline (creating each allowed file first, so allowed means the path rule allows, not that a file happens to be there), and packages/web/src/blocks/source-buffer.test.ts drives sourcePathRefusal/agentReadsPath/agentWritesPath and checks the schema verdict with customCodeReferenceSchema. Each case is one path with its schema verdict (accepted/refused by pipeline.schema.json's customCodeReference path, which source.schema.json's sourcePath copies), agent read verdict and agent write verdict: 'allowed', or the refusal kind (invalid, reserved, generated). The agent's rules are sourceSegments, isReserved and isGenerated in agent/internal/catalog/source.go; generated/ is allowed on read and refused on write. Add a case here for every path class; dropping a class fails the coverage checks in both tests.",
+  "cases": [
+    {
+      "name": "plain-file",
+      "why": "A file at top of pipeline directory.",
+      "path": "handle.py",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "nested-file",
+      "why": "A file in subdirectory.",
+      "path": "src/discounts.go",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "dots-inside-segments",
+      "why": "Dots inside a segment are not a dot segment.",
+      "path": "a.b/c.d/e.f",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "nested-pipeline-yaml",
+      "why": "pipeline.yaml deeper than top is ordinary file.",
+      "path": "src/pipeline.yaml",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "nested-generated-is-ordinary",
+      "why": "generated only as first segment belongs to tool; nested generated is user's.",
+      "path": "src/generated/mine.py",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "exactly-512-characters",
+      "why": "Longest path schema allows, segments short enough for filesystem.",
+      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "allowed"
+    },
+    {
+      "name": "reserved-pipeline-yaml",
+      "why": "Top-level pipeline.yaml is pipeline itself.",
+      "path": "pipeline.yaml",
+      "schema": "accepted",
+      "read": "reserved",
+      "write": "reserved"
+    },
+    {
+      "name": "reserved-pipeline-yaml-case",
+      "why": "Reserved name compared ignoring case.",
+      "path": "Pipeline.YAML",
+      "schema": "accepted",
+      "read": "reserved",
+      "write": "reserved"
+    },
+    {
+      "name": "generated-file",
+      "why": "Under generated/ readable but never written.",
+      "path": "generated/main.py",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "generated"
+    },
+    {
+      "name": "generated-case",
+      "why": "Generated first segment compared ignoring case.",
+      "path": "Generated/other.py",
+      "schema": "accepted",
+      "read": "allowed",
+      "write": "generated"
+    },
+    {
+      "name": "empty-segment",
+      "why": "Empty segment between slashes; schema pattern lets through.",
+      "path": "src//discounts.go",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "dot-segment",
+      "why": "A . segment; schema pattern lets through.",
+      "path": "src/./discounts.go",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "dotdot-segment",
+      "why": "A .. segment; schema pattern lets through.",
+      "path": "src/../discounts.go",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "dot-led-segment",
+      "why": "Segment starting with dot; schema pattern lets through.",
+      "path": "src/.hidden/discounts.go",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "dot-led-file",
+      "why": "Dot-led file segment; schema pattern lets through.",
+      "path": "src/.env",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "trailing-slash",
+      "why": "Trailing slash is empty last segment; schema pattern lets through.",
+      "path": "src/discounts.go/",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "reserved-with-trailing-slash",
+      "why": "Invalid segment rule checked before reserved name.",
+      "path": "pipeline.yaml/",
+      "schema": "accepted",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "empty-path",
+      "why": "Empty path; schema minLength refuses.",
+      "path": "",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "leading-dot-path",
+      "why": "Path starting with dot; schema pattern refuses first character.",
+      "path": ".env",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "leading-slash-path",
+      "why": "Absolute path; schema pattern refuses first character.",
+      "path": "/etc/passwd",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "backslash-path",
+      "why": "Backslash separator; schema pattern refuses and agent refuses explicitly.",
+      "path": "src\\discounts.go",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "nul-path",
+      "why": "NUL in path; schema pattern refuses and agent refuses explicitly.",
+      "path": "src/\u0000discounts.go",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "space-off-pattern",
+      "why": "Space not in schema pattern.",
+      "path": "src/my discounts.go",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "leading-dash-path",
+      "why": "Path starting with dash; schema pattern refuses first character.",
+      "path": "-handle.py",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "non-ascii-path",
+      "why": "Non-ASCII character not in schema pattern.",
+      "path": "src/café.py",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    },
+    {
+      "name": "over-512-characters",
+      "why": "One character over schema maximum.",
+      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "schema": "refused",
+      "read": "invalid",
+      "write": "invalid"
+    }
+  ]
+}

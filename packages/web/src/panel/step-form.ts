@@ -13,10 +13,12 @@
 // (graph/edit.ts). What is here is only the mapping between text fields and
 // the step, and where each thing the schema reports belongs in the form.
 //
-// One rule is not the schema's: a path whose segments the agent refuses to
-// read (#87) is shown with that read's own sentence, because the schema's
-// pattern lets it through. The rule and the sentence are both
-// blocks/source-buffer.ts's, not restated here.
+// One rule is not the schema's: a path the agent refuses to read (#87) --
+// an invalid segment, or the reserved top-level pipeline.yaml (#130) -- is
+// shown with that read's own sentence, because the schema's pattern lets it
+// through. The rule and the sentence are both blocks/source-buffer.ts's, not
+// restated here. The form's check is a read check: a generated/ file is
+// openable read-only, so only a write pre-check refuses it.
 //
 // Nothing here imports React, so all of it is tested without rendering.
 
@@ -38,7 +40,10 @@ import {
   validateStepSchema,
 } from '@kpv/schema';
 
-import { agentReadsPath, sourceRefusalWords } from '../blocks/source-buffer.ts';
+import {
+  sourcePathRefusal,
+  sourceRefusalWords,
+} from '../blocks/source-buffer.ts';
 import type { EditResult, SchemaIssue } from '../graph/edit.ts';
 import {
   newStepConfiguration,
@@ -499,16 +504,17 @@ export function checkStepDraft(
     }
   }
   // The one check the schema does not make: the pattern allows a path the
-  // agent will not read (#87), and saving one would leave a reference whose
-  // file can never be opened. Only when the schema found nothing else wrong
-  // with the path, so its own message is never replaced.
+  // agent will not read (#87), invalid or reserved (#130), and saving one
+  // would leave a reference whose file can never be opened. Only when the
+  // schema found nothing else wrong with the path, so its own message is
+  // never replaced. This is a read check, so generated/ stays allowed here.
   const { path } = draft.customCode;
-  if (
-    path !== '' &&
-    fields[codePathField] === undefined &&
-    !agentReadsPath(path)
-  ) {
-    fields[codePathField] = sourceRefusalWords.invalid;
+  const refusal =
+    path !== '' && fields[codePathField] === undefined
+      ? sourcePathRefusal(path, 'read')
+      : null;
+  if (refusal !== null) {
+    fields[codePathField] = sourceRefusalWords[refusal];
   }
   return {
     fields,
@@ -521,15 +527,17 @@ export function checkStepDraft(
  * Saves the form: the step through updateStep, the same validated path
  * every graph edit takes. A form the schema refuses comes back as a
  * rejection carrying the pipeline unchanged, and so does the one thing the
- * schema does not check, a path the agent will not read (#87).
+ * schema does not check, a path the agent will not read (#87, #130): the
+ * refusal's own sentence, invalid or reserved, with nothing saved.
  */
 export function saveStepDraft(
   pipeline: Pipeline,
   draft: StepDraft,
 ): EditResult {
   const { path } = draft.customCode;
-  if (path !== '' && !agentReadsPath(path)) {
-    return { ok: false, pipeline, reason: sourceRefusalWords.invalid };
+  const refusal = path === '' ? null : sourcePathRefusal(path, 'read');
+  if (refusal !== null) {
+    return { ok: false, pipeline, reason: sourceRefusalWords[refusal] };
   }
   return updateStep(pipeline, stepFromDraft(pipeline, draft));
 }

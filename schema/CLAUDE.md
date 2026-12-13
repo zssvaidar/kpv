@@ -101,7 +101,11 @@ What a schema change can break without the change looking wrong
   `pipelineRootReason`; generation fails when either differs. The pattern lets
   `src/../../x` and `src/.env` through, so the segment rules (no empty, `.`,
   `..` or dot-led segment, no trailing `/`) are the agent's
-  (`catalog/source.go`). Its pairings (a write has exactly one of
+  (`catalog/source.go`). The verdicts for every path class (schema, agent
+  read, agent write, with the refusal kind) are the hand-maintained corpus in
+  `fixtures/source-paths.json` (#130), data both toolchains read (the
+  catalog's `sourcepaths_test.go` and web's `source-buffer.test.ts`), not
+  generated output: `pnpm generate:check` does not cover it. Its pairings (a write has exactly one of
   `expectedSha256` and `expectedAbsent`; an error has `reason` exactly when
   `rootUnavailable` and `sha256` only when `changed`) are stated in words and
   held by `source-fixtures.test.ts` and `httpapi/sources_fixtures_test.go`,

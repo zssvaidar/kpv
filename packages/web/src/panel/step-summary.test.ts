@@ -17,12 +17,27 @@ import type { ConfigurableStep } from './step-form.ts';
 import { summarizeStep } from './step-summary.ts';
 import summarySource from './step-summary.ts?raw';
 
-const filter = (configuration: object): FilterStep =>
-  ({ id: 'f', type: 'filter', configuration }) as FilterStep;
-const transform = (configuration: object): TransformStep =>
-  ({ id: 't', type: 'transform', configuration }) as TransformStep;
-const validate = (configuration: object): ValidateStep =>
-  ({ id: 'v', type: 'validate', configuration }) as ValidateStep;
+const filter = (configuration: object, customCode?: object): FilterStep =>
+  ({
+    id: 'f',
+    type: 'filter',
+    configuration,
+    ...(customCode === undefined ? {} : { customCode }),
+  }) as FilterStep;
+const transform = (configuration: object, customCode?: object): TransformStep =>
+  ({
+    id: 't',
+    type: 'transform',
+    configuration,
+    ...(customCode === undefined ? {} : { customCode }),
+  }) as TransformStep;
+const validate = (configuration: object, customCode?: object): ValidateStep =>
+  ({
+    id: 'v',
+    type: 'validate',
+    configuration,
+    ...(customCode === undefined ? {} : { customCode }),
+  }) as ValidateStep;
 const code = (configuration: object, customCode?: object): CustomCodeStep =>
   ({
     id: 'c',
@@ -301,6 +316,171 @@ describe('a custom-code step', () => {
         code({ ...newStepConfiguration.customCode }, { path: 'src/handle.py' }),
       ).state,
     ).toBe('configured');
+  });
+});
+
+describe('a code reference on a filter, transform or validate step (#132)', () => {
+  const pathOnly = { path: 'src/handle.py' };
+  const pathAndSymbol = { path: 'src/handle.py', symbol: 'Handle' };
+  const symbolOnly = { symbol: 'Handle' };
+
+  it('names a path-only reference on each type, in the custom-code words', () => {
+    expect(
+      summarizeStep(filter({ expression: "status == 'paid'" }, pathOnly))
+        .sentences,
+    ).toEqual([
+      "Keeps a message only when “status == 'paid'” holds; every other message is dropped.",
+      'The code is in “src/handle.py”.',
+    ]);
+    expect(
+      summarizeStep(
+        transform(
+          { mappings: [{ targetField: 'amount', expression: 'order.total' }] },
+          pathOnly,
+        ),
+      ).sentences,
+    ).toEqual([
+      'Sets 1 field: “amount” from “order.total”.',
+      'Every other field of the message passes through unchanged.',
+      'The code is in “src/handle.py”.',
+    ]);
+    expect(
+      summarizeStep(
+        validate(
+          {
+            rules: [{ field: 'amount', required: true, fieldType: 'number' }],
+            onInvalid: 'deadLetter',
+            deadLetterTopic: 'billing.invalid.v1',
+          },
+          pathOnly,
+        ),
+      ).sentences,
+    ).toEqual([
+      'Checks 1 rule: “amount” must be present and be a number.',
+      'A message that breaks a rule is sent to the dead-letter topic “billing.invalid.v1”.',
+      'The code is in “src/handle.py”.',
+    ]);
+  });
+
+  it('names a path-plus-symbol reference on each type, exactly as custom code does', () => {
+    const sentence = 'The code is “Handle” in “src/handle.py”.';
+    expect(
+      summarizeStep(filter({ expression: 'true' }, pathAndSymbol)).sentences.at(
+        -1,
+      ),
+    ).toBe(sentence);
+    expect(
+      summarizeStep(
+        transform(
+          { mappings: [{ targetField: 'amount', expression: 'order.total' }] },
+          pathAndSymbol,
+        ),
+      ).sentences.at(-1),
+    ).toBe(sentence);
+    expect(
+      summarizeStep(
+        validate(
+          { rules: [{ field: 'id' }], onInvalid: 'drop' },
+          pathAndSymbol,
+        ),
+      ).sentences.at(-1),
+    ).toBe(sentence);
+    // The custom-code step's own sentence for the same reference.
+    expect(
+      summarizeStep(code({ entrypoint: 'handle' }, pathAndSymbol)).sentences,
+    ).toContain(sentence);
+  });
+
+  it('names a symbol with no path on each type', () => {
+    const sentence = 'No file is named, so “Handle” is not pointed at yet.';
+    expect(
+      summarizeStep(filter({ expression: 'true' }, symbolOnly)).sentences.at(
+        -1,
+      ),
+    ).toBe(sentence);
+    expect(
+      summarizeStep(
+        transform(
+          { mappings: [{ targetField: 'a', expression: 'b' }] },
+          symbolOnly,
+        ),
+      ).sentences.at(-1),
+    ).toBe(sentence);
+    expect(
+      summarizeStep(
+        validate({ rules: [{ field: 'id' }], onInvalid: 'drop' }, symbolOnly),
+      ).sentences.at(-1),
+    ).toBe(sentence);
+  });
+
+  it('names the reference in the empty and placeholder states too, last', () => {
+    const sentence = 'The code is in “src/handle.py”.';
+    const emptyFilter = summarizeStep(filter({ expression: '' }, pathOnly));
+    expect(emptyFilter.state).toBe('empty');
+    expect(emptyFilter.sentences.at(-1)).toBe(sentence);
+
+    const placeholderFilter = summarizeStep({
+      ...(newStep('filter', 'f') as FilterStep),
+      customCode: pathOnly,
+    });
+    expect(placeholderFilter.state).toBe('placeholder');
+    expect(placeholderFilter.sentences.at(-1)).toBe(sentence);
+
+    const emptyTransform = summarizeStep(transform({ mappings: [] }, pathOnly));
+    expect(emptyTransform.state).toBe('empty');
+    expect(emptyTransform.sentences.at(-1)).toBe(sentence);
+
+    const placeholderTransform = summarizeStep({
+      ...(newStep('transform', 't') as TransformStep),
+      customCode: pathOnly,
+    });
+    expect(placeholderTransform.state).toBe('placeholder');
+    expect(placeholderTransform.sentences.at(-1)).toBe(sentence);
+
+    const emptyValidate = summarizeStep(
+      validate({ rules: [], onInvalid: 'drop' }, pathOnly),
+    );
+    expect(emptyValidate.state).toBe('empty');
+    expect(emptyValidate.sentences.at(-1)).toBe(sentence);
+
+    const placeholderValidate = summarizeStep({
+      ...(newStep('validate', 'v') as ValidateStep),
+      customCode: pathOnly,
+    });
+    expect(placeholderValidate.state).toBe('placeholder');
+    expect(placeholderValidate.sentences.at(-1)).toBe(sentence);
+  });
+
+  it('adds no sentence when no reference names a path or a symbol', () => {
+    for (const customCode of [undefined, {}, { path: '', symbol: '' }]) {
+      expect(
+        summarizeStep(filter({ expression: 'true' }, customCode)).sentences,
+      ).toEqual(summarizeStep(filter({ expression: 'true' })).sentences);
+      expect(
+        summarizeStep(
+          transform(
+            { mappings: [{ targetField: 'a', expression: 'b' }] },
+            customCode,
+          ),
+        ).sentences,
+      ).toEqual(
+        summarizeStep(
+          transform({ mappings: [{ targetField: 'a', expression: 'b' }] }),
+        ).sentences,
+      );
+      expect(
+        summarizeStep(
+          validate({ rules: [{ field: 'id' }], onInvalid: 'drop' }, customCode),
+        ).sentences,
+      ).toEqual(
+        summarizeStep(validate({ rules: [{ field: 'id' }], onInvalid: 'drop' }))
+          .sentences,
+      );
+      // And the empty state is byte-identical too.
+      expect(
+        summarizeStep(filter({ expression: '' }, customCode)).sentences,
+      ).toEqual(summarizeStep(filter({ expression: '' })).sentences);
+    }
   });
 });
 

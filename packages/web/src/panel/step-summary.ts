@@ -1,4 +1,4 @@
-// What a processing step will do, in plain words (#13, #88).
+// What a processing step will do, in plain words (#13, #88, #132).
 //
 // A summary is derived from the step's configuration every time it is shown
 // and is never stored with it. It says what the configuration states and no
@@ -8,7 +8,10 @@
 // in graph/edit.ts), rather than describing it as though someone chose it.
 // A custom-code step says which code it calls and how long a message may
 // spend in it; a timeout left out is said to be unset, never defaulted,
-// because the schema gives it none.
+// because the schema gives it none. A step of any type that names a code
+// reference says so too, after its configuration sentences (#132), in the
+// custom-code step's own words; a step naming neither path nor symbol says
+// nothing new.
 //
 // Nothing here imports React, so all of it is tested without rendering.
 
@@ -48,20 +51,39 @@ const summary = (
   dropsEveryField = false,
 ): StepSummary => ({ state, sentences, dropsEveryField });
 
-function filterSummary(configuration: {
-  expression?: string;
-  keepOnMatch?: boolean;
-}): StepSummary {
+/** The reference sentence when a reference names a path or a symbol (#132). */
+function namedReference(
+  reference: { path?: string; symbol?: string } | undefined,
+): string[] {
+  if (
+    reference === undefined ||
+    (blank(reference.path) && blank(reference.symbol))
+  ) {
+    return [];
+  }
+  return [referenceSentence(reference)];
+}
+
+function filterSummary(
+  configuration: {
+    expression?: string;
+    keepOnMatch?: boolean;
+  },
+  customCode?: { path?: string; symbol?: string },
+): StepSummary {
+  const reference = namedReference(customCode);
   const { expression } = configuration;
   if (blank(expression)) {
     return summary('empty', [
       'Not configured: no condition is set, so this filter decides nothing yet.',
+      ...reference,
     ]);
   }
   if (same(configuration, newStepConfiguration.filter)) {
     return summary('placeholder', [
       `Not configured yet: this is the condition every new filter starts with, ${q(newStepConfiguration.filter.expression)}.`,
       'As it stands, it keeps every message.',
+      ...reference,
     ]);
   }
   const keep =
@@ -70,13 +92,18 @@ function filterSummary(configuration: {
     keep
       ? `Keeps a message only when ${q(expression ?? '')} holds; every other message is dropped.`
       : `Drops every message for which ${q(expression ?? '')} holds; every other message continues.`,
+    ...reference,
   ]);
 }
 
-function transformSummary(configuration: {
-  mappings?: readonly { targetField?: string; expression?: string }[];
-  dropUnmappedFields?: boolean;
-}): StepSummary {
+function transformSummary(
+  configuration: {
+    mappings?: readonly { targetField?: string; expression?: string }[];
+    dropUnmappedFields?: boolean;
+  },
+  customCode?: { path?: string; symbol?: string },
+): StepSummary {
+  const reference = namedReference(customCode);
   const mappings = configuration.mappings ?? [];
   const complete = mappings.filter(
     (mapping) => !blank(mapping.targetField) && !blank(mapping.expression),
@@ -102,6 +129,7 @@ function transformSummary(configuration: {
               'Unmapped fields are set to be dropped, so as it stands the output would have no fields at all.',
             ]
           : []),
+        ...reference,
       ],
       dropUnmapped,
     );
@@ -111,6 +139,7 @@ function transformSummary(configuration: {
     return summary('placeholder', [
       `Not configured yet: this is the mapping every new transform starts with, which sets ${q(placeholder.targetField)} from ${q(placeholder.expression)}.`,
       'As it stands, every other field passes through unchanged.',
+      ...reference,
     ]);
   }
   const names = complete.map((mapping) => q(mapping.targetField ?? ''));
@@ -132,6 +161,7 @@ function transformSummary(configuration: {
           }, ${names.join(', ')}, and nothing else from the message.`
         : 'Every other field of the message passes through unchanged.',
       ...unfinishedNote,
+      ...reference,
     ],
     dropUnmapped,
   );
@@ -190,11 +220,19 @@ function actionSentences(configuration: {
   }
 }
 
-function validateSummary(configuration: {
-  rules?: readonly { field?: string; required?: boolean; fieldType?: string }[];
-  onInvalid?: string;
-  deadLetterTopic?: string;
-}): StepSummary {
+function validateSummary(
+  configuration: {
+    rules?: readonly {
+      field?: string;
+      required?: boolean;
+      fieldType?: string;
+    }[];
+    onInvalid?: string;
+    deadLetterTopic?: string;
+  },
+  customCode?: { path?: string; symbol?: string },
+): StepSummary {
+  const reference = namedReference(customCode);
   const rules = configuration.rules ?? [];
   const complete = rules.filter((rule) => !blank(rule.field));
   const unfinished = rules.length - complete.length;
@@ -208,6 +246,7 @@ function validateSummary(configuration: {
     return summary('empty', [
       'Not configured: no rule is set, so nothing is checked.',
       ...unfinishedNote,
+      ...reference,
     ]);
   }
   if (same(configuration, newStepConfiguration.validate)) {
@@ -215,6 +254,7 @@ function validateSummary(configuration: {
     return summary('placeholder', [
       `Not configured yet: this is the rule every new validate step starts with, that ${q(placeholder.field)} must be present.`,
       `As it stands, a message without ${q(placeholder.field)} is dropped.`,
+      ...reference,
     ]);
   }
   return summary('configured', [
@@ -223,6 +263,7 @@ function validateSummary(configuration: {
       .join('; ')}.`,
     ...unfinishedNote,
     ...actionSentences(configuration),
+    ...reference,
   ]);
 }
 
@@ -280,11 +321,11 @@ function customCodeSummary(step: {
 export function summarizeStep(step: ConfigurableStep): StepSummary {
   switch (step.type) {
     case 'filter':
-      return filterSummary(step.configuration);
+      return filterSummary(step.configuration, step.customCode);
     case 'transform':
-      return transformSummary(step.configuration);
+      return transformSummary(step.configuration, step.customCode);
     case 'validate':
-      return validateSummary(step.configuration);
+      return validateSummary(step.configuration, step.customCode);
     case 'customCode':
       return customCodeSummary(step);
   }

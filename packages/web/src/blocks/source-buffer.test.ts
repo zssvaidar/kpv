@@ -11,6 +11,7 @@ import { graphFixtures } from '../graph/fixtures.ts';
 import { insertStep, newStep } from '../graph/edit.ts';
 import {
   agentReadsPath,
+  agentWritesPath,
   codeView,
   codeWords,
   droppedPaths,
@@ -19,6 +20,7 @@ import {
   isUnsaved,
   loadedSource,
   matchLimit,
+  sourcePathRefusal,
   sourcePaths,
   sourceRefusalWords,
   stepSource,
@@ -28,6 +30,7 @@ import {
   usualLineEnding,
   wellFormed,
 } from './source-buffer.ts';
+import sharedSourcePaths from '../../../../schema/fixtures/source-paths.json';
 
 const base = graphFixtures['every-block-type'];
 
@@ -359,6 +362,78 @@ describe('what the node shows', () => {
       changedOnDisk: false,
       notice: sourceRefusalWords.tooLarge,
     });
+  });
+});
+
+interface SourcePathCase {
+  name: string;
+  why: string;
+  path: string;
+  schema: 'accepted' | 'refused';
+  read: string;
+  write: string;
+}
+
+const sourcePathCases = (sharedSourcePaths as { cases: SourcePathCase[] })
+  .cases;
+
+describe('the shared source-path corpus (#130)', () => {
+  it('holds at least one path per class, so a class cannot vanish silently', () => {
+    expect(sourcePathCases.length).toBeGreaterThan(0);
+    expect(new Set(sourcePathCases.map((c) => c.name)).size).toBe(
+      sourcePathCases.length,
+    );
+    expect(new Set(sourcePathCases.map((c) => c.path)).size).toBe(
+      sourcePathCases.length,
+    );
+    const has = (where: string, verdict: string) =>
+      sourcePathCases.some((c) => c[where as 'read'] === verdict);
+    expect(has('read', 'allowed')).toBe(true);
+    expect(has('read', 'invalid')).toBe(true);
+    expect(has('read', 'reserved')).toBe(true);
+    expect(has('write', 'generated')).toBe(true);
+    expect(sourcePathCases.some((c) => c.schema === 'refused')).toBe(true);
+    // A path the schema lets through but the agent refuses: the drift class.
+    expect(
+      sourcePathCases.some(
+        (c) => c.schema === 'accepted' && c.read === 'invalid',
+      ),
+    ).toBe(true);
+    expect(
+      sourcePathCases.some(
+        (c) => c.schema === 'accepted' && c.read === 'reserved',
+      ),
+    ).toBe(true);
+  });
+
+  it('gives every corpus path the schema, read and write verdicts it records', () => {
+    for (const tc of sourcePathCases) {
+      expect(
+        customCodeReferenceSchema.safeParse({ path: tc.path }).success,
+        `${tc.name} schema`,
+      ).toBe(tc.schema === 'accepted');
+      expect(
+        sourcePathRefusal(tc.path, 'read'),
+        `${tc.name} read refusal`,
+      ).toBe(tc.read === 'allowed' ? null : tc.read);
+      expect(agentReadsPath(tc.path), `${tc.name} agentReadsPath`).toBe(
+        tc.read === 'allowed',
+      );
+      expect(
+        sourcePathRefusal(tc.path, 'write'),
+        `${tc.name} write refusal`,
+      ).toBe(tc.write === 'allowed' ? null : tc.write);
+      expect(agentWritesPath(tc.path), `${tc.name} agentWritesPath`).toBe(
+        tc.write === 'allowed',
+      );
+    }
+  });
+
+  it('refuses with the refusal words of the kind it answers', () => {
+    for (const kind of ['invalid', 'reserved', 'generated'] as const) {
+      expect(typeof sourceRefusalWords[kind]).toBe('string');
+      expect(sourceRefusalWords[kind].length).toBeGreaterThan(0);
+    }
   });
 });
 

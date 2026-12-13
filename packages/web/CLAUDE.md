@@ -45,11 +45,21 @@ Rules a change can break
   one, so the schema refuses it on the path field. The timeout is text like
   every other field: a number the schema refuses is that field's error, never
   corrected here. The one check that is not `schemaIssues` is the path the
-  agent will not read (`agentReadsPath` in `blocks/source-buffer.ts`, the
-  rule in `agent/internal/catalog/source.go`): the schema's pattern allows a
-  `..`, `.` or dot-led segment and a trailing `/`, so the form shows #87's
-  own `sourceRefusalWords.invalid` on the path field and `saveStepDraft`
-  refuses it. The file itself is read and edited on the node (#14), not here
+  agent will not read (`sourcePathRefusal` in `blocks/source-buffer.ts`, the
+  rules in `agent/internal/catalog/source.go`: `sourceSegments`, then
+  `isReserved`, then `isGenerated` on a write): the schema's pattern allows a
+  `..`, `.` or dot-led segment, a trailing `/` and a top-level
+  `pipeline.yaml`, so the form shows #87's own refusal sentence for the kind
+  (`invalid` or `reserved`) on the path field and `saveStepDraft` refuses it.
+  The form's check is a read check, so a `generated/` reference stays allowed
+  (readable read-only); `agentWritesPath` is the write verdict. Both verdicts
+  and the schema verdict are held to the one corpus in
+  `schema/fixtures/source-paths.json`, read by `source-buffer.test.ts` and by
+  the catalog's corpus test in Go. The file itself is read and edited on the
+  node (#14), not here. A filter, transform or validate step that names a
+  code reference says so in its summary, last and in the custom-code step's
+  words (`panel/step-summary.ts`, #132); naming neither path nor symbol adds
+  no sentence
 - the pipeline list (`src/pipelines/`, #48) is the graph area's entry screen.
   It opens an entry by the root and directory the agent listed, never a path
   it builds, and draws the answer only after `schemaIssues` accepts it: a

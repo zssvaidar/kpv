@@ -312,24 +312,75 @@ export function edited(buffer: LoadedSource, text: string): LoadedSource {
 // What the node says.
 
 /**
- * Whether the agent will read and write this path (#87). The schema's
- * pattern (`customCodeReference`'s `path`) lets through what
- * sourceRefusalWords.invalid refuses: an empty, "." or ".." segment, a
- * segment starting with ".", and a trailing "/", which is an empty last
- * segment. The agent's own check is sourceSegments in
- * agent/internal/catalog/source.go; this is the same rule, so the panel can
- * say what a read would say before anything is saved (#88).
+ * Why the agent refuses a source path before looking at the disk, or `null`
+ * when it would not refuse it for the path alone (#87, #130). `invalid` is
+ * the check in `sourceSegments` (`agent/internal/catalog/source.go`): the
+ * empty path, a path over 512 characters, a backslash or a NUL, anything the
+ * schema's pattern (`customCodeReference`'s `path`) refuses, and an empty,
+ * "." or ".." segment, a segment starting with ".", or a trailing "/" (an
+ * empty last segment). It is checked first, so `pipeline.yaml/` is invalid,
+ * not reserved. `reserved` is a top-level `pipeline.yaml` in any letter
+ * case; a nested `sub/pipeline.yaml` is allowed. On a write only,
+ * `generated` is a first segment of `generated` in any letter case; a read
+ * allows it, and a `generated` deeper in the path is ordinary.
+ *
+ * `schema/fixtures/source-paths.json` holds one case per path class and both
+ * toolchains drive their real checks against it
+ * (`source-buffer.test.ts` here, the catalog's corpus test in Go), so this
+ * states no more than that corpus proves.
  */
-export function agentReadsPath(path: string): boolean {
-  return path
-    .split('/')
-    .every(
+export type SourcePathRefusal = Extract<
+  SourceErrorKind,
+  'invalid' | 'reserved' | 'generated'
+>;
+
+const sourcePathPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
+const maxSourcePath = 512;
+
+/** The path-alone refusal for a read or a write, as `sourcePathRefusal` says. */
+export function sourcePathRefusal(
+  path: string,
+  mode: 'read' | 'write',
+): SourcePathRefusal | null {
+  if (
+    path === '' ||
+    path.length > maxSourcePath ||
+    path.includes('\\') ||
+    path.includes('\0') ||
+    !sourcePathPattern.test(path)
+  ) {
+    return 'invalid';
+  }
+  const segments = path.split('/');
+  if (
+    segments.some(
       (segment) =>
-        segment !== '' &&
-        segment !== '.' &&
-        segment !== '..' &&
-        !segment.startsWith('.'),
-    );
+        segment === '' ||
+        segment === '.' ||
+        segment === '..' ||
+        segment.startsWith('.'),
+    )
+  ) {
+    return 'invalid';
+  }
+  const first = (segments[0] ?? '').toLowerCase();
+  if (segments.length === 1 && first === 'pipeline.yaml') {
+    return 'reserved';
+  }
+  if (mode === 'write' && first === 'generated') {
+    return 'generated';
+  }
+  return null;
+}
+
+/** Whether the agent would read this path: no read refusal, `generated` included (#88, #130). */
+export function agentReadsPath(path: string): boolean {
+  return sourcePathRefusal(path, 'read') === null;
+}
+
+/** Whether the agent would write this path: no write refusal, `generated/` excluded. */
+export function agentWritesPath(path: string): boolean {
+  return sourcePathRefusal(path, 'write') === null;
 }
 
 /** The sentence for each kind the agent refuses a read or a save with. */

@@ -159,6 +159,14 @@ Source files (`source.go`, #87)
   `Path.WriteAtomically` (`0644` new), and writes are serialized by
   `Catalog.source`, so a second write with the same hash is `changed`. Tests:
   `sources_test.go`, hooks `midSourceWrite` and `beforeSourcePin`
+- the path verdicts (schema, read, write) for every path class are the one
+  corpus in `schema/fixtures/source-paths.json` (#130): `sourcepaths_test.go`
+  drives `ReadSource`/`WriteSource` against it (creating each allowed file
+  first), and `packages/web/src/blocks/source-buffer.test.ts` drives the
+  TypeScript verdicts and the schema against the same file, so neither side
+  drifts from the other or from the schema. `ListSourceFiles` (#91) shares
+  `sourceSegments` (its absent path for the pipeline directory itself is
+  outside the corpus, which is about file paths a step names)
 
 Listing a pipeline directory (`sourcelisting.go`, #91)
 
