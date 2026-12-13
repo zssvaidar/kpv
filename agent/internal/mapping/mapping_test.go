@@ -365,3 +365,133 @@ func TestMapRefusesWhatNoBlockCouldKeep(t *testing.T) {
 		t.Errorf("an empty parsed result: %v", err)
 	}
 }
+
+// The gap source holds a whole function between two stages that no parser
+// range covers, plus code before the first range and after the last.
+const gapSource = "import os\nsrc = kafka_source(\"orders\")\n\ndef helper(record):\n    return record[\"é\"]\n\nsink = kafka_destination(\"billing\")\nhelper = None\n"
+
+func TestCodeNoParserRangeCoversBecomesAnOpaqueGapBlock(t *testing.T) {
+	t.Parallel()
+	// The parser answers the two stages only: it reports the helper, the
+	// import and the trailing line in no range at all.
+	output := `{"contract":1,"status":"parsed","stages":[
+{"type":"kafkaSource","range":` + span(t, gapSource, `src = kafka_source("orders")`) + `,"configuration":{"topic":"orders"}},
+{"type":"kafkaDestination","range":` + span(t, gapSource, `sink = kafka_destination("billing")`) + `,"configuration":{"topic":"billing"}}
+],"unrecognized":[],"warnings":[]}`
+	got := mapped(t, gapSource, output, pipeline.LanguagePython)
+
+	want := []string{
+		"unsupportedCode unsupportedCode-1",
+		"kafkaSource kafkaSource-1",
+		"unsupportedCode unsupportedCode-2",
+		"kafkaDestination kafkaDestination-1",
+		"unsupportedCode unsupportedCode-3",
+	}
+	if gotTypes := types(t, got); !reflect.DeepEqual(gotTypes, want) {
+		t.Fatalf("blocks %v, want %v", gotTypes, want)
+	}
+
+	// Each gap is kept whole and byte for byte: the bytes between the two
+	// stage blocks, the bytes before the first and the bytes after the last.
+	for index, wantText := range map[int]string{
+		0: "import os\n",
+		2: "\n\ndef helper(record):\n    return record[\"é\"]\n\n",
+		4: "\nhelper = None\n",
+	} {
+		if seen := view(t, got.Blocks[index]); seen.SourceText != wantText {
+			t.Errorf("gap block %d text %q, want %q", index, seen.SourceText, wantText)
+		}
+	}
+	// The gap between the stages is exactly what lies between their ranges.
+	if start, end := got.Blocks[1].Range.End, got.Blocks[3].Range.Start; got.Blocks[2].Range != (pipeline.BlockRange{Start: start, End: end}) {
+		t.Errorf("the middle gap's range %+v, want %d..%d", got.Blocks[2].Range, start, end)
+	}
+	// A gap is the mapping's own doing, so it carries no parser reason and
+	// adds no warning.
+	opaque, ok := got.Blocks[2].Block.(*pipeline.UnsupportedCodeBlock)
+	if !ok || opaque.Reason != nil {
+		t.Errorf("the middle gap became %s, want an opaque block with no reason", encode(t, got.Blocks[2].Block))
+	}
+	if len(got.Warnings) != 0 {
+		t.Errorf("warnings %s, want none", encode(t, got.Warnings))
+	}
+}
+
+func TestAGapNextToAnUnrecognizedRegionIsItsOwnBlock(t *testing.T) {
+	t.Parallel()
+	const source = "a = 1\nweird()\nb = 2\n"
+	output := `{"contract":1,"status":"parsed","stages":[],"unrecognized":[
+{"range":` + span(t, source, "weird()") + `,"reason":"an unknown call"}],"warnings":[]}`
+	got := mapped(t, source, output, pipeline.LanguageTypescript)
+
+	want := []string{"unsupportedCode unsupportedCode-1", "unsupportedCode unsupportedCode-2", "unsupportedCode unsupportedCode-3"}
+	if gotTypes := types(t, got); !reflect.DeepEqual(gotTypes, want) {
+		t.Fatalf("blocks %v, want %v", gotTypes, want)
+	}
+	for index, wantText := range []string{"a = 1\n", "weird()", "\nb = 2\n"} {
+		if seen := view(t, got.Blocks[index]); seen.SourceText != wantText {
+			t.Errorf("block %d text %q, want %q", index, seen.SourceText, wantText)
+		}
+	}
+	// The parser's own reason stays on the parser's region only.
+	if middle := got.Blocks[1].Block.(*pipeline.UnsupportedCodeBlock); middle.Reason == nil || *middle.Reason != "an unknown call" {
+		t.Errorf("the unrecognized region lost its reason: %s", encode(t, middle))
+	}
+}
+
+func TestWhitespaceOnlyGapsProduceNoBlock(t *testing.T) {
+	t.Parallel()
+	// Whitespace before the first range, between the two and after the last,
+	// in several shapes: spaces, tabs, CRLF, a form feed and U+00A0, which
+	// unicode.IsSpace calls whitespace too.
+	const source = " \t\r\n keep = filter(\"paid\")\n\n\f  \tshape = transform(\"x\")\r\n \n"
+	output := `{"contract":1,"status":"parsed","stages":[
+{"type":"filter","range":` + span(t, source, `keep = filter("paid")`) + `,"configuration":{"configuration":{"expression":"paid"}}},
+{"type":"transform","range":` + span(t, source, `shape = transform("x")`) + `,"configuration":{"configuration":{"mappings":[{"targetField":"x","expression":"y"}]}}}
+],"unrecognized":[],"warnings":[]}`
+	got := mapped(t, source, output, pipeline.LanguageGo)
+
+	want := []string{"filter filter-1", "transform transform-1"}
+	if gotTypes := types(t, got); !reflect.DeepEqual(gotTypes, want) {
+		t.Fatalf("blocks %v, want only the two stages", gotTypes)
+	}
+}
+
+func TestASourceOfWhitespaceAloneMapsToNoBlock(t *testing.T) {
+	t.Parallel()
+	const output = `{"contract":1,"status":"parsed","stages":[],"unrecognized":[],"warnings":[]}`
+	for name, source := range map[string]string{"empty": "", "whitespace": "\n\t \r\n"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if got := mapped(t, source, output, pipeline.LanguagePython); len(got.Blocks) != 0 {
+				t.Errorf("blocks %s, want none", encode(t, got.Blocks))
+			}
+		})
+	}
+}
+
+// The harness refuses source that is not valid UTF-8 (internal/parser), so
+// only a hand-built result reaches Map with such bytes. What the block's
+// sourceText then says is #114's rule, not this slice's: the gap test is only
+// that scanning the gap for code neither panics nor loses the bytes.
+func TestAGapOfInvalidUTF8DoesNotPanic(t *testing.T) {
+	t.Parallel()
+	source := []byte("a = 1\n\xff\xfe\nb = 2\n")
+	result := &parser.Result{Contract: 1, Status: parser.ParserStatusParsed,
+		Unrecognized: []parser.ParserUnrecognizedRegion{{Range: parser.ParserRange{Start: 0, End: 6}}}}
+	got, err := mapping.Map(result, source, pipeline.LanguagePython)
+	if err != nil {
+		t.Fatalf("Map: %v", err)
+	}
+	want := []string{"unsupportedCode unsupportedCode-1", "unsupportedCode unsupportedCode-2"}
+	if gotTypes := types(t, got); !reflect.DeepEqual(gotTypes, want) {
+		t.Fatalf("blocks %v, want the region and one gap block", gotTypes)
+	}
+	if got.Blocks[1].Range != (pipeline.BlockRange{Start: 6, End: len(source)}) {
+		t.Errorf("the gap's range %+v, want 6..%d", got.Blocks[1].Range, len(source))
+	}
+	opaque, ok := got.Blocks[1].Block.(*pipeline.UnsupportedCodeBlock)
+	if !ok || opaque.SourceText != string(source[6:]) {
+		t.Errorf("the gap block %s does not hold the gap's bytes", encode(t, got.Blocks[1].Block))
+	}
+}

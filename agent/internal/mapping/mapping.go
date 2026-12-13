@@ -1,8 +1,9 @@
 // Package mapping turns a parser's answer about one source file (#37) into a
 // mapped pipeline the graph can draw (#42): each recognized stage becomes the
-// block of its type, and every region the parser did not recognize, and every
-// stage whose configuration makes no valid block, becomes an opaque
-// unsupported-code block holding its source text byte for byte.
+// block of its type, and every region the parser did not recognize, every gap
+// between ranges that holds code, and every stage whose configuration makes no
+// valid block, becomes an opaque unsupported-code block holding its source
+// text byte for byte.
 //
 // Map is a pure transform. It is handed the result and the bytes the result
 // was parsed from, reads no file and starts no process, and imports no agent
@@ -23,6 +24,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -54,6 +56,11 @@ var blockDefinitions = map[parser.ParserStageType]string{
 // overlap is refused with an error, because no block could keep its text.
 // A stage whose configuration makes no valid block never fails the mapping: it
 // becomes an opaque block with a warning saying why.
+//
+// No code is left out: a maximal gap between the ranges a parser answered
+// that holds a non-whitespace rune becomes an opaque block of its own, so a
+// function a parser skipped is drawn rather than silently dropped (#96,
+// decision (a)).
 //
 // The same input always maps to the same blocks, ids and ranges. Ids are the
 // block's type and its ordinal among the blocks of that type, in source order:
@@ -95,7 +102,7 @@ func Map(result *parser.Result, source []byte, lang pipeline.Language) (*pipelin
 		return pipeline.Identifier(blockType + "-" + strconv.Itoa(counts[blockType]))
 	}
 	var own []pipeline.MappedWarning
-	for _, region := range regions {
+	for _, region := range withGaps(regions, source) {
 		span := pipeline.BlockRange{Start: region.span.Start, End: region.span.End}
 		if region.stage != nil {
 			block, why := stageBlock(*region.stage)
@@ -166,6 +173,47 @@ func orderedRegions(result *parser.Result, source []byte) ([]region, error) {
 		}
 	}
 	return regions, nil
+}
+
+// withGaps adds an unrecognized region for each maximal gap between the
+// ordered regions — before the first, between two successive ones, and after
+// the last — that holds a rune which is not whitespace, so that code no
+// parser range covers is drawn as an opaque block instead of belonging to no
+// block at all (#96, decision (a), settled 2026-12-13). The gap is taken
+// whole, byte for byte, surrounding whitespace included. A gap of whitespace
+// alone becomes no block, so the newlines between stages add nothing.
+//
+// The regions are already ordered and checked, so each gap starts at a
+// character boundary inside the source and ends at one.
+func withGaps(regions []region, source []byte) []region {
+	placed := make([]region, 0, 2*len(regions)+1)
+	at := 0
+	for _, current := range regions {
+		if holdsCode(source[at:current.span.Start]) {
+			placed = append(placed, region{span: parser.ParserRange{Start: at, End: current.span.Start}})
+		}
+		placed = append(placed, current)
+		at = current.span.End
+	}
+	if holdsCode(source[at:]) {
+		placed = append(placed, region{span: parser.ParserRange{Start: at, End: len(source)}})
+	}
+	return placed
+}
+
+// holdsCode answers whether gap holds a rune that unicode.IsSpace does not
+// call whitespace. Bytes that are not valid UTF-8 decode to U+FFFD, which is
+// not whitespace, so such a gap is kept in a block rather than dropped; what
+// its sourceText then says is #114's rule, not this one's.
+func holdsCode(gap []byte) bool {
+	for len(gap) > 0 {
+		character, width := utf8.DecodeRune(gap)
+		if !unicode.IsSpace(character) {
+			return true
+		}
+		gap = gap[width:]
+	}
+	return false
 }
 
 func checkRange(span parser.ParserRange, source []byte) error {

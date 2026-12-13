@@ -26,7 +26,21 @@ source or a destination and may hold opaque blocks, so it is never a
   sorted. A bad parser answer never fails the mapping
 - every unrecognized region becomes an opaque `unsupportedCode` block whose
   `sourceText` is exactly the source bytes of its range, and whose `reason` is
-  the parser's, when it gave one. Bytes between ranges belong to no block
+  the parser's, when it gave one
+- no code is left out between the ranges (#96, decision (a), settled
+  2026-12-13): each maximal gap between the ordered regions — before the
+  first, between two successive ones, after the last — that holds a rune
+  `unicode.IsSpace` does not call whitespace becomes an opaque
+  `unsupportedCode` block too, holding the gap whole and byte for byte,
+  surrounding whitespace included, with its range and no `reason`, in source
+  order among the other blocks and numbered in the same `<type>-<n>` series.
+  A gap of whitespace alone becomes no block, so the newlines between stages
+  add nothing, and an `unparseable` result still maps to no blocks. The
+  parser contract is unchanged: this is the safety net that keeps a function
+  a parser skipped from vanishing from the graph, not something #38-#40 owe.
+  Bytes that are not valid UTF-8 decode to U+FFFD, which is not whitespace,
+  so such a gap is kept in a block; what its `sourceText` then says is
+  #114's rule, not this one's
 - blocks are in source order, each with its byte `range` (#97 rewrites only
   that range; #44 compares stage by stage). Ids are `<type>-<n>`, the n-th
   block of that type in source order (`kafkaSource-1`, `unsupportedCode-2`),
