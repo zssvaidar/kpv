@@ -1,8 +1,9 @@
 # internal/catalog
 
 Where pipelines live (#48): the list of every pipeline under the authorized
-project roots, open, create, `Load`/`Save` of a `pipeline.yaml`, and reading
-and writing a pipeline's source files (#87). Parsing,
+project roots, open, create, `Load`/`Save` of a `pipeline.yaml`, reading and
+writing a pipeline's source files (#87), and listing one directory inside a
+pipeline (#91). Parsing,
 validating and rendering are `internal/pipeline`'s; every filesystem operation
 is `internal/projectfs`'s. What it may import is in `agent/CLAUDE.md`
 (`source_test.go`).
@@ -158,6 +159,31 @@ Source files (`source.go`, #87)
   `Path.WriteAtomically` (`0644` new), and writes are serialized by
   `Catalog.source`, so a second write with the same hash is `changed`. Tests:
   `sources_test.go`, hooks `midSourceWrite` and `beforeSourcePin`
+
+Listing a pipeline directory (`sourcelisting.go`, #91)
+
+- `ListSourceFiles` lists one directory inside a listed pipeline: the
+  pipeline's `Location` as `ReadSource` takes it and a `path` that is absent
+  (`""`) for the pipeline directory itself or a directory path under it,
+  checked by `sourceSegments` before anything is touched (`invalid`). The
+  pipeline directory and every directory on the path are pinned one name at
+  a time (`pinOne`, with each name first `Lstat`ed so something that is not
+  a directory is `notDirectory` where a source read's file would be
+  `notFound`); a link anywhere on the path is `link`, a swap `changed`, a
+  missing directory `notFound`, an unsearchable one `unreadable`, and the
+  root answers as for `ReadSource`
+- the listed directory is read through its pin and each entry described by
+  its single name (`Lstat`, never opened, so nothing is read from any file
+  and a FIFO cannot block it): `file` (with its size), `directory`, `link`
+  (never followed) or `other`. Entries are sorted by name in byte order. A
+  name starting with `.` is not listed (`.env` and `.gitignore` are never
+  offered) and `HiddenCount` says how many of the examined entries were
+  left out. At most `projectfs.MaxListing` entries are examined; more is
+  `Truncated`, never an error. An entry under `generated/` (first segment,
+  ignoring case) and `generated` itself is `Generated`; `pipeline.yaml` at
+  the top (ignoring case) is `Reserved`, as a source read refuses it. The
+  list changes nothing on disk. Tests: `sourcelisting_test.go`, hook
+  `beforeSourcePin`
 
 Staged writes (`files.go`, #43)
 

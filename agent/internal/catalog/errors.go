@@ -4,8 +4,8 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 )
 
-// ErrorKind says why an Open, a Create, a Load, a Save, a ReadSource or a
-// WriteSource failed. The values are the ones
+// ErrorKind says why an Open, a Create, a Load, a Save, a ListSourceFiles, a
+// ReadSource or a WriteSource failed. The values are the ones
 // schema/pipelines.schema.json's PipelinesErrorKind names, and the source
 // kinds below, which schema/source.schema.json's SourceErrorKind names with
 // the ones they share.
@@ -41,9 +41,11 @@ const (
 	KindIO ErrorKind = "io"
 )
 
-// The kinds only a source read or write answers (#87). A source read or write
-// also answers KindInvalid, KindNotAuthorized, KindRootUnavailable,
-// KindNotFound, KindUnreadable, KindChanged and KindIO.
+// The kinds only a source read or write answers (#87), and KindNotDirectory,
+// which only a listing answers (#91). A source read or write also answers
+// KindInvalid, KindNotAuthorized, KindRootUnavailable, KindNotFound,
+// KindUnreadable, KindChanged and KindIO; a listing answers those too, with
+// KindLink, and KindNotDirectory for a path that is not a directory.
 const (
 	// KindReserved is a source path that is the pipeline's own pipeline.yaml.
 	KindReserved ErrorKind = "reserved"
@@ -62,6 +64,9 @@ const (
 	KindTooLarge ErrorKind = "tooLarge"
 	// KindNotText is source bytes that are not UTF-8 or hold a NUL.
 	KindNotText ErrorKind = "notText"
+	// KindNotDirectory is a listing path that names something that is not a
+	// directory (#91).
+	KindNotDirectory ErrorKind = "notDirectory"
 )
 
 // Error is the one failure this package reports. It carries kinds and the

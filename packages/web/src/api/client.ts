@@ -52,6 +52,8 @@ import type {
   SavePipelineRequest,
   SourceError,
   SourceFile,
+  SourceFiles,
+  SourceFilesError,
   SourceWriteRequest,
   SourceWritten,
   WorkcopyDiscarded,
@@ -79,6 +81,8 @@ import {
   rootsErrorSchema,
   sourceErrorSchema,
   sourceFileSchema,
+  sourceFilesErrorSchema,
+  sourceFilesSchema,
   sourceWrittenSchema,
   workcopyDiscardedSchema,
   workcopyErrorSchema,
@@ -139,6 +143,15 @@ export interface DirectoryQuery {
  */
 export interface SourceLocation extends PipelineLocation {
   path: string;
+}
+
+/**
+ * Which directory inside a pipeline to list (#91): the pipeline's root and
+ * directory as the list gave them, and a directory path inside the pipeline
+ * directory, absent for the pipeline directory itself.
+ */
+export interface SourceFilesLocation extends PipelineLocation {
+  path?: string;
 }
 
 /**
@@ -250,6 +263,17 @@ export interface AgentClient {
   writeSource(
     write: SourceWrite,
   ): Promise<AgentResult<SourceWritten, SourceError>>;
+  /**
+   * One directory inside a pipeline, its entries sorted by name with each
+   * entry's kind and a file's size, and how many dot-led names were left
+   * out: `GET /api/pipelines/files` (#91). `path` is absent for the
+   * pipeline directory itself. The error's `error` is the kind:
+   * `notDirectory` for a path that is a file, `notFound` for one that is
+   * not there, and the rest.
+   */
+  listSourceFiles(
+    location: SourceFilesLocation,
+  ): Promise<AgentResult<SourceFiles, SourceFilesError>>;
   /**
    * Every stored Kafka connection without its credentials:
    * `GET /api/connections` (#24). A summary says only whether each
@@ -520,6 +544,21 @@ export function createAgentClient(
       );
     },
 
+    listSourceFiles(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      if (location.path !== undefined) {
+        params.set('path', location.path);
+      }
+      return call(
+        `/api/pipelines/files?${params.toString()}`,
+        sourceFilesParser,
+        sourceFilesErrorParser,
+      );
+    },
+
     writeSource(write) {
       const body: SourceWriteRequest = {
         root: write.root,
@@ -702,6 +741,11 @@ const sourceFileParser = sourceFileSchema as unknown as Parser<SourceFile>;
 const sourceWrittenParser =
   sourceWrittenSchema as unknown as Parser<SourceWritten>;
 const sourceErrorParser = sourceErrorSchema as unknown as Parser<SourceError>;
+// The files answers likewise (#91): a listing's directory and path and an
+// entry's size are optional.
+const sourceFilesParser = sourceFilesSchema as unknown as Parser<SourceFiles>;
+const sourceFilesErrorParser =
+  sourceFilesErrorSchema as unknown as Parser<SourceFilesError>;
 
 // The working-copy answers likewise, from schema/workcopy.schema.json: a
 // location's directory, a review's revision, a file's texts and an error's

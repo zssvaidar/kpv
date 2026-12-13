@@ -111,6 +111,108 @@ export const sourceErrorSchema = z
     "The answer to a source request that could not be served: a kind and a fixed message for that kind, and nothing from the underlying error. No path is carried and never the file's text. reason is present exactly when error is rootUnavailable; sha256, the file's current hash, only when error is changed because the file on disk no longer has expectedSha256.",
   );
 
+export const sourceFileEntryKindSchema = z
+  .enum(['file', 'directory', 'link', 'other'])
+  .describe(
+    'What an entry is, without following it. link is a symbolic link, whatever it points at. other is a named pipe, a socket or a device, which is never opened.',
+  );
+
+export const sourceFileEntrySchema = z
+  .object({
+    name: z
+      .string()
+      .min(1)
+      .describe("The entry's name in the listed directory."),
+    kind: sourceFileEntryKindSchema,
+    size: z
+      .number()
+      .int()
+      .gte(0)
+      .describe("The file's size in bytes. Present exactly when kind is file.")
+      .optional(),
+    generated: z
+      .boolean()
+      .describe(
+        'True when the entry is generated itself or under generated/, the first segment compared ignoring letter case: it belongs to the tool and a source write to it is refused.',
+      ),
+    reserved: z
+      .boolean()
+      .describe(
+        'True when the entry is pipeline.yaml at the top of the pipeline directory, compared ignoring letter case: it is the pipeline itself, and a source read or write of it is refused.',
+      ),
+  })
+  .strict()
+  .describe(
+    "One entry of a listed pipeline directory, described without following it: a link is listed as a link, whatever it points at, and is never followed. An entry under generated/ (the path's first segment is generated, ignoring letter case), and generated itself, is marked generated; pipeline.yaml at the top of the pipeline directory is marked reserved, as the source endpoints refuse it. size is present exactly when kind is file, and is a file's size in bytes.",
+  );
+
+export const sourceFilesSchema = z
+  .object({
+    root: z.string().min(1).describe('The root the pipeline is in, as listed.'),
+    directory: z
+      .string()
+      .min(1)
+      .describe(
+        "The pipeline's directory inside the root. Absent when the root itself is the pipeline.",
+      )
+      .optional(),
+    path: sourcePathSchema.optional(),
+    entries: z
+      .array(sourceFileEntrySchema)
+      .max(1000)
+      .describe(
+        'What the directory holds, sorted by name in byte order. Never more than 1000 entries.',
+      ),
+    truncated: z
+      .boolean()
+      .describe(
+        'True when the directory holds more than the 1000 entries examined, so what was left out is not listed at all.',
+      ),
+    hiddenCount: z
+      .number()
+      .int()
+      .gte(0)
+      .describe(
+        'How many of the examined entries were left out because their name starts with a dot.',
+      ),
+  })
+  .strict()
+  .describe(
+    "The answer to GET /api/pipelines/files (#91): what one directory inside a listed pipeline's directory holds, one directory at a time, so a file tree can show only paths the agent listed. root and directory are as GET /api/pipelines/open takes them; path is the directory listed, absent for the pipeline directory itself. Nothing is read from any file in it. Entries whose name starts with . are not listed, so .env and .gitignore are never offered; hiddenCount says how many of the examined entries were left out that way. At most 1000 entries are examined: truncated is true when the directory holds more, and is never an error. A request that could not be served is answered with a SourceFilesError instead.",
+  );
+
+export const sourceFilesErrorKindSchema = z
+  .enum([
+    'invalid',
+    'notAuthorized',
+    'rootUnavailable',
+    'notFound',
+    'notDirectory',
+    'link',
+    'changed',
+    'unreadable',
+    'io',
+  ])
+  .describe(
+    'Why a files request failed; a client branches on this, not on the message. invalid: the request is not well formed, or path is not a single relative directory path inside the pipeline directory (an empty, . or .. segment, a segment starting with ., a backslash, a NUL, a trailing /, or anything the path pattern refuses), checked before the disk is touched. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory, or no such directory in it. notDirectory: path names something that is not a directory. link: the pipeline directory, a directory on path or the listed directory is a symbolic link, which is never followed. changed: a directory on path changed while it was being opened. unreadable: the agent may not read or search the listed directory or a directory on its path. io: anything else.',
+  );
+
+export const sourceFilesErrorSchema = z
+  .object({
+    error: sourceFilesErrorKindSchema,
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        'A sentence for a person, the same for every request with this kind.',
+      ),
+    reason: sourceRootReasonSchema.optional(),
+  })
+  .strict()
+  .describe(
+    "The answer to a files request that could not be served: a kind and a fixed message for that kind, and nothing from the underlying error. No path is carried. reason is present exactly when error is rootUnavailable, with the same values and meaning as SourceError's.",
+  );
+
 export const sourceFileSchema = z
   .object({
     root: z.string().min(1).describe('The root the pipeline is in, as listed.'),
@@ -136,5 +238,5 @@ export const sourceFileSchema = z
   })
   .strict()
   .describe(
-    "One source file of a pipeline, as the agent's source endpoints answer it (#87): GET /api/pipelines/source?root=<root>&directory=<directory>&path=<path> answers a SourceFile, and PUT /api/pipelines/source takes a SourceWriteRequest and answers a SourceWritten. A request that could not be served is answered with a SourceError instead. The pipeline is addressed by its root and directory as GET /api/pipelines/open takes them, and the file by its path inside the pipeline directory, the one holding pipeline.yaml. This file is the single source of truth for every request and response shape of those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+    "One source file of a pipeline, as the agent's source endpoints answer it (#87): GET /api/pipelines/source?root=<root>&directory=<directory>&path=<path> answers a SourceFile, and PUT /api/pipelines/source takes a SourceWriteRequest and answers a SourceWritten. A request that could not be served is answered with a SourceError instead. GET /api/pipelines/files?root=<root>&directory=<directory>&path=<path> lists one directory inside the pipeline directory and answers a SourceFiles (#91), or a SourceFilesError instead; its path is absent for the pipeline directory itself. The pipeline is addressed by its root and directory as GET /api/pipelines/open takes them, and the file by its path inside the pipeline directory, the one holding pipeline.yaml. This file is the single source of truth for every request and response shape of those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
   );

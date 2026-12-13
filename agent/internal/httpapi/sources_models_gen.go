@@ -109,12 +109,16 @@ func (j *SourceError) UnmarshalJSON(value []byte) error {
 // GET /api/pipelines/source?root=<root>&directory=<directory>&path=<path> answers
 // a SourceFile, and PUT /api/pipelines/source takes a SourceWriteRequest and
 // answers a SourceWritten. A request that could not be served is answered with a
-// SourceError instead. The pipeline is addressed by its root and directory as GET
-// /api/pipelines/open takes them, and the file by its path inside the pipeline
-// directory, the one holding pipeline.yaml. This file is the single source of
-// truth for every request and response shape of those routes; the Go structs in
-// the agent and the TypeScript types and Zod schemas in @kpv/schema are generated
-// from it and must never be hand-edited.
+// SourceError instead. GET
+// /api/pipelines/files?root=<root>&directory=<directory>&path=<path> lists one
+// directory inside the pipeline directory and answers a SourceFiles (#91), or a
+// SourceFilesError instead; its path is absent for the pipeline directory itself.
+// The pipeline is addressed by its root and directory as GET /api/pipelines/open
+// takes them, and the file by its path inside the pipeline directory, the one
+// holding pipeline.yaml. This file is the single source of truth for every request
+// and response shape of those routes; the Go structs in the agent and the
+// TypeScript types and Zod schemas in @kpv/schema are generated from it and must
+// never be hand-edited.
 type SourceFile struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -138,6 +142,100 @@ type SourceFile struct {
 	// trailing newline is added, removed or changed. The file is UTF-8 with no NUL
 	// and at most 1 MiB.
 	Text string `json:"text" yaml:"text"`
+}
+
+// One entry of a listed pipeline directory, described without following it: a link
+// is listed as a link, whatever it points at, and is never followed. An entry
+// under generated/ (the path's first segment is generated, ignoring letter case),
+// and generated itself, is marked generated; pipeline.yaml at the top of the
+// pipeline directory is marked reserved, as the source endpoints refuse it. size
+// is present exactly when kind is file, and is a file's size in bytes.
+type SourceFileEntry struct {
+	// True when the entry is generated itself or under generated/, the first segment
+	// compared ignoring letter case: it belongs to the tool and a source write to it
+	// is refused.
+	Generated bool `json:"generated" yaml:"generated"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind SourceFileEntryKind `json:"kind" yaml:"kind"`
+
+	// The entry's name in the listed directory.
+	Name string `json:"name" yaml:"name"`
+
+	// True when the entry is pipeline.yaml at the top of the pipeline directory,
+	// compared ignoring letter case: it is the pipeline itself, and a source read or
+	// write of it is refused.
+	Reserved bool `json:"reserved" yaml:"reserved"`
+
+	// The file's size in bytes. Present exactly when kind is file.
+	Size *int `json:"size,omitempty,omitzero" yaml:"size,omitempty"`
+}
+
+type SourceFileEntryKind string
+
+const SourceFileEntryKindDirectory SourceFileEntryKind = "directory"
+const SourceFileEntryKindFile SourceFileEntryKind = "file"
+const SourceFileEntryKindLink SourceFileEntryKind = "link"
+const SourceFileEntryKindOther SourceFileEntryKind = "other"
+
+var enumValues_SourceFileEntryKind = []interface{}{
+	"file",
+	"directory",
+	"link",
+	"other",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SourceFileEntryKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SourceFileEntryKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SourceFileEntryKind, v)
+	}
+	*j = SourceFileEntryKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SourceFileEntry) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["generated"]; raw != nil && !ok {
+		return fmt.Errorf("field generated in SourceFileEntry: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in SourceFileEntry: required")
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SourceFileEntry: required")
+	}
+	if _, ok := raw["reserved"]; raw != nil && !ok {
+		return fmt.Errorf("field reserved in SourceFileEntry: required")
+	}
+	type Plain SourceFileEntry
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Name)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
+	}
+	if plain.Size != nil && 0 > *plain.Size {
+		return fmt.Errorf("field %s: must be >= %v", "size", 0)
+	}
+	*j = SourceFileEntry(plain)
+	return nil
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -173,6 +271,163 @@ func (j *SourceFile) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
 	}
 	*j = SourceFile(plain)
+	return nil
+}
+
+// The answer to GET /api/pipelines/files (#91): what one directory inside a listed
+// pipeline's directory holds, one directory at a time, so a file tree can show
+// only paths the agent listed. root and directory are as GET /api/pipelines/open
+// takes them; path is the directory listed, absent for the pipeline directory
+// itself. Nothing is read from any file in it. Entries whose name starts with .
+// are not listed, so .env and .gitignore are never offered; hiddenCount says how
+// many of the examined entries were left out that way. At most 1000 entries are
+// examined: truncated is true when the directory holds more, and is never an
+// error. A request that could not be served is answered with a SourceFilesError
+// instead.
+type SourceFiles struct {
+	// The pipeline's directory inside the root. Absent when the root itself is the
+	// pipeline.
+	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
+
+	// What the directory holds, sorted by name in byte order. Never more than 1000
+	// entries.
+	Entries []SourceFileEntry `json:"entries" yaml:"entries"`
+
+	// How many of the examined entries were left out because their name starts with a
+	// dot.
+	HiddenCount int `json:"hiddenCount" yaml:"hiddenCount"`
+
+	// The directory listed, relative to the pipeline directory. Absent when the
+	// pipeline directory itself was listed.
+	Path *SourcePath `json:"path,omitempty,omitzero" yaml:"path,omitempty"`
+
+	// The root the pipeline is in, as listed.
+	Root string `json:"root" yaml:"root"`
+
+	// True when the directory holds more than the 1000 entries examined, so what was
+	// left out is not listed at all.
+	Truncated bool `json:"truncated" yaml:"truncated"`
+}
+
+// The answer to a files request that could not be served: a kind and a fixed
+// message for that kind, and nothing from the underlying error. No path is
+// carried. reason is present exactly when error is rootUnavailable, with the same
+// values and meaning as SourceError's.
+type SourceFilesError struct {
+	// Error corresponds to the JSON schema field "error".
+	Error SourceFilesErrorKind `json:"error" yaml:"error"`
+
+	// A sentence for a person, the same for every request with this kind.
+	Message string `json:"message" yaml:"message"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason *SourceRootReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
+}
+
+type SourceFilesErrorKind string
+
+const SourceFilesErrorKindChanged SourceFilesErrorKind = "changed"
+const SourceFilesErrorKindInvalid SourceFilesErrorKind = "invalid"
+const SourceFilesErrorKindIo SourceFilesErrorKind = "io"
+const SourceFilesErrorKindLink SourceFilesErrorKind = "link"
+const SourceFilesErrorKindNotAuthorized SourceFilesErrorKind = "notAuthorized"
+const SourceFilesErrorKindNotDirectory SourceFilesErrorKind = "notDirectory"
+const SourceFilesErrorKindNotFound SourceFilesErrorKind = "notFound"
+const SourceFilesErrorKindRootUnavailable SourceFilesErrorKind = "rootUnavailable"
+const SourceFilesErrorKindUnreadable SourceFilesErrorKind = "unreadable"
+
+var enumValues_SourceFilesErrorKind = []interface{}{
+	"invalid",
+	"notAuthorized",
+	"rootUnavailable",
+	"notFound",
+	"notDirectory",
+	"link",
+	"changed",
+	"unreadable",
+	"io",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SourceFilesErrorKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SourceFilesErrorKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SourceFilesErrorKind, v)
+	}
+	*j = SourceFilesErrorKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SourceFilesError) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["error"]; raw != nil && !ok {
+		return fmt.Errorf("field error in SourceFilesError: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in SourceFilesError: required")
+	}
+	type Plain SourceFilesError
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = SourceFilesError(plain)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SourceFiles) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["entries"]; raw != nil && !ok {
+		return fmt.Errorf("field entries in SourceFiles: required")
+	}
+	if _, ok := raw["hiddenCount"]; raw != nil && !ok {
+		return fmt.Errorf("field hiddenCount in SourceFiles: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in SourceFiles: required")
+	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in SourceFiles: required")
+	}
+	type Plain SourceFiles
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Directory != nil && utf8.RuneCountInString(string(*plain.Directory)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "directory", 1)
+	}
+	if len(plain.Entries) > 1000 {
+		return fmt.Errorf("field %s length: must be <= %d", "entries", 1000)
+	}
+	if 0 > plain.HiddenCount {
+		return fmt.Errorf("field %s: must be >= %v", "hiddenCount", 0)
+	}
+	if utf8.RuneCountInString(string(plain.Root)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
+	}
+	*j = SourceFiles(plain)
 	return nil
 }
 

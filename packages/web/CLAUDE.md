@@ -86,7 +86,11 @@ Rules a change can break
   pipeline's source file by the listed root and directory and a path inside
   the pipeline directory, for #14's editor. `SourceWrite` holds by its type
   that a write has exactly one of `expectedSha256` (the hash the read
-  answered) and `expectedAbsent`; a `changed` error carries the current hash
+  answered) and `expectedAbsent`; a `changed` error carries the current hash.
+  `listSourceFiles` (#91) lists one directory inside the pipeline directory
+  the same way (`path` absent for the pipeline directory itself), parsed
+  with the generated Zod, each `SourceFilesError` kind typed; #15's tree
+  will open only paths it listed, and no page calls it yet
 - a custom-code node shows its step's `customCode.path` in a CodeMirror 6
   editor (#14; only a `customCode` step, highlighting by the pipeline's
   `language`). The node is controlled (`blocks/BlockNode.tsx`,

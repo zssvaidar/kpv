@@ -29,15 +29,19 @@ type sourceFixtureFile struct {
 	Requests          directoryFixtureSet `json:"requests"`
 	Written           directoryFixtureSet `json:"written"`
 	Errors            directoryFixtureSet `json:"errors"`
+	Listings          directoryFixtureSet `json:"listings"`
+	ListingErrors     directoryFixtureSet `json:"listingErrors"`
 	PairingViolations struct {
-		Requests []directoryFixtureCase `json:"requests"`
-		Errors   []directoryFixtureCase `json:"errors"`
+		Requests      []directoryFixtureCase `json:"requests"`
+		Errors        []directoryFixtureCase `json:"errors"`
+		Listings      []directoryFixtureCase `json:"listings"`
+		ListingErrors []directoryFixtureCase `json:"listingErrors"`
 	} `json:"pairingViolations"`
 }
 
 // sourceSchemaSet is every shape in the source schema, compiled.
 type sourceSchemaSet struct {
-	file, request, written, failure *jsonschema.Schema
+	file, request, written, failure, listings, listingFailure *jsonschema.Schema
 }
 
 func sourceSchemas(t *testing.T) sourceSchemaSet {
@@ -62,10 +66,12 @@ func sourceSchemas(t *testing.T) sourceSchemaSet {
 		return schema
 	}
 	return sourceSchemaSet{
-		file:    compile(""),
-		request: compile("#/$defs/sourceWriteRequest"),
-		written: compile("#/$defs/sourceWritten"),
-		failure: compile("#/$defs/sourceError"),
+		file:           compile(""),
+		request:        compile("#/$defs/sourceWriteRequest"),
+		written:        compile("#/$defs/sourceWritten"),
+		failure:        compile("#/$defs/sourceError"),
+		listings:       compile("#/$defs/sourceFiles"),
+		listingFailure: compile("#/$defs/sourceFilesError"),
 	}
 }
 
@@ -81,12 +87,14 @@ func loadSourceFixtures(t *testing.T) sourceFixtureFile {
 	}
 	for name, set := range map[string]directoryFixtureSet{
 		"files": loaded.Files, "requests": loaded.Requests, "written": loaded.Written, "errors": loaded.Errors,
+		"listings": loaded.Listings, "listingErrors": loaded.ListingErrors,
 	} {
 		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
 		}
 	}
-	if len(loaded.PairingViolations.Requests) == 0 || len(loaded.PairingViolations.Errors) == 0 {
+	if len(loaded.PairingViolations.Requests) == 0 || len(loaded.PairingViolations.Errors) == 0 ||
+		len(loaded.PairingViolations.Listings) == 0 || len(loaded.PairingViolations.ListingErrors) == 0 {
 		t.Fatal("there are no pairing violations, so the pairings are not tested")
 	}
 	return loaded
@@ -101,6 +109,15 @@ func sourcePairingsHold(value any) bool {
 	case *SourceError:
 		return (typed.Error == SourceErrorKindRootUnavailable) == (typed.Reason != nil) &&
 			(typed.Sha256 == nil || typed.Error == SourceErrorKindChanged)
+	case *SourceFiles:
+		for _, entry := range typed.Entries {
+			if (entry.Size != nil) != (entry.Kind == SourceFileEntryKindFile) {
+				return false
+			}
+		}
+		return true
+	case *SourceFilesError:
+		return (typed.Error == SourceFilesErrorKindRootUnavailable) == (typed.Reason != nil)
 	}
 	return true
 }
@@ -123,6 +140,8 @@ func TestTheSourceFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{"request", fixtures.Requests, schemas.request, func() any { return &SourceWriteRequest{} }},
 		{"written", fixtures.Written, schemas.written, func() any { return &SourceWritten{} }},
 		{"error", fixtures.Errors, schemas.failure, func() any { return &SourceError{} }},
+		{"listing", fixtures.Listings, schemas.listings, func() any { return &SourceFiles{} }},
+		{"listing error", fixtures.ListingErrors, schemas.listingFailure, func() any { return &SourceFilesError{} }},
 	} {
 		for _, fixture := range group.set.Valid {
 			t.Run(group.name+"/"+fixture.Name, func(t *testing.T) {
@@ -146,6 +165,9 @@ func TestTheSourceFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 				if failure, ok := into.(*SourceError); ok && sourceFailures[failure.Error].message != failure.Message {
 					t.Errorf("the %s message is not the handler table's: %q", failure.Error, failure.Message)
 				}
+				if failure, ok := into.(*SourceFilesError); ok && sourceFilesFailures[failure.Error].message != failure.Message {
+					t.Errorf("the %s message is not the handler table's: %q", failure.Error, failure.Message)
+				}
 			})
 		}
 		for _, fixture := range group.set.Invalid {
@@ -161,6 +183,8 @@ func TestTheSourceFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 	}{
 		{fixtures.PairingViolations.Requests, schemas.request, func() any { return &SourceWriteRequest{} }},
 		{fixtures.PairingViolations.Errors, schemas.failure, func() any { return &SourceError{} }},
+		{fixtures.PairingViolations.Listings, schemas.listings, func() any { return &SourceFiles{} }},
+		{fixtures.PairingViolations.ListingErrors, schemas.listingFailure, func() any { return &SourceFilesError{} }},
 	} {
 		for _, fixture := range group.cases {
 			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {

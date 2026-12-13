@@ -68,6 +68,7 @@ function setup(probes: AgentResult<null>[]) {
     createPipeline: () => Promise.reject(new Error('not used')),
     readSource: () => Promise.reject(new Error('not used')),
     writeSource: () => Promise.reject(new Error('not used')),
+    listSourceFiles: () => Promise.reject(new Error('not used')),
     listConnections: () => Promise.reject(new Error('not used')),
     listConnectionNames: () => Promise.reject(new Error('not used')),
     createConnection: () => Promise.reject(new Error('not used')),

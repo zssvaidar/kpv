@@ -112,6 +112,15 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
       }),
   ],
   [
+    'listSourceFiles',
+    (api) =>
+      api.listSourceFiles({
+        root: '/home/user/code',
+        directory: 'a',
+        path: 'src',
+      }),
+  ],
+  [
     'savePipeline',
     (api) =>
       api.savePipeline({
@@ -211,6 +220,7 @@ describe('createAgentClient', () => {
       'listDirectories',
       'listPipelines',
       'listRoots',
+      'listSourceFiles',
       'listWorkcopies',
       'openChannel',
       'openPipeline',
@@ -679,6 +689,86 @@ describe('the source file methods', () => {
       await client(() =>
         json(200, { ...file, sha256: undefined }),
       ).api.readSource({ root: '/x', path: 'a' }),
+    ).toEqual({ kind: 'failed', status: 200 });
+  });
+});
+
+describe('the source files listing method (#91)', () => {
+  const listing = {
+    root: '/home/user/code',
+    directory: 'orders',
+    entries: [
+      {
+        name: 'pipeline.yaml',
+        kind: 'file',
+        size: 240,
+        generated: false,
+        reserved: true,
+      },
+      {
+        name: 'src',
+        kind: 'directory',
+        generated: false,
+        reserved: false,
+      },
+    ],
+    truncated: false,
+    hiddenCount: 2,
+  };
+
+  it('lists by root and directory, the path only when one is named', async () => {
+    const { api, sent } = client(() => json(200, listing));
+    expect(
+      await api.listSourceFiles({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: listing });
+    await api.listSourceFiles({
+      root: '/home/user/code',
+      directory: 'orders',
+      path: 'src',
+    });
+    await api.listSourceFiles({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/pipelines/files');
+    expect([...first.searchParams.keys()]).toEqual(['root', 'directory']);
+    expect(sent[0]?.init?.method).toBe('GET');
+    const second = new URL(sent[1]?.url ?? '');
+    expect([...second.searchParams.keys()]).toEqual([
+      'root',
+      'directory',
+      'path',
+    ]);
+    expect(second.searchParams.get('path')).toBe('src');
+    const third = new URL(sent[2]?.url ?? '');
+    expect([...third.searchParams.keys()]).toEqual(['root']);
+  });
+
+  it('reads each kind as a typed error, and anything else as a rejection or failure', async () => {
+    const notDirectory = {
+      error: 'notDirectory',
+      message: 'this path is not a directory',
+    };
+    expect(
+      await client(() => json(409, notDirectory)).api.listSourceFiles({
+        root: '/x',
+        path: 'a.py',
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: notDirectory });
+    expect(await client(rejection).api.listSourceFiles({ root: '/x' })).toEqual(
+      { kind: 'rejected' },
+    );
+    // An entry kind the schema does not name is not trusted as data.
+    expect(
+      await client(() =>
+        json(200, {
+          ...listing,
+          entries: [
+            { name: 'x', kind: 'symlink', generated: false, reserved: false },
+          ],
+        }),
+      ).api.listSourceFiles({ root: '/x' }),
     ).toEqual({ kind: 'failed', status: 200 });
   });
 });

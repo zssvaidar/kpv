@@ -1,5 +1,5 @@
 {
-  "$comment": "The one set of source file endpoint fixtures (#87). Both toolchains read this file: agent/internal/httpapi/sources_fixtures_test.go and packages/schema/src/source-fixtures.test.ts. Never copy it per language. files are SourceFile answers (GET /api/pipelines/source), requests are SourceWriteRequest bodies (PUT), written are SourceWritten answers (PUT), errors are SourceError answers; each side checks them against the authoritative JSON Schema and against what it was generated into. The pairings the schema states in words (exactly one of expectedSha256 and expectedAbsent, reason exactly when rootUnavailable, sha256 only when changed) are held by both tests: a valid fixture keeps them, and the cases in pairingViolations pass the schema and break one.",
+  "$comment": "The one set of source file endpoint fixtures (#87, listings #91). Both toolchains read this file: agent/internal/httpapi/sources_fixtures_test.go and packages/schema/src/source-fixtures.test.ts. Never copy it per language. files are SourceFile answers (GET /api/pipelines/source), requests are SourceWriteRequest bodies (PUT), written are SourceWritten answers (PUT), errors are SourceError answers, listings are SourceFiles answers (GET /api/pipelines/files) and listingErrors are SourceFilesError answers; each side checks them against the authoritative JSON Schema and against what it was generated into. The pairings the schema states in words (exactly one of expectedSha256 and expectedAbsent, reason exactly when rootUnavailable, sha256 only when changed, an entry's size exactly when it is a file) are held by both tests: a valid fixture keeps them, and the cases in pairingViolations pass the schema and break one.",
   "files": {
     "valid": [
       {
@@ -320,6 +320,287 @@
       }
     ]
   },
+  "listings": {
+    "valid": [
+      {
+        "name": "pipeline-directory",
+        "why": "The pipeline directory itself, with no path: pipeline.yaml is reserved, generated itself is generated, and two dot-led names were left out. Entries are sorted by name in byte order.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "entries": [
+            {
+              "name": "README.md",
+              "kind": "file",
+              "size": 12,
+              "generated": false,
+              "reserved": false
+            },
+            {
+              "name": "generated",
+              "kind": "directory",
+              "generated": true,
+              "reserved": false
+            },
+            {
+              "name": "link.py",
+              "kind": "link",
+              "generated": false,
+              "reserved": false
+            },
+            {
+              "name": "pipe",
+              "kind": "other",
+              "generated": false,
+              "reserved": false
+            },
+            {
+              "name": "pipeline.yaml",
+              "kind": "file",
+              "size": 240,
+              "generated": false,
+              "reserved": true
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 2
+        }
+      },
+      {
+        "name": "under-generated",
+        "why": "A root that is itself the pipeline has no directory; listing generated/ marks every entry generated, and a directory over the cap is truncated.",
+        "body": {
+          "root": "/home/user/orders",
+          "path": "generated",
+          "entries": [
+            {
+              "name": "main.py",
+              "kind": "file",
+              "size": 0,
+              "generated": true,
+              "reserved": false
+            },
+            {
+              "name": "src",
+              "kind": "directory",
+              "generated": true,
+              "reserved": false
+            }
+          ],
+          "truncated": true,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "empty-subdirectory",
+        "why": "An empty directory under src/ lists nothing, and a generated directory down there is the user's own, not the tool's.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "path": "src",
+          "entries": [],
+          "truncated": false,
+          "hiddenCount": 1
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "symlink-kind",
+        "why": "A link is kind link here, not directory.schema.json's symlink.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "link.py",
+              "kind": "symlink",
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "unknown-kind",
+        "why": "Only file, directory, link and other.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "x",
+              "kind": "unknown",
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "negative-size",
+        "why": "A size is a number of bytes, never negative.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "a.py",
+              "kind": "file",
+              "size": -1,
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "no-truncated",
+        "why": "truncated is required.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [],
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "negative-hidden",
+        "why": "A count is never negative.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [],
+          "truncated": false,
+          "hiddenCount": -1
+        }
+      },
+      {
+        "name": "real-path",
+        "why": "Nothing else is carried, a real path least of all.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [],
+          "truncated": false,
+          "hiddenCount": 0,
+          "realPath": "/home/user/code/orders"
+        }
+      },
+      {
+        "name": "empty-name",
+        "why": "An entry's name is not empty.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "",
+              "kind": "file",
+              "size": 1,
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "no-reserved",
+        "why": "reserved is required on every entry.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "a.py",
+              "kind": "file",
+              "size": 1,
+              "generated": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      }
+    ]
+  },
+  "listingErrors": {
+    "valid": [
+      {
+        "name": "invalid",
+        "why": "A request the agent will not reason about.",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root, its pipeline directory and, if any, a relative directory path inside it to list"
+        }
+      },
+      {
+        "name": "root-unavailable",
+        "why": "An unavailable root says why, as the open route does.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "not-a-directory",
+        "why": "A path that names a file.",
+        "body": {
+          "error": "notDirectory",
+          "message": "this path is not a directory"
+        }
+      },
+      {
+        "name": "every-other-kind",
+        "why": "One kind with nothing else.",
+        "body": {
+          "error": "link",
+          "message": "a symbolic link on the way to this directory, or the directory itself, is never followed"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown-kind",
+        "why": "Only the schema's kinds.",
+        "body": {
+          "error": "permission denied",
+          "message": "x"
+        }
+      },
+      {
+        "name": "path-carried",
+        "why": "An error never carries a path.",
+        "body": {
+          "error": "notFound",
+          "message": "x",
+          "path": "src"
+        }
+      },
+      {
+        "name": "no-message",
+        "why": "The message is required.",
+        "body": {
+          "error": "io"
+        }
+      },
+      {
+        "name": "a-source-kind",
+        "why": "reserved is a source read's refusal, not a listing's: pipeline.yaml lists as a reserved entry.",
+        "body": {
+          "error": "reserved",
+          "message": "x"
+        }
+      }
+    ]
+  },
   "pairingViolations": {
     "requests": [
       {
@@ -368,6 +649,62 @@
           "error": "exists",
           "message": "x",
           "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "listings": [
+      {
+        "name": "file-without-size",
+        "why": "A file carries its size.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "a.py",
+              "kind": "file",
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      },
+      {
+        "name": "directory-with-size",
+        "why": "Only a file carries a size.",
+        "body": {
+          "root": "/home/user/code",
+          "entries": [
+            {
+              "name": "src",
+              "kind": "directory",
+              "size": 3,
+              "generated": false,
+              "reserved": false
+            }
+          ],
+          "truncated": false,
+          "hiddenCount": 0
+        }
+      }
+    ],
+    "listingErrors": [
+      {
+        "name": "reason-without-root-unavailable",
+        "why": "A reason with another kind.",
+        "body": {
+          "error": "notDirectory",
+          "message": "x",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "root-unavailable-without-reason",
+        "why": "rootUnavailable without its reason.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "x"
         }
       }
     ]

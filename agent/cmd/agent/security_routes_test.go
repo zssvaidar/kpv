@@ -322,6 +322,7 @@ var (
 	rootsKinds       = []string{"invalid", "forbidden", "tooBroad", "notFound", "notDirectory", "unreadable", "overlaps", "io", "agentSettings"}
 	pipelinesKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "rootIsPipeline", "changed", "tooLarge", "noFreeID", "io"}
 	sourceKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
+	sourceFilesKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
 	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
 	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
@@ -413,6 +414,12 @@ var routeTable = map[string]routeRow{
 		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path"}, kinds: sourceKinds,
 		valid: func(f *fixture) map[string]any {
 			return map[string]any{"root": f.root, "directory": f.directory, "path": f.sourcePath}
+		},
+	},
+	"GET /api/pipelines/files": {
+		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path"}, kinds: sourceFilesKinds,
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "path": "src"}
 		},
 	},
 	"PUT /api/pipelines/source": {

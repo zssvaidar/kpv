@@ -105,7 +105,10 @@ What a schema change can break without the change looking wrong
   `expectedSha256` and `expectedAbsent`; an error has `reason` exactly when
   `rootUnavailable` and `sha256` only when `changed`) are stated in words and
   held by `source-fixtures.test.ts` and `httpapi/sources_fixtures_test.go`,
-  with `pairingViolations` cases that pass the schema and break one
+  with `pairingViolations` cases that pass the schema and break one. The
+  files listing (#91) adds `sourceFiles` (an entry's `size` exactly when it
+  is a file) and `sourceFilesError` (a `reason` exactly when
+  `rootUnavailable`), held by the same two tests the same way
 - `parser.schema.json` (#37) `$defs/parserStageType` copies the step type
   discriminators of `pipeline.schema.json` (every definition whose required
   `type` is pinned to one value: `kafkaSource`, `filter`, `transform`,
