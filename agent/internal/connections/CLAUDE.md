@@ -26,8 +26,9 @@ Credentials
 - `saslPassword` and `tlsClientKey` are `secrets.Secret` from the moment
   httpapi reads them (`Credential`, which also checks their own schema
   definition and the key's PEM). `encodeStore` is the only caller of `Reveal`
-  (`TestOnlyTheStoreFileWriteRevealsACredential`); `Get` is the in-process
-  read for #68 and #25, and no HTTP handler calls it
+  in this package (`TestOnlyTheStoreFileWriteRevealsACredential`); `Get` is
+  the in-process read for #68, #25 and the sampler (#26), and no HTTP handler
+  calls it
 - an update keeps a credential it leaves out, replaces one it gives, removes
   one it lists in `remove` (given and listed is refused), and drops the stored
   password for a protocol without SASL and the stored key for one without TLS

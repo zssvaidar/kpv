@@ -94,8 +94,17 @@ These rules are tests that read the non-test source, so breaking one fails
   `path/filepath`; `internal/projectfs`, `internal/pipeline`,
   `internal/catalog`, `internal/codegen`, `internal/secrets` and
   `internal/channel` do not import it, and only `encodeStore` calls `Reveal`
-  (`internal/connections/source_test.go`). `internal/httpapi` holds a
+  in this package (`internal/connections/source_test.go`; the sampler's two
+  builders below are the other callers). `internal/httpapi` holds a
   `*connections.Store`
+- `internal/sample` (#26) imports `internal/connections` and nothing else in
+  the agent, nor `os` or `path/filepath`; no lower package imports it, and
+  `internal/httpapi` holds a `*sample.Sampler` (`internal/sample/source_test.go`):
+  an agent-side franz-go sampler for live messages — direct partition
+  consume at latest-end, no consumer group, no commits, no file written.
+  Resolved credentials are revealed only by its two client-option builders
+  (`tlsConfigFor`, `saslFor`), which is the sample package's own rule, beside
+  the connections store file write's
 - `internal/workcopy` (#43) imports `internal/catalog` and
   `internal/projectfs` and nothing else in the agent, nor `os` or
   `path/filepath`; no lower package imports it, and `internal/httpapi`, which

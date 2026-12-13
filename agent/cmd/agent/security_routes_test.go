@@ -328,6 +328,7 @@ var (
 	deployKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "busy", "io"}
 	deployStatusKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "io"}
 	importKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
+	sampleKinds       = []string{"invalid", "notFound", "topicMissing", "dns", "tls", "auth", "advertisedListener", "timeout", "busy", "io"}
 	workcopyKinds     = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
@@ -341,6 +342,7 @@ const (
 	connectionsCap = 262144
 	generatedCap   = 262144
 	deployCap      = 8192
+	sampleCap      = 8192
 	importCap      = 8192
 	workcopyCap    = 8192
 )
@@ -512,6 +514,12 @@ var routeTable = map[string]routeRow{
 		body: []string{"name", "confirm"}, cap: connectionsCap, strs: []string{"name"}, kinds: connectionsKinds, text: "name",
 		// No such connection, so the valid request deletes nothing.
 		valid: func(*fixture) map[string]any { return map[string]any{"name": "no-such-connection"} },
+	},
+	"POST /api/connections/sample": {
+		body: []string{"name", "topic", "count"}, cap: sampleCap, strs: []string{"name", "topic"}, kinds: sampleKinds, text: "name",
+		// No such connection, so the valid request samples nothing and
+		// dials nothing (#26).
+		valid: func(*fixture) map[string]any { return map[string]any{"name": "no-such-connection", "topic": "events"} },
 	},
 	// The working-copy routes (#43). No route stages, so against the fixture
 	// they review nothing and find no revision or snapshot to act on.

@@ -22,8 +22,11 @@ import {
   connectionsErrorSchema,
   kafkaConnectionNameSchema,
   pipelineJsonSchema,
+  sampleErrorSchema,
+  sampleResultSchema,
   validateConnection,
 } from './index.js';
+import type { SampledMessage, SampleResult } from './index.js';
 
 interface ExpectedError {
   instanceLocation: string;
@@ -40,6 +43,7 @@ interface Case {
 interface CaseSet {
   valid: Case[];
   invalid: Case[];
+  pairingViolations?: Case[];
 }
 
 interface Fixtures {
@@ -59,6 +63,8 @@ interface Fixtures {
     updates: CaseSet;
     deletes: CaseSet;
     errors: CaseSet;
+    samples: CaseSet;
+    sampleErrors: CaseSet;
   };
 }
 
@@ -229,7 +235,108 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     definitionValidator(connectionJsonSchema, 'connectionsError'),
     connectionsErrorSchema,
   ],
+  [
+    'sample',
+    fixtures.responses.samples,
+    definitionValidator(connectionJsonSchema, 'sampleResult'),
+    sampleResultSchema,
+  ],
+  [
+    'sample error',
+    fixtures.responses.sampleErrors,
+    definitionValidator(connectionJsonSchema, 'sampleError'),
+    sampleErrorSchema,
+  ],
 ];
+
+/**
+ * The pairings sampledMessage's description states in words, held beside the
+ * Go half in agent/internal/httpapi/connections_fixtures_test.go: a marker
+ * exactly on the base64 form, text that is valid UTF-8 with no NUL, no
+ * marker on a null, and valueBytes the payload's original length.
+ */
+const isTextForm = (text: string): boolean => {
+  const bytes = new TextEncoder().encode(text);
+  try {
+    return (
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes) === text &&
+      !text.includes('\0')
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isBase64Form = (text: string): boolean => {
+  if (
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      text,
+    )
+  ) {
+    return false;
+  }
+  try {
+    atob(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const fieldHolds = (
+  content: string | null,
+  encoding: string | undefined,
+): boolean => {
+  if (content === null) {
+    return encoding === undefined;
+  }
+  return encoding === 'base64' ? isBase64Form(content) : isTextForm(content);
+};
+
+const spelledLength = (text: string, encoding: string | undefined): number =>
+  encoding === 'base64'
+    ? atob(text).length
+    : new TextEncoder().encode(text).length;
+
+const pairingsHold = (result: SampleResult): boolean =>
+  result.messages.every((message: SampledMessage) => {
+    if (!fieldHolds(message.key, message.keyEncoding)) {
+      return false;
+    }
+    if (!fieldHolds(message.value, message.valueEncoding)) {
+      return false;
+    }
+    if (
+      !message.headers.every((header) =>
+        fieldHolds(header.value, header.valueEncoding),
+      )
+    ) {
+      return false;
+    }
+    const spelled = spelledLength(message.value, message.valueEncoding);
+    return message.truncated
+      ? message.valueBytes > spelled
+      : message.valueBytes === spelled;
+  });
+
+describe('the sample pairings', () => {
+  it.each(fixtures.responses.samples.valid.map((c) => [c.name, c] as const))(
+    '%s holds every pairing',
+    (_name, c) => {
+      expect(pairingsHold(c.body as SampleResult)).toBe(true);
+    },
+  );
+  it.each(
+    (fixtures.responses.samples.pairingViolations ?? []).map(
+      (c) => [c.name, c] as const,
+    ),
+  )('%s passes the schema and the Zod but breaks a pairing', (_name, c) => {
+    const validator = definitionValidator(connectionJsonSchema, 'sampleResult');
+    expect(validator.validate(c.body).errors).toEqual([]);
+    expect(sampleResultSchema.safeParse(c.body).success).toBe(true);
+    expect(pairingsHold(c.body as SampleResult)).toBe(false);
+  });
+});
 
 describe.each(groups)('the %s shape', (_group, cases, validator, zod) => {
   it.each(cases.valid.map((c) => [c.name, c] as const))(

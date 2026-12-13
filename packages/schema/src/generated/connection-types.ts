@@ -104,9 +104,47 @@ export type UncheckedReason =
  */
 export type ConnectionsErrorKind =
   'invalid' | 'notFound' | 'duplicateName' | 'referenced' | 'io';
+/**
+ * The topic a sample is taken from, using the characters Kafka itself accepts. The agent also refuses the names '.' and '..', which Kafka reserves.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleTopic".
+ */
+export type SampleTopic = string;
+/**
+ * How a byte field of a sampled message is spelled in JSON. The only value is base64, marking standard-alphabet padded base64 that decodes to the field's exact bytes. The marker is absent exactly when the field is plain text: valid UTF-8 with no NUL byte. A marker is never present without the base64 form, and a text field never holds bytes that are not valid UTF-8 without a NUL; both pairings are held by the fixture tests, not by this schema.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampledEncoding".
+ */
+export type SampledEncoding = 'base64';
+/**
+ * How a sample's wait ended. count: the requested (or defaulted) number of messages arrived. idle: the idle window elapsed with no new message, counted from the last one received or from the start when none arrived; an idle sample with no messages means no message arrived during the window, not that the topic is empty, because sampling starts at each partition's latest end. timeout: the overall deadline elapsed first, and the messages collected by then are returned marked as partial by this outcome.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleOutcome".
+ */
+export type SampleOutcome = 'count' | 'idle' | 'timeout';
+/**
+ * Why a sample could not be taken; a client branches on this, not on the message. invalid: the body is not the request sent as JSON within the size cap with each field once and spelled exactly, or its values are not valid (problems say where, and a count above the cap names the cap). notFound: no connection has the name. topicMissing: the named topic does not exist on the cluster, told apart from a connection that could not be reached at all. dns: a broker address could not be resolved. tls: the TLS handshake or certificate handling failed. auth: the broker refused the SASL credentials. advertisedListener: the broker answered but sent the client to an advertised address that could not be used. timeout: connecting or reading metadata did not finish within the deadline. busy: too many samples are already running. io: anything else, with nothing from the underlying error.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleErrorKind".
+ */
+export type SampleErrorKind =
+  | 'invalid'
+  | 'notFound'
+  | 'topicMissing'
+  | 'dns'
+  | 'tls'
+  | 'auth'
+  | 'advertisedListener'
+  | 'timeout'
+  | 'busy'
+  | 'io';
 
 /**
- * Named connections to external Kafka clusters (#24), and every shape the agent's connection endpoints take and answer: GET /api/connections lists them as a ConnectionList, GET /api/connections/names answers a ConnectionNameList, POST /api/connections takes a Connection and answers a ConnectionSummary, PUT /api/connections takes a ConnectionUpdate and answers a ConnectionSummary, DELETE /api/connections takes a ConnectionDelete and answers what is left as a ConnectionList. A request that could not be served is answered with a ConnectionsError. A connection is kept by the agent in its own configuration directory, never in a pipeline file; a pipeline names it with the same name rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may carry them, and no answer ever does, only whether each is set. The combination rules stated in the descriptions below (which fields a protocol allows and needs, a client certificate and its key going together, no bootstrap server twice) are not JSON Schema keywords, because the Zod generator drops if/then; they are implemented in agent/internal/connections/rules.go and packages/schema/src/connection-rules.ts and held to the same answers by schema/fixtures/connections.json. This file is the single source of truth for these shapes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Named connections to external Kafka clusters (#24), and every shape the agent's connection endpoints take and answer: GET /api/connections lists them as a ConnectionList, GET /api/connections/names answers a ConnectionNameList, POST /api/connections takes a Connection and answers a ConnectionSummary, PUT /api/connections takes a ConnectionUpdate and answers a ConnectionSummary, DELETE /api/connections takes a ConnectionDelete and answers what is left as a ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection name, a topic and an optional count) and answers a SampleResult: a bounded set of live messages sampled from the topic's latest end, which outcome says how the wait ended. A request that could not be served is answered with a ConnectionsError, and a sample that could not be taken with a SampleError. A connection is kept by the agent in its own configuration directory, never in a pipeline file; a pipeline names it with the same name rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may carry them, and no answer ever does, only whether each is set. The combination rules stated in the descriptions below (which fields a protocol allows and needs, a client certificate and its key going together, no bootstrap server twice) are not JSON Schema keywords, because the Zod generator drops if/then; they are implemented in agent/internal/connections/rules.go and packages/schema/src/connection-rules.ts and held to the same answers by schema/fixtures/connections.json. This file is the single source of truth for these shapes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface ConnectionList {
   /**
@@ -262,4 +300,92 @@ export interface ConnectionsError {
    * For referenced, every pipeline or root that could not be checked.
    */
   unchecked?: UncheckedPlace[];
+}
+/**
+ * One header of a sampled message, in the order the record carries it. A header present with a null value is not an absent header, and an empty value is not a null one.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampledHeader".
+ */
+export interface SampledHeader {
+  name: string;
+  /**
+   * The header value's bytes, spelled per its encoding. Null when the header has no value; the empty string when it has a value of no bytes.
+   */
+  value: string | null;
+  valueEncoding?: SampledEncoding;
+}
+/**
+ * One message sampled live from a topic (#26): its key, payload, headers, timestamp, partition and offset, exactly as the record carries them, with two honesty fields. truncated is true exactly when the payload was longer than the sampler's per-payload cap, in which case value holds only the first cap-many bytes (spelled per valueEncoding). valueBytes is always the payload's original length in bytes, so an untruncated message's valueBytes is the length of the bytes its value spells. A null key is not an empty key, and a payload is never null: an empty payload is the empty string with valueBytes 0. The encoding pairings sampledEncoding states, and these two, are held by the fixture tests.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampledMessage".
+ */
+export interface SampledMessage {
+  /**
+   * The record key's bytes, spelled per keyEncoding. Null when the record has no key; the empty string when it has a key of no bytes.
+   */
+  key: string | null;
+  keyEncoding?: SampledEncoding;
+  /**
+   * The record payload's bytes (its first cap-many bytes when truncated is true), spelled per valueEncoding. Never null.
+   */
+  value: string;
+  valueEncoding?: SampledEncoding;
+  /**
+   * The record's headers in order, repeated names included; empty when it has none.
+   */
+  headers: SampledHeader[];
+  /**
+   * The record's timestamp, RFC 3339 in UTC with millisecond precision.
+   */
+  timestamp: string;
+  partition: number;
+  offset: number;
+  /**
+   * True when the payload exceeded the per-payload cap and value holds only its first cap-many bytes.
+   */
+  truncated: boolean;
+  /**
+   * The payload's original length in bytes, before any truncation.
+   */
+  valueBytes: number;
+}
+/**
+ * The body of POST /api/connections/sample: the stored connection to sample through, the topic, and how many live messages to wait for. Sent as Content-Type: application/json, at most 8192 bytes, each field once and spelled exactly. count is optional: absent means the server's default (10). A count above the server's cap (100) is refused invalid with the cap in the sentence, never silently clamped, and a count below 1 is likewise invalid.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleRequest".
+ */
+export interface SampleRequest {
+  name: ConnectionName;
+  topic: SampleTopic;
+  count?: number;
+}
+/**
+ * The answer to a sample that ran: the messages collected, in the order the consumer delivered them, and how the wait ended. An idle result on an existing topic may hold no messages and is never an error.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleResult".
+ */
+export interface SampleResult {
+  messages: SampledMessage[];
+  outcome: SampleOutcome;
+}
+/**
+ * The answer to a sample request that could not be served: a kind and a fixed sentence for it, and nothing from the underlying error and no credential. invalid carries problems, each naming the field it is about. A message payload is user data and is returned as-is in a SampleResult; that is sampling's point, and no connection credential is ever in either answer.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "sampleError".
+ */
+export interface SampleError {
+  error: SampleErrorKind;
+  /**
+   * A sentence for a person, the same for every request with this kind.
+   */
+  message: string;
+  /**
+   * For invalid, every way the request is not valid; empty when the body itself could not be read.
+   */
+  problems?: ConnectionProblem[];
 }

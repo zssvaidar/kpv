@@ -13,6 +13,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sample"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
 
@@ -89,6 +90,9 @@ type guard struct {
 	// imports is what the import endpoints (#96) run through. A nil
 	// imports answers those routes with the uniform rejection.
 	imports *importer.Store
+	// sampler is what the sample endpoints (#26) run through. A nil
+	// sampler answers those routes with the uniform rejection.
+	sampler *sample.Sampler
 }
 
 // wrap returns next behind the checks. Every request, including one that

@@ -210,6 +210,27 @@ func (f *fixture) bodiesAndHeaders(t *testing.T) {
 	}
 }
 
+// bodyIssues are the bodies a route accepts against the shipped controls.
+var bodyIssues = map[string]int{
+	"POST /api/pipelines a lone \\ud800":    106,
+	"POST /api/pipelines a NUL in a string": 106,
+}
+
+// neverEndingBodyIssues are the routes whose answer to a body that never
+// ends waits for more than twice their cap.
+var neverEndingBodyIssues = map[string]int{
+	"POST /api/roots":     104,
+	"DELETE /api/roots":   104,
+	"POST /api/pipelines": 104,
+	// The sample route (#26), 8192 bytes.
+	"POST /api/connections/sample": 104,
+	// The working-copy routes (#43), 8192 bytes each.
+	"POST /api/workcopies/apply":      104,
+	"POST /api/workcopies/restore":    104,
+	"POST /api/workcopies/discard":    104,
+	"DELETE /api/workcopies/snapshot": 104,
+}
+
 // neverEndingBody sends a chunked body that never ends: twice the cap and
 // then nothing more, and the answer or the connection closing must arrive
 // without more being sent. The read is bounded well inside readTimeout, so
