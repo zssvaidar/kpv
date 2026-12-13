@@ -11,8 +11,8 @@ Adding a route
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
   `/api/pipelines/source`, `/api/pipelines/files`,
-  `/api/pipelines/generated`, `/api/connections` and
-  `/api/workcopies` are
+  `/api/pipelines/generated`, `/api/pipelines/deploy`,
+  `/api/connections` and `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
   `mux.Handle` statement directly in `newHandler` with a pattern constant or
@@ -168,6 +168,30 @@ The generated-files endpoints (`generated.go`, #70, slice 2)
   path or underlying text; refusals are logged by kind only.
   `generated_test.go` has the rejection matrix and the end-to-end route
   tests; `generated_fixtures_test.go` holds the shared fixtures
+
+The deploy endpoint (`deploy.go`, #32, slice 1)
+
+- `POST /api/pipelines/deploy` takes `{root, directory?}` (the strict
+  reader, at most 8192 bytes) and answers a `DeployReport` at 200
+  whenever the operation ran, or a `DeployError` for one that never ran.
+  It goes through the `*deploy.Store` in `Options.Deploy`
+  (`internal/deploy`); this package imports only that service, never
+  `internal/codegen`, `internal/pipeline` or `internal/process`
+  (`source_test.go` bans all three), and the report's captured output
+  arrives already redacted by the service. A nil service is the uniform
+  rejection, like every other
+- a build takes minutes, so the handler extends the connection's write
+  deadline for this route alone (`deployWriteTimeout`, 15 minutes: the
+  process up bound plus its cleanup bound plus margin); the server's
+  30-second write timeout would otherwise expire under a healthy build
+  and drop the report. Setting it fails quietly where the writer cannot
+- failures answer `DeployError` kinds with fixed sentences from
+  `deployFailures`, `reason` exactly when `rootUnavailable`, and the
+  failing prerequisites' sentences exactly when `prerequisites`; no
+  path or underlying text, and refusals are logged by kind only.
+  `deploy_test.go` has the rejection matrix, the location kinds and the
+  end-to-end route over a fake docker;
+  `deploy_fixtures_test.go` holds the shared fixtures
 
 The working-copy endpoints (`workcopies.go`, #43)
 

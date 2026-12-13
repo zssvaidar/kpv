@@ -1,0 +1,218 @@
+// The Go half of the shared deploy fixtures (#32). The TypeScript half
+// is packages/schema/src/deploy-fixtures.test.ts and reads the same
+// file, so what the agent sends and takes and what the browser parses
+// and sends are held to the same cases.
+
+package httpapi
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+)
+
+const (
+	// deployFixtures is the one set of fixtures, outside the Go module.
+	deployFixtures = "../../../schema/fixtures/deploy-responses.json"
+	// deploySchemaCopy is the copy of schema/deploy.schema.json
+	// generation writes beside the generated structs, for these tests only.
+	deploySchemaCopy = "deploy.schema.json"
+	deploySchemaID   = "https://github.com/zssvaidar/kpv/schema/deploy.schema.json"
+)
+
+type deployFixtureFile struct {
+	Requests          directoryFixtureSet `json:"requests"`
+	Reports           directoryFixtureSet `json:"reports"`
+	Errors            directoryFixtureSet `json:"errors"`
+	PairingViolations struct {
+		Reports []directoryFixtureCase `json:"reports"`
+		Errors  []directoryFixtureCase `json:"errors"`
+	} `json:"pairingViolations"`
+}
+
+// deploySchemaSet is every shape in the deploy schema, compiled.
+type deploySchemaSet struct {
+	request, report, failure *jsonschema.Schema
+}
+
+func deploySchemas(t *testing.T) deploySchemaSet {
+	t.Helper()
+	raw, err := os.ReadFile(deploySchemaCopy)
+	if err != nil {
+		t.Fatalf("read the generated schema copy: %v", err)
+	}
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode the generated schema: %v", err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource(deploySchemaID, document); err != nil {
+		t.Fatalf("add the generated schema: %v", err)
+	}
+	compile := func(location string) *jsonschema.Schema {
+		schema, err := compiler.Compile(deploySchemaID + location)
+		if err != nil {
+			t.Fatalf("compile %s: %v", location, err)
+		}
+		return schema
+	}
+	return deploySchemaSet{
+		request: compile(""),
+		report:  compile("#/$defs/deployReport"),
+		failure: compile("#/$defs/deployError"),
+	}
+}
+
+func loadDeployFixtures(t *testing.T) deployFixtureFile {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Clean(deployFixtures))
+	if err != nil {
+		t.Fatalf("read the shared deploy fixtures: %v", err)
+	}
+	var loaded deployFixtureFile
+	if err := json.Unmarshal(raw, &loaded); err != nil {
+		t.Fatalf("decode the shared deploy fixtures: %v", err)
+	}
+	for name, set := range map[string]directoryFixtureSet{
+		"requests": loaded.Requests, "reports": loaded.Reports, "errors": loaded.Errors,
+	} {
+		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
+			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
+		}
+	}
+	if len(loaded.PairingViolations.Reports) == 0 || len(loaded.PairingViolations.Errors) == 0 {
+		t.Fatal("there are no pairing violations, so the pairings are not tested")
+	}
+	return loaded
+}
+
+// deployStepOrder is the order a report lists its steps.
+var deployStepOrder = []DeployStepName{
+	DeployStepNamePrerequisites, DeployStepNameEnvironment, DeployStepNameGenerate,
+	DeployStepNameUp, DeployStepNameCleanup,
+}
+
+// deployPairingsHold reports whether a shape keeps the pairings the
+// schema states in words: the five steps in order, output only on the
+// up and cleanup steps, a problem exactly when a step failed, each
+// problem field with exactly its kind, an error's reason exactly with
+// rootUnavailable and its sentences exactly with prerequisites.
+func deployPairingsHold(value any) bool {
+	switch typed := value.(type) {
+	case *DeployReport:
+		if len(typed.Steps) != len(deployStepOrder) {
+			return false
+		}
+		failed := false
+		for i, step := range typed.Steps {
+			if step.Step != deployStepOrder[i] {
+				return false
+			}
+			if step.Output != nil && step.Step != DeployStepNameUp && step.Step != DeployStepNameCleanup {
+				return false
+			}
+			if step.Status == DeployStepStatusFailed {
+				failed = true
+			}
+		}
+		if (typed.Problem != nil) != failed {
+			return false
+		}
+		return typed.Problem == nil || deployProblemPaired(typed.Problem)
+	case *DeployError:
+		return (typed.Error == DeployErrorKindRootUnavailable) == (typed.Reason != nil) &&
+			(typed.Error == DeployErrorKindPrerequisites) == (typed.Sentences != nil)
+	}
+	return true
+}
+
+func deployProblemPaired(problem *DeployProblem) bool {
+	if (problem.Kind == DeployProblemKindGeneratorFailed) != (problem.Generator != nil) {
+		return false
+	}
+	if (problem.Kind == DeployProblemKindUpFailed) != (problem.ProcessKind != nil) {
+		return false
+	}
+	if problem.Paths != nil && problem.Kind != DeployProblemKindConflicts && problem.Kind != DeployProblemKindGenerateFailed {
+		return false
+	}
+	if problem.Kind == DeployProblemKindConflicts && len(problem.Paths) == 0 {
+		return false
+	}
+	if problem.Kind != DeployProblemKindEnvironmentRefused &&
+		(problem.Variable != nil || problem.BlockID != nil || problem.Connection != nil) {
+		return false
+	}
+	return true
+}
+
+func TestTheDeployFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
+	t.Parallel()
+	fixtures := loadDeployFixtures(t)
+	schemas := deploySchemas(t)
+	for _, group := range []struct {
+		name   string
+		set    directoryFixtureSet
+		schema *jsonschema.Schema
+		into   func() any
+	}{
+		{"request", fixtures.Requests, schemas.request, func() any { return &DeployRequest{} }},
+		{"report", fixtures.Reports, schemas.report, func() any { return &DeployReport{} }},
+		{"error", fixtures.Errors, schemas.failure, func() any { return &DeployError{} }},
+	} {
+		for _, fixture := range group.set.Valid {
+			t.Run(group.name+"/"+fixture.Name, func(t *testing.T) {
+				if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {
+					t.Fatalf("should be valid (%s): %v", fixture.Why, err)
+				}
+				into := group.into()
+				if err := json.Unmarshal(fixture.Body, into); err != nil {
+					t.Fatalf("does not parse into the generated struct: %v", err)
+				}
+				again, err := json.Marshal(into)
+				if err != nil {
+					t.Fatalf("does not marshal back: %v", err)
+				}
+				if err := group.schema.Validate(decodeDocument(t, again)); err != nil {
+					t.Fatalf("not valid after a round trip (%s): %v", again, err)
+				}
+				if !deployPairingsHold(into) {
+					t.Errorf("breaks a pairing the schema states: %s", fixture.Body)
+				}
+				if failure, ok := into.(*DeployError); ok && deployFailures[failure.Error].message != failure.Message {
+					t.Errorf("the %s message is not the handler table's: %q", failure.Error, failure.Message)
+				}
+			})
+		}
+		for _, fixture := range group.set.Invalid {
+			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err == nil {
+				t.Errorf("%s %s should be invalid (%s), and the schema accepted it", group.name, fixture.Name, fixture.Why)
+			}
+		}
+	}
+	for _, group := range []struct {
+		cases  []directoryFixtureCase
+		schema *jsonschema.Schema
+		into   func() any
+	}{
+		{fixtures.PairingViolations.Reports, schemas.report, func() any { return &DeployReport{} }},
+		{fixtures.PairingViolations.Errors, schemas.failure, func() any { return &DeployError{} }},
+	} {
+		for _, fixture := range group.cases {
+			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {
+				t.Errorf("pairing violation %s should pass the schema: %v", fixture.Name, err)
+			}
+			into := group.into()
+			if err := json.Unmarshal(fixture.Body, into); err != nil {
+				t.Fatalf("%s does not parse: %v", fixture.Name, err)
+			}
+			if deployPairingsHold(into) {
+				t.Errorf("pairing violation %s keeps every pairing (%s)", fixture.Name, fixture.Why)
+			}
+		}
+	}
+}

@@ -1,0 +1,192 @@
+// The TypeScript half of the shared deploy fixtures (#32). The Go half
+// is agent/internal/httpapi/deploy_fixtures_test.go and reads the same
+// file, so what the agent sends and takes and what the browser parses
+// and sends are held to the same cases.
+
+import { readFileSync } from 'node:fs';
+
+import { Validator } from '@cfworker/json-schema';
+import { describe, expect, it } from 'vitest';
+import type { ZodType } from 'zod';
+
+import type { DeployError, DeployProblem, DeployReport } from './index.js';
+import {
+  deployErrorSchema,
+  deployJsonSchema,
+  deployReportSchema,
+  deployRequestSchema,
+  pipelinesJsonSchema,
+} from './index.js';
+
+interface Case {
+  name: string;
+  why: string;
+  body: unknown;
+}
+
+interface CaseSet {
+  valid: Case[];
+  invalid: Case[];
+}
+
+interface Fixtures {
+  requests: CaseSet;
+  reports: CaseSet;
+  errors: CaseSet;
+  pairingViolations: {
+    reports: Case[];
+    errors: Case[];
+  };
+}
+
+const fixtures = JSON.parse(
+  readFileSync(
+    new URL('../../../schema/fixtures/deploy-responses.json', import.meta.url),
+    'utf8',
+  ),
+) as Fixtures;
+
+// A definition is validated as a reference into a clone of the schema's
+// definitions, for the reason directory-fixtures.test.ts gives.
+const validatorFor = (definition: string | null): Validator =>
+  definition === null
+    ? new Validator(structuredClone(deployJsonSchema), '2020-12', false)
+    : new Validator(
+        {
+          $schema: deployJsonSchema['$schema'] as string,
+          $defs: structuredClone(deployJsonSchema['$defs']) as Record<
+            string,
+            unknown
+          >,
+          $ref: `#/$defs/${definition}`,
+        },
+        '2020-12',
+        false,
+      );
+
+const groups: [string, CaseSet, Validator, ZodType][] = [
+  ['request', fixtures.requests, validatorFor(null), deployRequestSchema],
+  [
+    'report',
+    fixtures.reports,
+    validatorFor('deployReport'),
+    deployReportSchema,
+  ],
+  ['error', fixtures.errors, validatorFor('deployError'), deployErrorSchema],
+];
+
+const stepOrder = [
+  'prerequisites',
+  'environment',
+  'generate',
+  'up',
+  'cleanup',
+] as const;
+
+/** Whether a problem keeps each field with exactly its kind. */
+const problemPaired = (problem: DeployProblem): boolean =>
+  (problem.kind === 'generatorFailed') === (problem.generator !== undefined) &&
+  (problem.kind === 'upFailed') === (problem.processKind !== undefined) &&
+  (problem.paths === undefined ||
+    problem.kind === 'conflicts' ||
+    problem.kind === 'generateFailed') &&
+  (problem.kind !== 'conflicts' || (problem.paths?.length ?? 0) > 0) &&
+  (problem.kind === 'environmentRefused' ||
+    (problem.variable === undefined &&
+      problem.blockId === undefined &&
+      problem.connection === undefined));
+
+/** Whether a report keeps its step order, output and problem pairings. */
+const reportPaired = (report: DeployReport): boolean => {
+  if (report.steps.length !== stepOrder.length) return false;
+  let failed = false;
+  for (const [index, step] of report.steps.entries()) {
+    if (step.step !== stepOrder[index]) return false;
+    if (
+      step.output !== undefined &&
+      step.step !== 'up' &&
+      step.step !== 'cleanup'
+    ) {
+      return false;
+    }
+    if (step.status === 'failed') failed = true;
+  }
+  if ((report.problem !== undefined) !== failed) return false;
+  return report.problem === undefined || problemPaired(report.problem);
+};
+
+/** Whether an error keeps the pairings its description states. */
+const errorPaired = (failure: DeployError): boolean =>
+  (failure.error === 'rootUnavailable') === (failure.reason !== undefined) &&
+  (failure.error === 'prerequisites') === (failure.sentences !== undefined);
+
+const paired = (
+  shape: 'request' | 'report' | 'error',
+  value: DeployReport | DeployError | object,
+): boolean => {
+  switch (shape) {
+    case 'report':
+      return reportPaired(value as DeployReport);
+    case 'error':
+      return errorPaired(value as DeployError);
+    case 'request':
+      return true;
+  }
+};
+
+describe('the deploy endpoint shapes in @kpv/schema', () => {
+  it('has fixtures of every kind, or it is asserting nothing', () => {
+    for (const [, set] of groups) {
+      expect(set.valid.length).toBeGreaterThan(0);
+      expect(set.invalid.length).toBeGreaterThan(0);
+    }
+    expect(fixtures.pairingViolations.reports.length).toBeGreaterThan(0);
+    expect(fixtures.pairingViolations.errors.length).toBeGreaterThan(0);
+  });
+
+  for (const [name, set, validator, zod] of groups) {
+    describe(`a valid ${name}`, () => {
+      it.each(set.valid)('is accepted: $name', ({ body, why }) => {
+        expect(validator.validate(body).valid, why).toBe(true);
+        const parsed = zod.safeParse(body);
+        expect(parsed.error?.issues ?? [], why).toEqual([]);
+        expect(
+          paired(name as 'request' | 'report' | 'error', parsed.data as never),
+          why,
+        ).toBe(true);
+      });
+    });
+
+    describe(`an invalid ${name}`, () => {
+      it.each(set.invalid)('is refused: $name', ({ body, why }) => {
+        expect(validator.validate(body).valid, why).toBe(false);
+        expect(zod.safeParse(body).success, why).toBe(false);
+      });
+    });
+  }
+
+  it('holds the pairings the schema states in words', () => {
+    const violations: [string, Case[], ZodType][] = [
+      ['report', fixtures.pairingViolations.reports, deployReportSchema],
+      ['error', fixtures.pairingViolations.errors, deployErrorSchema],
+    ];
+    for (const [name, cases, zod] of violations) {
+      for (const { body, why } of cases) {
+        const parsed = zod.safeParse(body);
+        expect(parsed.success, why).toBe(true);
+        expect(
+          paired(name as 'request' | 'report' | 'error', parsed.data as never),
+          why,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it('copies the open route root reasons', () => {
+    const defs = (schema: Readonly<Record<string, unknown>>) =>
+      schema['$defs'] as Record<string, Record<string, unknown>>;
+    expect(defs(deployJsonSchema)['deployRootReason']?.['enum']).toEqual(
+      defs(pipelinesJsonSchema)['pipelineRootReason']?.['enum'],
+    );
+  });
+});

@@ -1,0 +1,678 @@
+// Deploy's orchestration, through its real surfaces with a fake docker
+// on PATH: the real prereq probes, the real process template entry point
+// (recording its exact argv), the real connectionenv write, the real
+// codegen.Run, and the real compose generator — beside fixture runtime
+// and image generators, where a deliberate tiny Dockerfile is the point
+// (#20's real image generator is wired in cmd/agent and exercised by
+// the broker e2e; see CLAUDE.md).
+// The docker itself is the gated suite in docker_test.go. These tests
+// set HOME and PATH for the whole process, so none of them is parallel.
+
+package deploy
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/codegen"
+	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
+	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
+	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
+)
+
+// fixtureRuntime emits one plain file, so a hand edit of it is a
+// generation conflict a test can plant.
+func fixtureRuntime() codegen.Generator {
+	return codegen.GeneratorFunc("fixture-runtime", func(model *pipeline.Pipeline) ([]codegen.File, error) {
+		return []codegen.File{{Path: "runtime.txt", Content: []byte("runtime for " + string(model.ID) + "\n")}}, nil
+	})
+}
+
+// fixtureImage emits the two files #20's generator emits, with the
+// Dockerfile text the test chose: beside the real compose generator in
+// the always-on factory, in the shape cmd/agent wires the real pair.
+func fixtureImage(dockerfile string) codegen.Generator {
+	return codegen.GeneratorFunc("fixture-image", func(_ *pipeline.Pipeline) ([]codegen.File, error) {
+		return []codegen.File{
+			{Path: "Dockerfile", Content: []byte(dockerfile)},
+			{Path: "Dockerfile.dockerignore", Content: []byte(".env\n")},
+		}, nil
+	})
+}
+
+const fakeDockerfile = "FROM fake\nCMD [\"sleep\", \"3600\"]\n"
+
+type deployTree struct {
+	home, root string
+	pipe       string
+	guard      *projectfs.Guard
+	pipelines  *catalog.Catalog
+	store      *connections.Store
+	mapping    *connectionenv.Mapping
+	deploy     *Store
+	logs       *bytes.Buffer
+}
+
+func newDeployTree(t *testing.T, dockerfile string) *deployTree {
+	t.Helper()
+	return newDeployTreeWith(t, fixtureRuntime(), fixtureImage(dockerfile))
+}
+
+func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTree {
+	t.Helper()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree := &deployTree{home: filepath.Join(base, "home"), logs: &bytes.Buffer{}}
+	tree.root = filepath.Join(tree.home, "code")
+	tree.pipe = filepath.Join(tree.root, "orders")
+	if err := os.MkdirAll(tree.pipe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", tree.home)
+	logger := slog.New(slog.NewTextHandler(tree.logs, nil))
+
+	guard, err := projectfs.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+	browser, err := projectfs.NewBrowser(guard, tree.home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = browser.Close() })
+	roots, err := projectfs.OpenRoots(browser, filepath.Join(base, "config", "kpv", "roots.json"), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roots.Authorize(tree.root); err != nil {
+		t.Fatal(err)
+	}
+	pipelines, err := catalog.New(roots, guard, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := connections.Open(nil, nil, logger)
+	mapping := connectionenv.New(store, secrets.New(guard, logger))
+	tree.guard, tree.pipelines, tree.store, tree.mapping = guard, pipelines, store, mapping
+	tree.deploy = newStore(t, pipelines, guard, mapping, logger, runtime, image)
+	return tree
+}
+
+// newStore wires a Store the way the test's tree needs it; TestNewRefuses
+// builds its own variants around the same pieces.
+func newStore(t *testing.T, pipelines *catalog.Catalog, guard *projectfs.Guard, mapping *connectionenv.Mapping, logger *slog.Logger, runtime, image codegen.Generator) *Store {
+	t.Helper()
+	store, err := New(pipelines, guard, []LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: runtime},
+	}, func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{image, composepkg.NewFor(location.Root, location.Directory)}
+	}, composepkg.ProjectName, mapping, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func draftOf(fields map[string]any) connections.Draft {
+	draft := connections.Draft{Document: map[string]any{}, Credentials: map[string]secrets.Secret{}}
+	for key, value := range fields {
+		if connections.IsCredential(key) {
+			secret, problems := connections.Credential(key, value.(string))
+			draft.Credentials[key] = secret
+			draft.Problems = append(draft.Problems, problems...)
+			continue
+		}
+		if list, ok := value.([]string); ok {
+			items := make([]any, len(list))
+			for i, item := range list {
+				items[i] = item
+			}
+			value = items
+		}
+		draft.Document[key] = value
+	}
+	return draft
+}
+
+func (tree *deployTree) createConnection(t *testing.T, fields map[string]any) {
+	t.Helper()
+	if _, err := tree.store.Create(draftOf(fields)); err != nil {
+		t.Fatalf("storing %v: %v", fields["name"], err)
+	}
+}
+
+func (tree *deployTree) plaintextConnections(t *testing.T) {
+	t.Helper()
+	tree.createConnection(t, map[string]any{"name": "src-conn", "bootstrapServers": []string{"src-broker:9092"}, "securityProtocol": "PLAINTEXT"})
+	tree.createConnection(t, map[string]any{"name": "dst-conn", "bootstrapServers": []string{"dst-broker:9092"}, "securityProtocol": "PLAINTEXT"})
+}
+
+func deployPipelineYAML(sourceConnection, destConnection string) string {
+	line := func(indent, connection string) string {
+		if connection == "" {
+			return ""
+		}
+		return indent + "connection: " + connection + "\n"
+	}
+	return "id: orders\nlanguage: python\n" +
+		"source:\n  id: source\n  type: kafkaSource\n  topic: orders.in\n" + line("  ", sourceConnection) +
+		"destination:\n  id: destination\n  type: kafkaDestination\n  topic: orders.out\n" + line("  ", destConnection) +
+		"runtimeConfiguration:\n  networkMode: docker\n"
+}
+
+func (tree *deployTree) writePipeline(t *testing.T, sourceConnection, destConnection string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(deployPipelineYAML(sourceConnection, destConnection)), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (tree *deployTree) location() catalog.Location {
+	return catalog.Location{Root: tree.root, Directory: "orders"}
+}
+
+func (tree *deployTree) project() string {
+	return composepkg.ProjectName(tree.root, "orders", "orders")
+}
+
+// fakeDockerOnPath writes the stand-in docker into a scratch bin and
+// puts that bin first on PATH (the real system dirs follow, for the
+// script's own cat/sleep). The stand-in records every call's argv to
+// $HOME/docker-calls, answers the prereq probes, and behaves by the mode
+// in $HOME/fake-mode: ok (default), fail, echoenv (cat the .env it runs
+// beside), sleep (30s), faildown.
+func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
+	t.Helper()
+	bin := t.TempDir()
+	script := "#!/bin/sh\n" +
+		"printf '%s\\n' \"$*\" >> \"$HOME/docker-calls\"\n" +
+		"mode=ok; if [ -f \"$HOME/fake-mode\" ]; then read mode < \"$HOME/fake-mode\"; fi\n" +
+		"if [ \"$1\" = info ]; then echo 29.0; exit 0; fi\n" +
+		"if [ \"$1 $2\" = 'compose version' ]; then echo 'Docker Compose version v5.0'; exit 0; fi\n" +
+		"case \"$*\" in\n" +
+		"  *' up -d --build'*) up=1;;\n" +
+		"  *' down'*) up=0;;\n" +
+		"  *) echo \"unexpected docker argv: $*\" >&2; exit 9;;\n" +
+		"esac\n" +
+		"if [ \"$up\" = 1 ]; then\n" +
+		"  if [ \"$mode\" = fail ]; then echo 'build failed: planted-boom' >&2; exit 1; fi\n" +
+		"  if [ \"$mode\" = echoenv ]; then cat .env; fi\n" +
+		"  if [ \"$mode\" = sleep ]; then sleep 30; fi\n" +
+		"  echo fake-up-ok; exit 0\n" +
+		"fi\n" +
+		"if [ \"$mode\" = faildown ]; then echo 'down failed: planted-down-boom' >&2; exit 1; fi\n" +
+		"echo fake-down-ok; exit 0\n"
+	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":/usr/local/bin:/usr/bin:/bin")
+}
+
+func (tree *deployTree) dockerCalls(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(tree.home, "docker-calls"))
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+func (tree *deployTree) setMode(t *testing.T, mode string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tree.home, "fake-mode"), []byte(mode), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (tree *deployTree) clearCalls(t *testing.T) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(tree.home, "docker-calls"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func stepOf(t *testing.T, report *Report, name StepName) Step {
+	t.Helper()
+	for _, step := range report.Steps {
+		if step.Step == name {
+			return step
+		}
+	}
+	t.Fatalf("no %s step in %+v", name, report.Steps)
+	return Step{}
+}
+
+// snapshotTree is every file under dir by path relative to dir, with its
+// bytes: the tree-equality the missing/prerequisite cases are held to.
+func snapshotTree(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	err := filepath.WalkDir(dir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[rel] = string(data)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func sameSnapshot(t *testing.T, what string, before, after map[string]string) {
+	t.Helper()
+	if len(before) != len(after) {
+		t.Fatalf("%s changed the tree:\nbefore %v\nafter %v", what, keysOf(before), keysOf(after))
+	}
+	for path, text := range before {
+		if after[path] != text {
+			t.Fatalf("%s changed %s:\nbefore %q\nafter %q", what, path, text, after[path])
+		}
+	}
+}
+
+func keysOf(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
+}
+
+func TestDeployHappyPathWithFakeDocker(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	if err := os.WriteFile(filepath.Join(tree.pipe, ".env"), []byte("USER_LINE=keepme\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []struct {
+		step   StepName
+		status StepStatus
+	}{
+		{StepPrerequisites, StatusOK}, {StepEnvironment, StatusOK},
+		{StepGenerate, StatusOK}, {StepUp, StatusOK}, {StepCleanup, StatusSkipped},
+	} {
+		if got := stepOf(t, report, want.step); got.Status != want.status {
+			t.Errorf("%s is %s, want %s (report %+v)", want.step, got.Status, want.status, report.Steps)
+		}
+	}
+	if report.Problem != nil {
+		t.Errorf("a clean deploy carries a problem: %+v", report.Problem)
+	}
+	if up := stepOf(t, report, StepUp); !strings.Contains(up.Output, "fake-up-ok") {
+		t.Errorf("the up step's output is %q, want the fake's stdout", up.Output)
+	}
+	// The environment: the user's line stands, the marker block holds
+	// both sides' variables.
+	envText := readFile(t, filepath.Join(tree.pipe, ".env"))
+	for _, want := range []string{
+		"USER_LINE=keepme",
+		"KPV_SOURCE_BOOTSTRAP_SERVERS=\"src-broker:9092\"",
+		"KPV_DESTINATION_BOOTSTRAP_SERVERS=\"dst-broker:9092\"",
+		"# >>> kpv managed block",
+	} {
+		if !strings.Contains(envText, want) {
+			t.Errorf(".env does not hold %q:\n%s", want, envText)
+		}
+	}
+	// Generation: runtime fixture, image fixture, and the real compose
+	// file naming this pipeline's project.
+	for _, path := range []string{"runtime.txt", "Dockerfile", "Dockerfile.dockerignore", "compose.yaml"} {
+		if _, err := os.Lstat(filepath.Join(tree.pipe, "generated", path)); err != nil {
+			t.Errorf("generated/%s missing: %v", path, err)
+		}
+	}
+	composeText := readFile(t, filepath.Join(tree.pipe, "generated", "compose.yaml"))
+	if !strings.Contains(composeText, "name: "+tree.project()) {
+		t.Errorf("compose.yaml does not name the project:\n%s", composeText)
+	}
+	// The one docker invocation that matters, with the validated slot
+	// filled by the namer and nothing else: probes first, then up.
+	calls := tree.dockerCalls(t)
+	wantUp := "compose -f generated/compose.yaml -p " + tree.project() + " up -d --build"
+	if !strings.Contains(calls, wantUp) {
+		t.Errorf("docker calls do not hold %q:\n%s", wantUp, calls)
+	}
+	if strings.Count(calls, " up -d --build") != 1 {
+		t.Errorf("up ran %d times:\n%s", strings.Count(calls, " up -d --build"), calls)
+	}
+}
+
+func TestDeployBuildFailureReportsAndCleansUp(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.setMode(t, "fail")
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := stepOf(t, report, StepUp)
+	if up.Status != StatusFailed || !strings.Contains(up.Output, "planted-boom") {
+		t.Errorf("up is %+v, want failed with the planted build output", up)
+	}
+	if got := stepOf(t, report, StepCleanup); got.Status != StatusOK {
+		t.Errorf("cleanup is %s, want ok (the down ran)", got.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemUpFailed || report.Problem.ProcessKind != "exited" {
+		t.Errorf("problem is %+v, want upFailed/exited", report.Problem)
+	}
+	calls := tree.dockerCalls(t)
+	wantDown := "compose -f generated/compose.yaml -p " + tree.project() + " down"
+	if !strings.Contains(calls, wantDown) {
+		t.Errorf("no cleanup down with the same project:\n%s", calls)
+	}
+}
+
+func TestDeployWithNoDockerAnswersPrerequisitesAndWritesNothing(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	// A PATH with no docker in it: the real missing-Docker condition,
+	// reached through the real prereq probes.
+	t.Setenv("PATH", t.TempDir())
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	before := snapshotTree(t, tree.pipe)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if report != nil {
+		t.Fatalf("a prerequisites refusal answered a report: %+v", report)
+	}
+	var fault *Error
+	if !errors.As(err, &fault) || fault.Kind != KindPrerequisites {
+		t.Fatalf("err is %v, want kind prerequisites", err)
+	}
+	if len(fault.Sentences) != 2 ||
+		fault.Sentences[0] != "Docker is not installed." ||
+		fault.Sentences[1] != "Compose is not installed, because Docker is not installed." {
+		t.Errorf("sentences are %q, want Docker's then Compose's", fault.Sentences)
+	}
+	sameSnapshot(t, "a prerequisites refusal", before, snapshotTree(t, tree.pipe))
+	if _, err := os.Lstat(filepath.Join(tree.pipe, ".env")); !os.IsNotExist(err) {
+		t.Error("a prerequisites refusal wrote a .env")
+	}
+	if _, err := os.Lstat(filepath.Join(tree.pipe, "generated")); !os.IsNotExist(err) {
+		t.Error("a prerequisites refusal generated files")
+	}
+}
+
+func TestDeployEnvRefusalStopsBeforeGeneration(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.writePipeline(t, "no-such-connection", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepOf(t, report, StepEnvironment); got.Status != StatusFailed {
+		t.Errorf("environment is %s, want failed (%+v)", got.Status, report.Steps)
+	}
+	for _, step := range []StepName{StepGenerate, StepUp, StepCleanup} {
+		if got := stepOf(t, report, step); got.Status != StatusSkipped {
+			t.Errorf("%s is %s, want skipped", step, got.Status)
+		}
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemEnvironmentRefused ||
+		report.Problem.BlockID != "source" || report.Problem.Connection != "no-such-connection" {
+		t.Errorf("problem is %+v, want environmentRefused naming the block and connection", report.Problem)
+	}
+	if _, err := os.Lstat(filepath.Join(tree.pipe, "generated")); !os.IsNotExist(err) {
+		t.Error("an env refusal generated files")
+	}
+	if strings.Contains(tree.dockerCalls(t), " up ") {
+		t.Errorf("an env refusal built something:\n%s", tree.dockerCalls(t))
+	}
+}
+
+func TestDeployConflictsStopAtGenerateAndTheEnvStands(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	if _, err := tree.deploy.Deploy(context.Background(), tree.location()); err != nil {
+		t.Fatal(err)
+	}
+	// Hand-edit a generated file, then deploy again.
+	generatedPath := filepath.Join(tree.pipe, "generated", "runtime.txt")
+	if err := os.WriteFile(generatedPath, []byte("my hand edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tree.clearCalls(t)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepOf(t, report, StepGenerate); got.Status != StatusFailed {
+		t.Errorf("generate is %s, want failed", got.Status)
+	}
+	if got := stepOf(t, report, StepEnvironment); got.Status != StatusOK {
+		t.Errorf("environment is %s, want ok (its write stands)", got.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemConflicts ||
+		len(report.Problem.Paths) != 1 || report.Problem.Paths[0] != "runtime.txt" {
+		t.Errorf("problem is %+v, want conflicts listing runtime.txt", report.Problem)
+	}
+	if strings.Contains(tree.dockerCalls(t), " up ") {
+		t.Errorf("a conflicted deploy built something:\n%s", tree.dockerCalls(t))
+	}
+	if readFile(t, generatedPath) != "my hand edit\n" {
+		t.Error("the hand-edited file was overwritten")
+	}
+	if _, err := os.Lstat(filepath.Join(tree.pipe, ".env")); err != nil {
+		t.Errorf("the .env write from the environment step does not stand: %v", err)
+	}
+}
+
+func TestDeployRedactsCredentialsFromCapturedOutput(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.setMode(t, "echoenv")
+	const canary = "canary-password-9f27d1"
+	tree.createConnection(t, map[string]any{
+		"name": "src-conn", "bootstrapServers": []string{"src-broker:9092"},
+		"securityProtocol": "SASL_PLAINTEXT", "saslMechanism": "PLAIN",
+		"saslUsername": "orders-writer", "saslPassword": canary,
+	})
+	tree.createConnection(t, map[string]any{"name": "dst-conn", "bootstrapServers": []string{"dst-broker:9092"}, "securityProtocol": "PLAINTEXT"})
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := json.Marshal(report)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(encoded), canary) {
+		t.Errorf("the report carries the password:\n%s", encoded)
+	}
+	if strings.Contains(tree.logs.String(), canary) {
+		t.Errorf("a log line carries the password:\n%s", tree.logs.String())
+	}
+	if up := stepOf(t, report, StepUp); !strings.Contains(up.Output, "[redacted]") {
+		t.Errorf("the up output was not redacted: %q", up.Output)
+	}
+	// And the password reached the .env the build echoes: the redaction
+	// above is what stands between it and the answer.
+	if envText := readFile(t, filepath.Join(tree.pipe, ".env")); !strings.Contains(envText, canary) {
+		t.Fatalf("the .env does not hold the password, so the echo proved nothing:\n%s", envText)
+	}
+}
+
+func TestDeployCancelMidUpCleansUp(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.setMode(t, "sleep")
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	var report *Report
+	var err error
+	go func() {
+		report, err = tree.deploy.Deploy(ctx, tree.location())
+		close(done)
+	}()
+	// Cancel once the up is actually running (the fake recorded it).
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(tree.dockerCalls(t), " up -d --build") {
+		if time.Now().After(deadline) {
+			t.Fatalf("the up never started; calls:\n%s", tree.dockerCalls(t))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("Deploy did not return after the cancel")
+	}
+	if err != nil {
+		t.Fatalf("a canceled deploy answered an error, want its report: %v", err)
+	}
+	up := stepOf(t, report, StepUp)
+	if up.Status != StatusFailed {
+		t.Errorf("up is %s, want failed", up.Status)
+	}
+	if report.Problem == nil || report.Problem.ProcessKind != "canceled" {
+		t.Errorf("problem is %+v, want upFailed/canceled", report.Problem)
+	}
+	if got := stepOf(t, report, StepCleanup); got.Status != StatusOK {
+		t.Errorf("cleanup is %s, want ok: the down ran under a fresh context after the cancel (%+v)", got.Status, report.Steps)
+	}
+	if !strings.Contains(tree.dockerCalls(t), " down") {
+		t.Errorf("no cleanup down after the cancel:\n%s", tree.dockerCalls(t))
+	}
+}
+
+func TestDeployUnavailableLanguageWritesNothing(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	yaml := strings.Replace(deployPipelineYAML("", ""), "language: python", "language: typescript", 1)
+	if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshotTree(t, tree.pipe)
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if report != nil {
+		t.Fatalf("an unavailable language answered a report: %+v", report)
+	}
+	if KindOf(err) != KindUnavailable {
+		t.Fatalf("err kind is %s (%v), want unavailable", KindOf(err), err)
+	}
+	sameSnapshot(t, "an unavailable deploy", before, snapshotTree(t, tree.pipe))
+}
+
+func TestDeployTwiceRunsUpTwiceWithTheSameProject(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	for i := 0; i < 2; i++ {
+		report, err := tree.deploy.Deploy(context.Background(), tree.location())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := stepOf(t, report, StepUp); got.Status != StatusOK {
+			t.Fatalf("deploy %d: up is %s (%+v)", i+1, got.Status, report.Steps)
+		}
+	}
+	calls := tree.dockerCalls(t)
+	if n := strings.Count(calls, "compose -f generated/compose.yaml -p "+tree.project()+" up -d --build"); n != 2 {
+		t.Errorf("the same project came up %d times, want 2:\n%s", n, calls)
+	}
+}
+
+func TestNewRefusesBadWiring(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	pairs := []LanguageGenerator{{Language: pipeline.LanguagePython, Generator: fixtureRuntime()}}
+	factory := func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory)}
+	}
+	cases := []struct {
+		name string
+		make func() (*Store, error)
+	}{
+		{"nil catalog", func() (*Store, error) {
+			return New(nil, tree.guard, pairs, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"nil guard", func() (*Store, error) {
+			return New(tree.pipelines, nil, pairs, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"no pairs", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, nil, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"nil generator", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Language: pipeline.LanguagePython}}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"empty language", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Generator: fixtureRuntime()}}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"duplicate language", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{pairs[0], pairs[0]}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"nil factory", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, nil, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"nil namer", func() (*Store, error) { return New(tree.pipelines, tree.guard, pairs, factory, nil, tree.mapping, nil) }},
+		{"nil mapping", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, factory, composepkg.ProjectName, nil, nil)
+		}},
+	}
+	for _, c := range cases {
+		if store, err := c.make(); store != nil || KindOf(err) != KindInvalid {
+			t.Errorf("%s: New answered (%v, %v), want (nil, invalid)", c.name, store, err)
+		}
+	}
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}

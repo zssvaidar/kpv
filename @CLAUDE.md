@@ -33,6 +33,11 @@ Areas
 - `agent/internal/generated/CLAUDE.md` - the preview/resolve service over
   codegen: which generator a pipeline's language selects, the per-file
   choices, and the `pipelineSha256` re-check (#70)
+- `agent/internal/deploy/CLAUDE.md` - the deploy operation: the step order
+  (prerequisites, environment, generate, up, cleanup), the compose
+  process extension it runs through, what its synchronous report does
+  and does not promise (capture bounds, redaction), and its docker and
+  broker test commands (#32)
 - `agent/internal/codegen/python/CLAUDE.md` - the Python runtime generator:
   its templates, the emitted files, how its cases and end-to-end test run (#17)
 - `agent/internal/codegen/compose/CLAUDE.md` - the Compose generator: the

@@ -148,7 +148,7 @@ func importsOfFile(t *testing.T, file moduleFile) []string {
 // The one package that may start a process, and why. It is a single entry on
 // purpose: a second package that wants to start one goes through this one.
 var processAllowance = map[string]string{
-	"internal/process": "runs only a Program from its fixed table, with no shell, no argument from a request, and a kill of the whole process group after every run",
+	"internal/process": "runs only a Program from its fixed table (RunCompose's two entries with the one project slot validated inside process, #32), with no shell, no caller-chosen flag, executable or environment, and a kill of the whole process group after every run",
 }
 
 // What the allowance lets internal/process do that no other package may. A
@@ -169,6 +169,7 @@ var (
 // The packages whose non-test files may import internal/process, and why.
 // #51 and #36 add theirs here rather than making another exception.
 var processImporters = map[string]string{
+	"internal/deploy":       "runs docker compose up/down for a deploy, through RunCompose only (#32)",
 	"internal/parser":       "runs a parser sidecar (#37, #38, #39)",
 	"internal/prereq":       "runs the Docker, Compose, python3 and node probes (#51)",
 	"internal/pythonparser": "looks up the PythonParser entry it hands to parser.SidecarScript (#38)",
@@ -569,7 +570,11 @@ var processImportAllowlist = map[string]bool{
 // spelling, alias or function value reaches another.
 var processObjectAllowlist = map[string]map[string]bool{
 	"os/exec": {"CommandContext": true, "LookPath": true, "ErrWaitDelay": true, "Cmd": true},
-	"os":      {"Getenv": true, "LookupEnv": true, "ProcessState": true},
+	// os.Stat is RunCompose's working-directory validation (#32): the
+	// compose entry point stats the caller's directory to refuse a
+	// missing or non-directory path before anything starts. It reads a
+	// description only; nothing is opened through it.
+	"os":      {"Getenv": true, "LookupEnv": true, "ProcessState": true, "Stat": true},
 	"syscall": processSyscallNames,
 }
 
@@ -585,8 +590,11 @@ var cmdSelections = map[string]bool{
 
 // runnerFunction is the one function in internal/process that may hold a
 // command: the exec.CommandContext call, every *exec.Cmd and every use of
-// exec.Cmd are inside it.
-const runnerFunction = "Run"
+// exec.Cmd are inside it. It was Run until #32: RunCompose (compose.go)
+// runs the same table entries through the one core with a validated
+// project slot and working directory, so the core is the private execute
+// both entry points call, and Run itself holds no command any more.
+const runnerFunction = "execute"
 
 // lockedImporter shares one importer between the parallel tests that type
 // check: the packages it answers are complete and never change, but its
@@ -854,7 +862,7 @@ func typedSetViolations(files []moduleFile, label string) []string {
 			switch typed := node.(type) {
 			case *ast.FuncLit:
 				// The one function literal is the command's Cancel, assigned
-				// in Run. Nothing can read it back (Cancel is selected only
+				// in execute. Nothing can read it back (Cancel is selected only
 				// as an assignment's target), so it cannot leave Run; any
 				// other closure could carry the command or the call out.
 				assign, _ := parents[typed].(*ast.AssignStmt)
@@ -1320,13 +1328,13 @@ func TestTheTypedProcessScanCatchesEveryRoundFourRoute(t *testing.T) {
 		}
 	}
 
-	t.Run("a closure in Run carries the call out through a package variable", func(t *testing.T) {
+	t.Run("a closure in execute carries the call out through a package variable", func(t *testing.T) {
 		t.Parallel()
 		source, err := os.ReadFile(filepath.Join(moduleRoot(t), "internal", "process", "process.go"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		const call = "command := exec.CommandContext(running, path, program.args...)"
+		const call = "command := exec.CommandContext(running, path, args...)"
 		if !strings.Contains(string(source), call) {
 			t.Fatalf("process.go no longer has %q, so this plant needs rewriting", call)
 		}
@@ -1338,7 +1346,7 @@ func TestTheTypedProcessScanCatchesEveryRoundFourRoute(t *testing.T) {
 		}
 		return c.Wait()
 	}
-	command := spawn(running, path, program.args...)`, 1)
+	command := spawn(running, path, args...)`, 1)
 		violations := scan(t, map[string]string{"internal/process/process.go": escaped}, map[string]string{
 			"internal/process/plant.go": "package process\nvar PlantSpawn func(path string, args ...string) error\n",
 		})
@@ -1398,8 +1406,8 @@ func plantRun() { c := plantZero[*exec.Cmd](); _ = c.Start() }`, "type parameter
 func plantRun() { c := reflect.New(reflect.TypeOf((*exec.Cmd)(nil)).Elem()).Interface().(*exec.Cmd); _ = c.Start() }`, "imports reflect"},
 		{"a dereferenced copy", `import "os/exec"
 func plantCopy(c *exec.Cmd) { d := *c; d.Args[0] = "x"; _ = d.Start() }`, "value of type exec.Cmd"},
-		{"a copy inside Run's file", `import "os/exec"
-func plantCopy(c *exec.Cmd) { _ = c.Start() }`, "outside Run"},
+		{"a copy inside execute's file", `import "os/exec"
+func plantCopy(c *exec.Cmd) { _ = c.Start() }`, "outside execute"},
 		{"new(exec.Cmd)", `import "os/exec"
 func plantNew() { _ = new(exec.Cmd).Start() }`, "with new"},
 		{"an exec.Cmd literal", `import "os/exec"
@@ -1503,6 +1511,14 @@ func TestTheFilesystemIsOnlyReachedFromThePackagesAllowedToReachIt(t *testing.T)
 	allowed := map[string]string{
 		"internal/projectfs":  "is the package every filesystem call is supposed to go through",
 		"internal/sourcetest": "reads directories for the source tests and snapshots trees for them; its source_test.go holds that only _test.go files import it, so nothing production reaches a file through it",
+		// #32's one exception, stated: RunCompose stats its working
+		// directory to refuse a missing or non-directory path before
+		// anything starts. The directory deploy hands it is a guard-
+		// resolved real path, the stat opens nothing and reads no file,
+		// and the exec itself is the kernel's check. No other filesystem
+		// call is allowed here: this entry exists for os.Stat in
+		// compose.go alone, held further by processObjectAllowlist.
+		"internal/process": "stats RunCompose's working directory before starting (#32); opens nothing, reads no file",
 	}
 
 	files := parseModule(t)

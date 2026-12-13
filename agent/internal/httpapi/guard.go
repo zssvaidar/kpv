@@ -9,6 +9,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/channel"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
@@ -81,6 +82,9 @@ type guard struct {
 	// examination behind it. A nil generatedFiles answers those routes
 	// with the uniform rejection.
 	generatedFiles *generated.Store
+	// deploy is what the deploy endpoint (#32) runs through. A nil
+	// deploy answers that route with the uniform rejection.
+	deploy *deploy.Store
 }
 
 // wrap returns next behind the checks. Every request, including one that

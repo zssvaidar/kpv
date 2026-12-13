@@ -79,19 +79,24 @@ const (
 	KindOutputTooLarge Kind = "outputTooLarge"
 	KindUnsupported    Kind = "unsupported"
 	KindStartFailed    Kind = "startFailed"
+	// KindInvalidArgument is RunCompose's refusal of a project name or a
+	// working directory before anything starts (compose.go, #32). Run
+	// never answers it.
+	KindInvalidArgument Kind = "invalidArgument"
 )
 
 // sentences are the fixed words each Kind is said in.
 var sentences = map[Kind]string{
-	KindInvalidProgram: "the program is not one from the program table",
-	KindNotFound:       "the program is not installed on PATH",
-	KindExited:         "the program exited with a non-zero code",
-	KindSignaled:       "the program was killed by a signal",
-	KindTimedOut:       "the program ran past its time limit",
-	KindCanceled:       "the run was canceled",
-	KindOutputTooLarge: "the program wrote more output than it may",
-	KindUnsupported:    "starting a process is not supported on this system",
-	KindStartFailed:    "the program could not be started",
+	KindInvalidProgram:  "the program is not one from the program table",
+	KindNotFound:        "the program is not installed on PATH",
+	KindExited:          "the program exited with a non-zero code",
+	KindSignaled:        "the program was killed by a signal",
+	KindTimedOut:        "the program ran past its time limit",
+	KindCanceled:        "the run was canceled",
+	KindOutputTooLarge:  "the program wrote more output than it may",
+	KindUnsupported:     "starting a process is not supported on this system",
+	KindStartFailed:     "the program could not be started",
+	KindInvalidArgument: "the project name or working directory was not valid",
 }
 
 // Error is every error Run returns.
@@ -150,6 +155,24 @@ var (
 // left in the child's process group is killed before Run returns. Run is safe
 // to call concurrently.
 func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
+	out, err := execute(ctx, program, program.args, "/", stdin)
+	if err != nil {
+		return Output{}, err
+	}
+	return out, nil
+}
+
+// execute is the one execution core Run and RunCompose share (#32): the
+// timeout, the stdout cap, the retained stderr, the process-group kill and
+// the error kinds are all decided here, so the template entry point in
+// compose.go behaves exactly as Run. It differs from Run in two declared
+// ways only: the caller here is this package, choosing args (the program's
+// own, or its template with the one validated slot substituted) and dir
+// ("/" for Run, the validated pipeline directory for RunCompose); and it
+// answers the captured stdout and retained stderr even when the run fails,
+// which Run discards. RunCompose needs that captured output for its caller
+// (#32's deploy report); Run's answers are unchanged.
+func execute(ctx context.Context, program Program, args []string, dir string, stdin []byte) (Output, error) {
 	if program.executable == "" || program.limits.Timeout <= 0 || program.limits.MaxStdout <= 0 {
 		return Output{}, &Error{Kind: KindInvalidProgram}
 	}
@@ -169,10 +192,10 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 	stdout := &cappedBuffer{limit: program.limits.MaxStdout, stop: stop}
 	stderr := &retainedBuffer{}
 
-	command := exec.CommandContext(running, path, program.args...)
+	command := exec.CommandContext(running, path, args...)
 	command.Args[0] = program.executable
 	command.Env = environment(program.env)
-	command.Dir = "/"
+	command.Dir = dir
 	command.Stdin = bytes.NewReader(stdin)
 	command.Stdout = stdout
 	command.Stderr = stderr
@@ -187,7 +210,7 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 
 	if err := command.Start(); err != nil {
 		if running.Err() != nil {
-			return Output{}, interrupted(ctx, running, program, stderr)
+			return outputOf(stdout, stderr), interrupted(ctx, running, program, stderr)
 		}
 		return Output{}, &Error{Kind: KindStartFailed, Program: program.executable, Err: err}
 	}
@@ -195,7 +218,7 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 	killGroup(command.Process.Pid)
 
 	if stdout.overflowed() {
-		return Output{}, failure(KindOutputTooLarge, program, stderr, nil)
+		return outputOf(stdout, stderr), failure(KindOutputTooLarge, program, stderr, nil)
 	}
 	state := command.ProcessState
 	if state != nil && state.Success() {
@@ -204,26 +227,32 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 		// child that exited 0 succeeded even if the deadline passed while its
 		// pipes were being drained.
 		if waited == nil || errors.Is(waited, exec.ErrWaitDelay) {
-			kept, truncated := stderr.snapshot()
-			return Output{Stdout: stdout.bytes(), Stderr: kept, StderrTruncated: truncated}, nil
+			return outputOf(stdout, stderr), nil
 		}
 	}
 	if waited != nil && running.Err() != nil {
-		return Output{}, interrupted(ctx, running, program, stderr)
+		return outputOf(stdout, stderr), interrupted(ctx, running, program, stderr)
 	}
 	if state != nil {
 		if signal, signaled := signalOf(state); signaled {
 			failed := failure(KindSignaled, program, stderr, waited)
 			failed.Signal = signal
-			return Output{}, failed
+			return outputOf(stdout, stderr), failed
 		}
 		if code := state.ExitCode(); code > 0 {
 			failed := failure(KindExited, program, stderr, waited)
 			failed.ExitCode = code
-			return Output{}, failed
+			return outputOf(stdout, stderr), failed
 		}
 	}
-	return Output{}, failure(KindStartFailed, program, stderr, waited)
+	return outputOf(stdout, stderr), failure(KindStartFailed, program, stderr, waited)
+}
+
+// outputOf is what execute captured, answered on failure as well as success;
+// Run discards it on failure, RunCompose passes it to its caller.
+func outputOf(stdout *cappedBuffer, stderr *retainedBuffer) Output {
+	kept, truncated := stderr.snapshot()
+	return Output{Stdout: stdout.bytes(), Stderr: kept, StderrTruncated: truncated}
 }
 
 // interrupted classifies a run whose context ended before the child did.

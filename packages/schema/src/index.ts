@@ -94,6 +94,12 @@ export type * from './generated/generated-types.js';
 export * from './generated/generated-zod.js';
 export { generatedJsonSchema } from './generated/generated-json-schema.js';
 
+// The deploy endpoint (#32): a deploy request, the synchronous deploy
+// report, or an error.
+export type * from './generated/deploy-types.js';
+export * from './generated/deploy-zod.js';
+export { deployJsonSchema } from './generated/deploy-json-schema.js';
+
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.
 export type {

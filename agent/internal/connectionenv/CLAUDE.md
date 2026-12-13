@@ -3,8 +3,8 @@
 The deploy-time environment mapping (#68, slice 1 of its grooming split): the
 connection a pipeline's Kafka source and destination block name becomes the
 `KPV_` variables of the pipeline's `.env`. Deploy (#32) calls `Apply` and
-builds no environment of its own; nothing calls it yet, and no route serves
-it.
+builds no environment of its own; it is `Apply`'s first caller, behind
+`POST /api/pipelines/deploy`.
 
 It consumes three packages and nothing else from the agent
 (`source_test.go`): the connection store (#24, `internal/connections`), the
@@ -130,6 +130,18 @@ ways:
   canary password and a canary client key through every refusal and the write
   that goes through, renders every error and report, and also checks that the
   pipeline directory gained nothing but `.env` and `.gitignore`
+- `Redact(plan, text)` (redact.go, #32) is deploy's #32 addition here, the
+  one place a resolved credential may be taken apart for a caller: it
+  resolves the plan's connections from the same store and by the same
+  `Variables` rule `Apply` wrote from, and replaces every credential value
+  — the SASL username and password, each TLS variable's base64 value, and
+  the PEM texts and client key text behind them, longest first — with
+  `[redacted]`. Deploy runs it over captured build output before that
+  output is returned or logged. A block naming no connection contributes
+  nothing: a hand-set user value is not one this package resolved. The
+  reveals stay in `value.go` (`credentialValues`, `rawCredential`), held
+  by the same source test. `redact_test.go` holds every form, planted in
+  text built from the `.env` the mapping itself wrote
 
 ## How it is tested
 

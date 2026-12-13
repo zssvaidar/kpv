@@ -1,0 +1,184 @@
+// Code generated from schema/deploy.schema.json by scripts/generate-schema.mjs.
+// DO NOT EDIT. Run `pnpm run generate` instead; CI fails when packages/schema/src/generated/deploy-zod.ts is stale.
+
+import { z } from 'zod';
+
+export const deployStepNameSchema = z
+  .enum(['prerequisites', 'environment', 'generate', 'up', 'cleanup'])
+  .describe(
+    "The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).",
+  );
+
+export const deployStepStatusSchema = z
+  .enum(['ok', 'failed', 'skipped'])
+  .describe(
+    'What happened to one step: ok it completed; failed it stopped the deploy (every later step is skipped, cleanup included unless the up step is the one that failed, in which case cleanup ran); skipped it was not reached.',
+  );
+
+export const deployStepSchema = z
+  .object({
+    step: deployStepNameSchema,
+    status: deployStepStatusSchema,
+    output: z
+      .string()
+      .describe(
+        "The run's captured output, redacted. Present only on the up and cleanup steps, and only when the run wrote something.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    'One step of a deploy. output is present only on the up step, and on the cleanup step when its down run wrote anything: the captured stdout and retained stderr of that one run (stdout bounded by the process cap, stderr the first 64 KiB retained), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.',
+  );
+
+export const deployProblemKindSchema = z
+  .enum([
+    'conflicts',
+    'generatorFailed',
+    'generateFailed',
+    'environmentRefused',
+    'upFailed',
+  ])
+  .describe(
+    "Why a deploy that ran did not complete: conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy before anything is generated and names the variable, block and connection it is about, never a value; upFailed is the compose up run failing, after which the cleanup step's down has already been attempted.",
+  );
+
+export const deployGeneratedPathSchema = z
+  .string()
+  .min(1)
+  .describe(
+    "A path relative to generated/, segments separated by /. Only its presence is shaped here: the generator framework's own path rules remain the authority.",
+  );
+
+export const deployProblemSchema = z
+  .object({
+    kind: deployProblemKindSchema,
+    paths: z
+      .array(deployGeneratedPathSchema)
+      .describe(
+        'The generated paths the problem is about, relative to generated/. Present with conflicts (every conflicted path, including orphans Run reported beside them) and with generateFailed when files are reported.',
+      )
+      .optional(),
+    generator: z
+      .string()
+      .min(1)
+      .describe(
+        "The failing generator's name. Present exactly when kind is generatorFailed.",
+      )
+      .optional(),
+    variable: z
+      .string()
+      .min(1)
+      .describe(
+        'The environment variable the refusal is about. Present only with kind environmentRefused when the refusal names one; a variable name, never its value.',
+      )
+      .optional(),
+    blockId: z
+      .string()
+      .min(1)
+      .describe(
+        'The id of the block the refusal is about. Present only with kind environmentRefused when the refusal names one.',
+      )
+      .optional(),
+    connection: z
+      .string()
+      .min(1)
+      .describe(
+        'The connection the block names. Present only with kind environmentRefused when the refusal names one.',
+      )
+      .optional(),
+    processKind: z
+      .string()
+      .min(1)
+      .describe(
+        "How the compose up run ended, in process's kind words: exited, signaled, timedOut, canceled, outputTooLarge, notFound, unsupported or startFailed. Present exactly when kind is upFailed.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "Why a deploy that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed, the process outcome's kind word. No other combination is sent.",
+  );
+
+export const deployReportSchema = z
+  .object({
+    steps: z
+      .array(deployStepSchema)
+      .describe(
+        'All five steps, in order: prerequisites, environment, generate, up, cleanup. A step that was not reached is skipped: cleanup is skipped whenever the up step did not fail, and every step after a failed one is skipped.',
+      ),
+    problem: deployProblemSchema.optional(),
+  })
+  .strict()
+  .describe(
+    "The answer whenever a deploy ran (200): every step in running order — prerequisites, environment, generate, up, cleanup — with its status, and problem exactly when the deploy did not complete cleanly (some step failed). A report never carries a credential value: the up and cleanup steps' output is redacted before it is returned.",
+  );
+
+export const deployErrorKindSchema = z
+  .enum([
+    'invalid',
+    'notAuthorized',
+    'rootUnavailable',
+    'notFound',
+    'unreadable',
+    'unavailable',
+    'prerequisites',
+    'io',
+  ])
+  .describe(
+    "Why a deploy never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. io: a guard refusal resolving the opened directory, or anything else before the deploy could run.",
+  );
+
+export const deployRootReasonSchema = z
+  .enum([
+    'notFound',
+    'notDirectory',
+    'unreadable',
+    'forbidden',
+    'tooBroad',
+    'changed',
+    'overlaps',
+    'io',
+  ])
+  .describe(
+    "Why the root is unavailable, present exactly when error is rootUnavailable. The same values, with the same meaning, as pipelines.schema.json's PipelineRootReason, which GET /api/pipelines/open answers.",
+  );
+
+export const deployErrorSchema = z
+  .object({
+    error: deployErrorKindSchema,
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        'A sentence for a person, the same for every request with this kind.',
+      ),
+    reason: deployRootReasonSchema.optional(),
+    sentences: z
+      .array(z.string().min(1))
+      .min(1)
+      .describe(
+        "The failing prerequisites' own sentences. Present exactly when error is prerequisites.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "The answer to a deploy request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root and directory the request named. reason is present exactly when error is rootUnavailable; sentences (each unavailable prerequisite's own fixed sentence, Docker before Compose) exactly when error is prerequisites. Requests that ran — including an environment refusal, a generation conflict, a generator failure and a failed build — are answered with a DeployReport at 200 instead, never with this shape.",
+  );
+
+export const deployRequestSchema = z
+  .object({
+    root: z.string().min(1).describe('The root the pipeline is in, as listed.'),
+    directory: z
+      .string()
+      .min(1)
+      .describe(
+        "The pipeline's directory inside the root. Absent when the root itself is the pipeline.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "Deploy one pipeline (#32, slice 1): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one synchronous docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead. There is no live streaming in this slice: the up step's output is the bounded captured stdout and retained stderr of the finished run, redacted. This file is the single source of truth for that route; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+  );

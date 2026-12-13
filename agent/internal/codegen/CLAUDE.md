@@ -2,9 +2,9 @@
 
 Emits the files a pipeline is generated into, and holds the line between them
 and the user's code (#16). The package comment in `codegen.go` explains the
-model; the running agent reaches it only through `internal/generated`
-(#70: `Preview` and `Resolve` behind the preview/resolve routes), and
-`Run` itself still has no caller (deploy, #32, is its first).
+model; the running agent reaches `Preview` and `Resolve` only through
+`internal/generated` (#70, behind the preview/resolve routes), and `Run`
+through `internal/deploy` (#32, its first caller, behind the deploy route).
 
 - a `Generator` is a pure function: `*pipeline.Pipeline` in, `[]File` (paths
   relative to `generated/`, bytes) out. It never touches the filesystem; `Run`

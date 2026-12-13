@@ -29,6 +29,7 @@ entry in `.prettierignore` and the ESLint ignores (`eslint.config.mjs`).
 | `parser.schema.json`     | `agent/internal/parser/models_gen.go`                                                                 | `fixtures/parser-results.json`      | `parser-fixtures.test.ts`, `parser/fixtures_test.go`                                                  |
 | `workcopy.schema.json`   | `agent/internal/httpapi/workcopies_models_gen.go`                                                     | `fixtures/workcopy-responses.json`  | `workcopy-fixtures.test.ts`, `httpapi/workcopies_fixtures_test.go`                                    |
 | `generated.schema.json`  | `agent/internal/httpapi/generated_models_gen.go`                                                      | `fixtures/generated-responses.json` | `generated-fixtures.test.ts`, `httpapi/generated_fixtures_test.go`                                    |
+| `deploy.schema.json`     | `agent/internal/httpapi/deploy_models_gen.go`                                                         | `fixtures/deploy-responses.json`    | `deploy-fixtures.test.ts`, `httpapi/deploy_fixtures_test.go`                                          |
 
 The generators are pinned: `go-jsonschema` as a `tool` directive in
 `agent/go.mod`, `json-schema-to-typescript` and `json-schema-to-zod` as root
@@ -169,6 +170,18 @@ What a schema change can break without the change looking wrong
   verbatim (`discarded`, `staleChoice`, `invalidChoice`, …); `generatedPath`
   carries only a minimum length, and `codegen.checkPath` remains the path
   authority whose refusals surface per file in the report
+- `deploy.schema.json` (#32) copies `pipelines.schema.json`'s
+  `pipelineRootReason` as `deployRootReason`; generation fails when they
+  differ. Its pairings (a report lists all five steps in order, `output`
+  only on the up and cleanup steps, a problem exactly when a step failed;
+  a problem's `generator` and `processKind` exactly with their kinds,
+  `paths` only with conflicts/generateFailed and always with conflicts,
+  `variable`/`blockId`/`connection` only with environmentRefused; an
+  error's `reason` exactly when `rootUnavailable` and `sentences`
+  exactly when `prerequisites`) are held by `deploy-fixtures.test.ts` and
+  `httpapi/deploy_fixtures_test.go` with `pairingViolations`. A report
+  never holds a credential value: the up output is redacted by the
+  service before it is returned (deploy/CLAUDE.md)
 - The channel envelope is its own schema because it carries a pipeline id and
   is not a pipeline, and `internal/channel` may not import `internal/pipeline`
   (`agent/CLAUDE.md`)
