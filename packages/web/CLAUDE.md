@@ -1,7 +1,8 @@
 # @kpv/web
 
-Vite + React in strict TypeScript: the shell, the pipeline list, the graph
-editor, the full-file code view, the side panel, the directory picker, the Kafka connection screen,
+Vite + React in strict TypeScript: the shell, the pipeline list, the import
+flow, the graph editor, the full-file code view, the side panel, the directory
+picker, the Kafka connection screen,
 and the one client for the agent. Tests run in Node through the root
 `vitest.config.ts`: components are rendered to a string and code is handed
 its window, fetch and timers, so there is no DOM. There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
@@ -254,6 +255,40 @@ Rules a change can break
   else) and `send` writes subscribe/unsubscribe commands on the open
   socket; the controller unregisters and unsubscribes on dispose, which
   the shell calls when the controller is replaced.
+- the import flow (`src/import/`, #96, slice C): the pipeline list offers an
+  `Import` for each directory the agent lists as importable — an authorized
+  root (#63) or a directory directly inside one that holds no `pipeline.yaml`
+  (`ImportOffers` in `ImportFlow.tsx`, rendered per root by
+  `pipelines/PipelinesScreen.tsx` when the shell hands it the offering). A
+  directory that holds a `pipeline.yaml` is in the entries with the list's own
+  Open (#48) and in no offer; the agent's listing decides that, never the
+  page's reading of a path. `import/controller.ts` owns the flow and its three
+  read requests (`client.ts`'s `listImportable`, `detectImport` and
+  `importEntryPoint`, generated types only): starting an import sends the
+  detection, whose ranked candidates are shown with every reason the agent
+  gave and **nothing chosen** — `chosen` starts `null` with one candidate as
+  with several, so the single candidate is still shown and confirmed — and
+  confirming sends the import naming that entry point. A detection whose
+  outcome is not `found` says the agent's own sentence for that outcome and
+  stops there with no choice offered; a refusal says the kind's sentence from
+  `import/words.ts` (`unavailable` also shows the agent's program sentence)
+  and draws nothing. The answer's `pipeline` is parsed with the generated
+  `mappedPipelineSchema` before anything is drawn, as an opened pipeline's
+  document is parsed with the pipeline schema. The drawn result is
+  `ImportedView`: the read-only notice with every editing control disabled and
+  the reason tied to them (write-back is #97), the parser's and the mapping's
+  warnings, and `ImportedGraph` — React Flow over `import/layout.ts`, the
+  graph's own measurements (`graph/geometry.ts`) and the block components
+  (#10), so an opaque `unsupportedCode` block is the dashed node they already
+  draw and code outside every parser range (slice A's gap blocks) is visible.
+  Nothing is dragged, deleted or connected there (`readOnlyProps`), and a
+  drawn import stays drawn while disconnected, below the words saying why, as
+  an opened pipeline does. The model
+  is kept nowhere: leaving drops it and importing again re-detects, re-parses
+  and re-maps, which is the decision settled for #96. `dev/import.test.ts`
+  drives the real client and controller against a real agent on a real project
+  and compares the whole root byte for byte before and after every request,
+  refusals included: the import writes nothing into the project
 - `src/connection/monitor.ts` holds the connection state the status bar shows.
   The channel WebSocket is the liveness signal; on a drop one request says why,
   and it reconnects with backoff (`backoff.ts`: 250ms doubling to 10s) unless
@@ -272,6 +307,13 @@ Development (`pnpm dev`, `dev/`)
   touches the token
 - `server.cors` and `preview.cors` are off (#65), held by `dev/cors.test.ts`
 - `dev/dev.test.ts` runs all of this against a real agent, twice in a row
+- `dev/import.test.ts` (#96, slice C) starts the agent with a scratch `HOME`
+  and `XDG_CONFIG_HOME` (`startAgent`'s second argument), authorizes a project
+  inside that home and drives the page's own client and import controller
+  against it, comparing the whole root byte for byte around every request. The
+  client's `fetch` is wrapped only to add the `Origin` header a browser adds,
+  which the agent requires. Because the dev project now type-checks the page
+  client, `tsconfig.node.json` carries the DOM libs as well as the Node types
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out

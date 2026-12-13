@@ -218,6 +218,20 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
     'cancelDeploy',
     (api) => api.cancelDeploy({ root: '/home/user/code', directory: 'a' }),
   ],
+  ['listImportable', (api) => api.listImportable()],
+  [
+    'detectImport',
+    (api) => api.detectImport({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'importEntryPoint',
+    (api) =>
+      api.importEntryPoint({
+        root: '/home/user/code',
+        directory: 'a',
+        entryPoint: 'main.py',
+      }),
+  ],
 ];
 
 describe('createAgentClient', () => {
@@ -249,10 +263,13 @@ describe('createAgentClient', () => {
       'deleteConnection',
       'deployPipeline',
       'deployStatus',
+      'detectImport',
       'discardWorkcopy',
+      'importEntryPoint',
       'listConnectionNames',
       'listConnections',
       'listDirectories',
+      'listImportable',
       'listPipelines',
       'listRoots',
       'listSourceFiles',
@@ -1217,5 +1234,107 @@ describe('the deploy methods (#32)', () => {
         directory: 'orders',
       }),
     ).toEqual({ kind: 'error', status: 409, error: failure });
+  });
+});
+
+describe('the import methods (#96)', () => {
+  const list = { roots: [] as unknown[] };
+  const detection = {
+    languages: [],
+    candidates: [],
+    outcome: 'noSupportedLanguage',
+    message: 'No supported source files were found here.',
+    stopped: false,
+    warnings: [],
+  };
+  const answer = {
+    language: 'python',
+    entryPoint: 'main.py',
+    pipeline: { language: 'python', blocks: [], warnings: [] },
+  };
+
+  it('lists the importable directories with GET and no query at all', async () => {
+    const { api, sent } = client(() => json(200, list));
+    expect(await api.listImportable()).toEqual({ kind: 'ok', value: list });
+    const url = new URL(sent[0]?.url ?? '');
+    expect(url.pathname).toBe('/api/imports');
+    expect([...url.searchParams.keys()]).toEqual([]);
+    expect(sent[0]?.init?.method).toBe('GET');
+  });
+
+  it('detects with GET and the location as the open route takes it', async () => {
+    const { api, sent } = client(() => json(200, detection));
+    expect(
+      await api.detectImport({ root: '/home/user/code', directory: 'orders' }),
+    ).toEqual({ kind: 'ok', value: detection });
+    await api.detectImport({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/imports/detect');
+    expect([...first.searchParams.keys()]).toEqual(['root', 'directory']);
+    expect(sent[0]?.init?.method).toBe('GET');
+    // The root itself: no directory parameter at all, never an empty one.
+    expect([...new URL(sent[1]?.url ?? '').searchParams.keys()]).toEqual([
+      'root',
+    ]);
+  });
+
+  it('imports with POST and exactly the location and the entry point', async () => {
+    const { api, sent } = client(() => json(200, answer));
+    expect(
+      await api.importEntryPoint({
+        root: '/home/user/code',
+        directory: 'orders',
+        entryPoint: 'src/worker.py',
+      }),
+    ).toEqual({ kind: 'ok', value: answer });
+    await api.importEntryPoint({
+      root: '/home/user/single',
+      entryPoint: 'main.py',
+    });
+    const shapes = sent.map((request) => [
+      new URL(request.url).pathname,
+      request.init?.method,
+      JSON.parse(request.init?.body as string) as unknown,
+    ]);
+    expect(shapes).toEqual([
+      [
+        '/api/imports',
+        'POST',
+        {
+          root: '/home/user/code',
+          directory: 'orders',
+          entryPoint: 'src/worker.py',
+        },
+      ],
+      [
+        '/api/imports',
+        'POST',
+        { root: '/home/user/single', entryPoint: 'main.py' },
+      ],
+    ]);
+  });
+
+  it('carries a typed import error rather than a failure', async () => {
+    const failure = {
+      error: 'tooLarge',
+      message: 'the entry point is over 1 MiB',
+    };
+    const { api } = client(() => json(413, failure));
+    expect(
+      await api.importEntryPoint({
+        root: '/home/user/code',
+        entryPoint: 'main.py',
+      }),
+    ).toEqual({ kind: 'error', status: 413, error: failure });
+  });
+
+  it('reads an answer that is not the endpoint shape as a failure, parsing nothing', async () => {
+    const { api } = client(() => json(200, { language: 'python' }));
+    expect(
+      await api.importEntryPoint({
+        root: '/home/user/code',
+        entryPoint: 'main.py',
+      }),
+    ).toEqual({ kind: 'failed', status: 200 });
   });
 });

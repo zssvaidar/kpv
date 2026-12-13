@@ -1,0 +1,67 @@
+/* The import flow (#96, slice C): the offers in the pipeline list, the
+   entry-point choice, and the read-only notice above a drawn import. The
+   graph itself keeps the graph's own stylesheet; an opaque block is the
+   dashed node blocks.css already draws. */
+.import-offers {
+  list-style: none;
+  margin: 0.25rem 0;
+  padding: 0;
+}
+
+.import-offer {
+  padding: 0.125rem 0;
+}
+
+.import-directory {
+  font-weight: 600;
+}
+
+.import-flow,
+.imported-pipeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  min-height: 0;
+  flex: 1;
+}
+
+.import-where {
+  margin: 0;
+  font-family: monospace;
+}
+
+.import-candidates,
+.import-read-only fieldset {
+  border: 1px solid var(--border, #8884);
+  border-radius: 6px;
+}
+
+.import-candidate {
+  display: block;
+  padding: 0.25rem 0;
+}
+
+.import-reasons,
+.import-warnings,
+.import-languages {
+  list-style: none;
+  margin: 0.125rem 0 0.25rem 1.5rem;
+  padding: 0;
+}
+
+.import-error,
+.import-problem,
+.import-stopped {
+  border: 1px solid var(--border, #8884);
+  border-radius: 6px;
+  padding: 0.5rem 0.75rem;
+}
+
+.import-read-only-reason {
+  margin: 0 0 0.5rem;
+}
+
+.imported-graph {
+  flex: 1;
+  min-height: 20rem;
+}
