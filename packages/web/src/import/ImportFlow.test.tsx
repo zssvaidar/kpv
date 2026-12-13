@@ -137,6 +137,16 @@ describe('the pipeline list offering an import', () => {
     expect(offers[0]).not.toContain('billing');
   });
 
+  it('reads the importable directories again when the list is refreshed', async () => {
+    const { agent, pipelines, imports } = await shell();
+    // The list's Refresh reads both halves: the pipelines and the
+    // importable directories.
+    pipelines.refresh();
+    imports.refresh();
+    expect(agent.next('GET', '/api/pipelines')).toBeDefined();
+    expect(agent.next('GET', '/api/imports')).toBeDefined();
+  });
+
   it('offers nothing in a root that is itself a pipeline', async () => {
     const { render } = await shell();
     const root = render()

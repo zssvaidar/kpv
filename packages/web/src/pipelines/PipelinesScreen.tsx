@@ -80,6 +80,9 @@ export function PipelinesView(props: {
           type="button"
           onClick={() => {
             actions.refresh();
+            // The importable directories are read from disk again too, so
+            // Refresh means the same thing for both halves of the list.
+            imports?.actions.refresh();
           }}
           disabled={!state.online || state.loading}
         >
