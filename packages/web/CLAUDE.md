@@ -212,6 +212,27 @@ Rules a change can break
   first where one holds typed code. Discard and removing a snapshot ask
   first. How QA stages changes for a check by hand is in
   `agent/internal/workcopy/CLAUDE.md`
+- the generated-files view (`src/generated/`, #70): an opened pipeline shows
+  a `generated-summary` beside the staged summary whenever `generatedEntry`
+  (`choices.ts`) says there is something to show \u2014 preview conflicts, or a
+  last read that failed with a typed `GeneratedError` (so `unavailable` or
+  `unreadable` explain themselves); hidden before a read answers, when
+  clean, and for fixture pipelines. Its panel renders above the graph in
+  both shell branches, disabled while disconnected with the connection
+  state as the reason. `generated/controller.ts` owns every request
+  (through `client.ts`'s `previewGenerated` and `resolveGenerated`),
+  `choices.ts` derives the offered action server-shape-only (discard only
+  modified/unowned with hash and both texts, delete only orphaned with a
+  hash; nothing for not-regular/blocked/failed, and keep is omission),
+  holds `pipelineSha256` from the preview the choices came from, and drops
+  selections a re-preview drops. Discard candidates show the review's
+  `diffLines` (imported unchanged) labelled on-disk/yours vs
+  generated/replacing; orphans show their on-disk lines; not-regular files
+  are manual-only with Re-preview. A destructive submit asks one confirm
+  question naming paths/actions first; a 200 report renders per-file
+  outcomes, `manifestWritten` and the problem sentence, then the preview
+  reloads and choices reset; `changed`/`invalid` reload at once. Words are
+  exhaustive records over the generated enums (`words.ts`)
 - `src/connection/monitor.ts` holds the connection state the status bar shows.
   The channel WebSocket is the liveness signal; on a drop one request says why,
   and it reconnects with backoff (`backoff.ts`: 250ms doubling to 10s) unless

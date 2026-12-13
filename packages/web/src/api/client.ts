@@ -41,6 +41,10 @@ import type {
   CreatePipelineRequest,
   DirectoryError,
   DirectoryListing,
+  GeneratedError,
+  GeneratedPreview,
+  GeneratedReport,
+  GeneratedResolveRequest,
   Pipeline,
   PipelineDocument,
   PipelineList,
@@ -73,6 +77,9 @@ import {
   connectionsErrorSchema,
   directoryErrorSchema,
   directoryListingSchema,
+  generatedErrorSchema,
+  generatedPreviewSchema,
+  generatedReportSchema,
   pipelineDocumentSchema,
   pipelineListSchema,
   pipelineSavedSchema,
@@ -345,6 +352,26 @@ export interface AgentClient {
   discardWorkcopy(
     request: WorkcopyRevision,
   ): Promise<AgentResult<WorkcopyDiscarded, WorkcopyError>>;
+  /**
+   * The generated-file conflicts of one listed pipeline, each with the
+   * hash of its disk bytes and, for a discard, both texts:
+   * `GET /api/pipelines/generated/preview` (#70). The error's `error` is
+   * the kind: `unavailable` when no generator is wired for the pipeline's
+   * language, and the rest as in slice 2's table.
+   */
+  previewGenerated(
+    location: PipelineLocation,
+  ): Promise<AgentResult<GeneratedPreview, GeneratedError>>;
+  /**
+   * Resolves one listed pipeline's generated files by the person's
+   * per-file choices against the preview's `pipelineSha256`:
+   * `POST /api/pipelines/generated/resolve` (#70). Answered with a report
+   * at 200 whenever the resolve ran; a stale `pipelineSha256` is the
+   * `changed` error and nothing was written.
+   */
+  resolveGenerated(
+    request: GeneratedResolveRequest,
+  ): Promise<AgentResult<GeneratedReport, GeneratedError>>;
   /** Removes one snapshot: `DELETE /api/workcopies/snapshot` (#43). */
   removeSnapshot(
     request: WorkcopySnapshot,
@@ -684,6 +711,41 @@ export function createAgentClient(
       );
     },
 
+    previewGenerated(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/pipelines/generated/preview?${params.toString()}`,
+        generatedPreviewParser,
+        generatedErrorParser,
+      );
+    },
+
+    resolveGenerated(request) {
+      const body: GeneratedResolveRequest =
+        request.directory === undefined
+          ? {
+              root: request.root,
+              pipelineSha256: request.pipelineSha256,
+              choices: request.choices,
+            }
+          : {
+              root: request.root,
+              directory: request.directory,
+              pipelineSha256: request.pipelineSha256,
+              choices: request.choices,
+            };
+      return call(
+        '/api/pipelines/generated/resolve',
+        generatedReportParser,
+        generatedErrorParser,
+        'POST',
+        body,
+      );
+    },
+
     openChannel() {
       const url = new URL('/api/channel', environment.origin);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -763,6 +825,16 @@ const workcopySnapshotRemovedParser =
 const workcopyErrorParser =
   workcopyErrorSchema as unknown as Parser<WorkcopyError>;
 
+// The generated-files answers likewise, from schema/generated.schema.json:
+// a preview's directory and a file's hash, texts, reason and kind, a
+// report's problem and an error's reason are optional.
+const generatedPreviewParser =
+  generatedPreviewSchema as unknown as Parser<GeneratedPreview>;
+const generatedReportParser =
+  generatedReportSchema as unknown as Parser<GeneratedReport>;
+const generatedErrorParser =
+  generatedErrorSchema as unknown as Parser<GeneratedError>;
+
 const revisionBody = (request: WorkcopyRevision): WorkcopyRevisionRequest =>
   request.directory === undefined
     ? { root: request.root, revision: request.revision }
@@ -792,6 +864,7 @@ type RequestBody =
   | SourceWriteRequest
   | WorkcopyRevisionRequest
   | WorkcopySnapshotRequest
+  | GeneratedResolveRequest
   | Connection
   | ConnectionUpdate
   | ConnectionDelete;

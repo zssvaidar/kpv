@@ -186,6 +186,26 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
         snapshot: '20261122T101500Z-0a1b2c3d',
       }),
   ],
+  [
+    'previewGenerated',
+    (api) => api.previewGenerated({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'resolveGenerated',
+    (api) =>
+      api.resolveGenerated({
+        root: '/home/user/code',
+        directory: 'a',
+        pipelineSha256: 'a'.repeat(64),
+        choices: [
+          {
+            path: 'main.py',
+            action: 'discard',
+            expectedSha256: 'b'.repeat(64),
+          },
+        ],
+      }),
+  ],
 ];
 
 describe('createAgentClient', () => {
@@ -224,9 +244,11 @@ describe('createAgentClient', () => {
       'listWorkcopies',
       'openChannel',
       'openPipeline',
+      'previewGenerated',
       'probe',
       'readSource',
       'removeSnapshot',
+      'resolveGenerated',
       'restoreSnapshot',
       'reviewWorkcopy',
       'revokeRoot',
@@ -971,5 +993,131 @@ describe('the working-copy calls (#43)', () => {
         revision,
       }),
     ).toEqual({ kind: 'error', status: 409, error: drift });
+  });
+});
+
+describe('the generated-files methods (#70)', () => {
+  const pipelineSha256 = 'a'.repeat(64);
+  const preview = {
+    root: '/home/user/code',
+    directory: 'orders',
+    pipelineSha256,
+    files: [
+      {
+        path: 'main.py',
+        status: 'modified',
+        expectedSha256: 'b'.repeat(64),
+        diskText: 'yours\n',
+        generatedText: 'generated\n',
+      },
+    ],
+  };
+  const report = {
+    files: [{ path: 'main.py', status: 'discarded' }],
+    manifestWritten: true,
+  };
+
+  it('previews with GET and the location as the open route takes it, directory omitted when absent', async () => {
+    const { api, sent } = client(() => json(200, preview));
+    expect(
+      await api.previewGenerated({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: preview });
+    await api.previewGenerated({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/pipelines/generated/preview');
+    expect([...first.searchParams.keys()]).toEqual(['root', 'directory']);
+    expect(sent[0]?.init?.method).toBe('GET');
+    expect([...new URL(sent[1]?.url ?? '').searchParams.keys()]).toEqual([
+      'root',
+    ]);
+  });
+
+  it('resolves with POST and exactly the request fields, directory omitted when absent', async () => {
+    const { api, sent } = client(() => json(200, report));
+    expect(
+      await api.resolveGenerated({
+        root: '/home/user/code',
+        directory: 'orders',
+        pipelineSha256,
+        choices: [
+          {
+            path: 'main.py',
+            action: 'discard',
+            expectedSha256: 'b'.repeat(64),
+          },
+        ],
+      }),
+    ).toEqual({ kind: 'ok', value: report });
+    await api.resolveGenerated({
+      root: '/home/user/single',
+      pipelineSha256,
+      choices: [],
+    });
+    const shapes = sent.map((request) => [
+      new URL(request.url).pathname,
+      request.init?.method,
+      JSON.parse(request.init?.body as string) as unknown,
+    ]);
+    expect(shapes).toEqual([
+      [
+        '/api/pipelines/generated/resolve',
+        'POST',
+        {
+          root: '/home/user/code',
+          directory: 'orders',
+          pipelineSha256,
+          choices: [
+            {
+              path: 'main.py',
+              action: 'discard',
+              expectedSha256: 'b'.repeat(64),
+            },
+          ],
+        },
+      ],
+      [
+        '/api/pipelines/generated/resolve',
+        'POST',
+        {
+          root: '/home/user/single',
+          pipelineSha256,
+          choices: [],
+        },
+      ],
+    ]);
+  });
+
+  it('reads typed errors, rejections and transport failures through the generated Zod', async () => {
+    const unavailable = { error: 'unavailable', message: 'm' };
+    expect(
+      await client(() => json(503, unavailable)).api.previewGenerated({
+        root: '/x',
+      }),
+    ).toEqual({ kind: 'error', status: 503, error: unavailable });
+    const changed = { error: 'changed', message: 'm' };
+    expect(
+      await client(() => json(409, changed)).api.resolveGenerated({
+        root: '/x',
+        pipelineSha256,
+        choices: [],
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: changed });
+    expect(
+      await client(rejection).api.previewGenerated({ root: '/x' }),
+    ).toEqual({ kind: 'rejected' });
+    expect(
+      await client(() =>
+        Promise.reject(new TypeError('Failed to fetch')),
+      ).api.resolveGenerated({ root: '/x', pipelineSha256, choices: [] }),
+    ).toEqual({ kind: 'unreachable' });
+    // An answer the generated schema does not accept is not trusted as data.
+    expect(
+      await client(() =>
+        json(200, { ...preview, files: [{ path: 'x', status: 'written' }] }),
+      ).api.previewGenerated({ root: '/x' }),
+    ).toEqual({ kind: 'failed', status: 200 });
   });
 });

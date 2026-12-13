@@ -80,6 +80,8 @@ function setup(probes: AgentResult<null>[]) {
     restoreSnapshot: () => Promise.reject(new Error('not used')),
     discardWorkcopy: () => Promise.reject(new Error('not used')),
     removeSnapshot: () => Promise.reject(new Error('not used')),
+    previewGenerated: () => Promise.reject(new Error('not used')),
+    resolveGenerated: () => Promise.reject(new Error('not used')),
     openChannel: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
