@@ -148,7 +148,11 @@ Rules a change can break
   unsaved, with no save-all; closing a dirty tab asks first and discards by
   reloading the shared buffer, and going back to the list or opening another
   pipeline asks once for every unsaved buffer as before (`discardQuestion`,
-  `leaveQuestion`). Monaco (`monaco-editor` 0.58.0 exact, `code/monaco.ts`,
+  `leaveQuestion`). A tab's id, its panel's `aria-labelledby` and its
+  save-reason id encode the path character by character — every
+  non-alphanumeric character as its hex code point between hyphens — so
+  distinct paths such as `src/a.py` and `src-a.py` never share an id, and
+  the encoding is the same on every render. Monaco (`monaco-editor` 0.58.0 exact, `code/monaco.ts`,
   `code/MonacoEditor.tsx`) is imported dynamically in an effect, so a string
   render still works without a DOM and the graph's first load carries none
   of it: at the sizes measured for this change the main chunk went from
