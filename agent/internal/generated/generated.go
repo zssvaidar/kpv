@@ -1,21 +1,25 @@
 // Package generated is the show/preview surface and the resolve/regenerate
 // service for the files a regeneration will not overwrite (#70, slice 2):
-// it opens a pipeline through the catalog, selects the generator wired for
-// the pipeline's language, and hands the pipeline directory to
+// it opens a pipeline through the catalog, selects the generators for it —
+// the runtime generator wired for its language plus the always-on
+// generators for its location — and hands the pipeline directory to
 // internal/codegen's Preview and Resolve through the guard. It is the
 // service httpapi holds in Options.Generated and calls with a
 // catalog.Location and plain values, as it calls workcopy over the
 // catalog; httpapi itself imports neither internal/codegen nor
 // internal/pipeline, and never touches the parsed model.
 //
-// The generators wired today are Python's, TypeScript's and Go's
-// (cmd/agent passes those pairs). A pipeline whose language has no
-// wired generator answers kind unavailable on both
-// operations and nothing is shown or written. Selection is by the opened
-// document's language, never by passing every generator to every pipeline:
-// the Python generator refuses a non-Python model, and a language-agnostic
-// generator joining later (#20, #21) will change selection here, in this
-// package, not in callers.
+// cmd/agent wires the Python, TypeScript and Go runtime pairs (#17-#19)
+// and the always-on factory returning the compose generator (#21) for the
+// location; the image generator (#20) joins that same factory list when it
+// lands. A pipeline whose language has no wired runtime generator answers
+// kind unavailable on both operations and nothing is shown or written,
+// however many always-on generators exist. Selection is by the opened
+// document's language plus its location, never by passing every generator
+// to every pipeline: a runtime generator refuses a non-matching model, and
+// the location-bound always-on generators are built here, per location,
+// from the factory cmd/agent supplied — so this package imports no
+// generator package.
 //
 // Every write and delete still goes through codegen's pinned tree and the
 // projectfs guard. This package reaches no file of its own: the pipeline
@@ -41,6 +45,14 @@ type LanguageGenerator struct {
 	Language  pipeline.Language
 	Generator codegen.Generator
 }
+
+// GeneratorFactory makes the language-agnostic generators for one pipeline
+// location. Every pipeline gets them beside its runtime generator, whatever
+// its language: compose (#21) is bound to its location by NewFor, so the
+// factory is called per locate with the opened document's location, and the
+// image generator (#20) joins the same returned list when it lands.
+// cmd/agent wires the factory, keeping generator-package imports there.
+type GeneratorFactory func(location catalog.Location) []codegen.Generator
 
 // Choice is the user's decision for one previewed file, in plain values:
 // the action's word and the hash the preview showed. The service turns it
@@ -109,17 +121,19 @@ type Store struct {
 	catalog    *catalog.Catalog
 	guard      *projectfs.Guard
 	generators map[pipeline.Language]codegen.Generator
+	alwaysOn   GeneratorFactory
 	logger     *slog.Logger
 }
 
 // New returns the store over the catalog pipelines are opened through and
 // the guard pipeline directories are resolved through, with exactly the
-// language-generator pairs wired. A nil catalog or guard, no pairs, a
-// duplicate language or a nil generator is a startup failure (kind
+// language-generator pairs wired and the always-on factory every selected
+// pipeline also runs. A nil catalog or guard, no pairs, a duplicate
+// language, a nil generator or a nil factory is a startup failure (kind
 // invalid), as workcopy.New refuses its wiring. A nil logger discards
 // everything.
-func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []LanguageGenerator, logger *slog.Logger) (*Store, error) {
-	if pipelines == nil || guard == nil || len(languages) == 0 {
+func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []LanguageGenerator, alwaysOn GeneratorFactory, logger *slog.Logger) (*Store, error) {
+	if pipelines == nil || guard == nil || len(languages) == 0 || alwaysOn == nil {
 		return nil, &Error{Kind: KindInvalid}
 	}
 	generators := make(map[pipeline.Language]codegen.Generator, len(languages))
@@ -135,22 +149,26 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Store{catalog: pipelines, guard: guard, generators: generators, logger: logger}, nil
+	return &Store{catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn, logger: logger}, nil
 }
 
 // located is one opened pipeline ready for codegen: its document, the
-// pipeline directory resolved through the guard, and the generator its
-// language selects.
+// pipeline directory resolved through the guard, and the generators its
+// language and location select — its runtime generator first, then the
+// always-on generators the factory builds for its location.
 type located struct {
-	document  *catalog.Document
-	dir       projectfs.Path
-	generator codegen.Generator
+	document   *catalog.Document
+	dir        projectfs.Path
+	generators []codegen.Generator
 }
 
 // locate opens the pipeline at location, resolves its directory through
-// the guard, and selects the generator for its language. A language with
-// no wired generator is kind unavailable, before anything is examined,
-// shown or written.
+// the guard, and selects the generators for it. A language with no wired
+// runtime generator is kind unavailable, before the factory is called or
+// anything is examined, shown or written. A factory answering a nil
+// generator is kind generator, likewise before anything runs: the wiring
+// cmd/agent passes is checked at startup where it can be, and here where
+// only a location can show it.
 func (s *Store) locate(location catalog.Location) (*located, error) {
 	document, err := s.catalog.Open(location)
 	if err != nil {
@@ -164,12 +182,21 @@ func (s *Store) locate(location catalog.Location) (*located, error) {
 		s.logger.Debug("a pipeline directory was not resolved for the generated files", "kind", string(fault.Kind))
 		return nil, fault
 	}
-	generator, wired := s.generators[document.Pipeline.Language]
+	runtime, wired := s.generators[document.Pipeline.Language]
 	if !wired {
 		s.logger.Debug("no generator is wired for a pipeline's language", "kind", string(KindUnavailable))
 		return nil, &Error{Kind: KindUnavailable}
 	}
-	return &located{document: document, dir: dir, generator: generator}, nil
+	generators := make([]codegen.Generator, 0, 1)
+	generators = append(generators, runtime)
+	generators = append(generators, s.alwaysOn(document.Location)...)
+	for _, generator := range generators {
+		if generator == nil {
+			s.logger.Debug("a wired generator is nil", "kind", string(KindGenerator))
+			return nil, &Error{Kind: KindGenerator}
+		}
+	}
+	return &located{document: document, dir: dir, generators: generators}, nil
 }
 
 // Preview answers the files a regeneration of the pipeline at location
@@ -181,7 +208,7 @@ func (s *Store) Preview(ctx context.Context, location catalog.Location) (*Previe
 	if err != nil {
 		return nil, err
 	}
-	files, err := codegen.Preview(ctx, found.dir, found.document.Pipeline, found.generator)
+	files, err := codegen.Preview(ctx, found.dir, found.document.Pipeline, found.generators...)
 	if err != nil {
 		return nil, fromCodegen(err)
 	}
@@ -232,7 +259,7 @@ func (s *Store) Resolve(ctx context.Context, location catalog.Location, pipeline
 			ExpectedSHA256: choice.ExpectedSHA256,
 		})
 	}
-	report, err := codegen.Resolve(ctx, found.dir, found.document.Pipeline, codegenChoices, found.generator)
+	report, err := codegen.Resolve(ctx, found.dir, found.document.Pipeline, codegenChoices, found.generators...)
 	if err != nil {
 		if fault := fromCodegenAfterRun(err, report); fault != nil {
 			return nil, fault

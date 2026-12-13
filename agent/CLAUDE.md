@@ -37,6 +37,13 @@ These rules are tests that read the non-test source, so breaking one fails
   and nothing else in the agent, nor `os`, `path/filepath` or
   `internal/projectfs` (`internal/codegen/golang/source_test.go`): a pure
   generator, `codegen.Run` writes
+- `internal/codegen/compose` (#21) imports `internal/codegen` and
+  `internal/pipeline` and nothing else in the agent, nor `os`,
+  `path/filepath` or `internal/projectfs`
+  (`internal/codegen/compose/source_test.go`): a pure per-instance generator,
+  location-bound by `NewFor(root, directory)`, `codegen.Run` writes; its
+  exported `ProjectName` is the naming helper deploy (#32) consumes and
+  never re-derives
 - `internal/codegen/casetest` (#17, shared with #18 and #19) imports at most
   `internal/pipeline`, `internal/runtimecontract`, `internal/expression` and
   `internal/codegen` from the agent, nor `os`, `os/exec` or `path/filepath`,
@@ -90,7 +97,12 @@ These rules are tests that read the non-test source, so breaking one fails
   nor `os` or `path/filepath`; no lower package imports it, and
   `internal/httpapi`, which holds a `*generated.Store`, imports neither
   `internal/codegen` nor `internal/pipeline`
-  (`internal/generated/source_test.go`, `internal/httpapi/source_test.go`)
+  (`internal/generated/source_test.go`, `internal/httpapi/source_test.go`).
+  Selection is the runtime generator its language wires plus the always-on
+  generators `cmd/agent`'s factory builds for the location — compose (#21)
+  today, the image generator (#20) joining the same list when it lands — so
+  no generator package is imported here and httpapi still imports only the
+  generated service
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)

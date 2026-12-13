@@ -1,0 +1,14 @@
+name: orders-to-billing-4baeebcc86b5
+services:
+  orders-to-billing-4baeebcc86b5:
+    build:
+      context: ..
+      dockerfile: generated/Dockerfile
+    image: orders-to-billing-4baeebcc86b5:latest
+    env_file: ../.env
+    container_name: orders-to-billing-4baeebcc86b5-container
+    networks: [orders-to-billing-4baeebcc86b5-net]
+networks:
+  orders-to-billing-4baeebcc86b5-net:
+    name: orders-to-billing-4baeebcc86b5-net
+    driver: bridge
