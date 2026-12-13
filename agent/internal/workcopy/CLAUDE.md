@@ -91,8 +91,8 @@ Apply and restore (`apply.go`)
 Tests
 
 - every test uses a scratch home and store (`helpers_test.go`, `newWorld`)
-  and compares the whole root byte for byte (`snapshot`, `sameTree`, as
-  `internal/codegen`'s helpers do). Hooks: `afterCheck` (between the check
+  and compares the whole root byte for byte (`sourcetest.Snapshot`, `sameTree`).
+  Hooks: `afterCheck` (between the check
   and the write: swap a link in, rename the root away, break the store) and
   `beforeFile` (fail a write partway)
 

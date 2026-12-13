@@ -5,7 +5,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,35 +13,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
-
-// safeBuffer is a log sink several goroutines write to, because the server
-// logs from its own. Without the mutex this is a data race, which -race would
-// rightly fail on.
-type safeBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *safeBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *safeBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
 
 // testServer is a running Server plus everything it logged.
 type testServer struct {
 	*Server
-	logs   *safeBuffer
+	logs   *sourcetest.LockedBuffer
 	client *http.Client
 }
 
@@ -51,7 +31,7 @@ type testServer struct {
 // port is known and the socket accepts before Serve is even called.
 func startServer(t *testing.T, options Options) *testServer {
 	t.Helper()
-	logs := &safeBuffer{}
+	logs := &sourcetest.LockedBuffer{}
 	options.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
 	server, err := New(options)

@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func TestAWriteCreatesBothFilesWithOnlyTheBlock(t *testing.T) {
@@ -190,7 +192,7 @@ func TestAnInvalidKeyOrValueIsRefusedByNameBeforeAnythingIsWritten(t *testing.T)
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := newProject(t)
-			before := snapshot(t, p.pipe)
+			before := sourcetest.Snapshot(t, p.pipe)
 			_, err := p.write(t, values)
 			want := KindInvalidKey
 			if strings.HasPrefix(name, "n") || name == "return" {
@@ -202,7 +204,7 @@ func TestAnInvalidKeyOrValueIsRefusedByNameBeforeAnythingIsWritten(t *testing.T)
 					t.Errorf("problem key %q, want %q", refusal[0].Key, key)
 				}
 			}
-			sameSnapshot(t, before, snapshot(t, p.pipe))
+			sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 		})
 	}
 }
@@ -212,13 +214,13 @@ func TestAKeyAUserLineAlreadySetsIsRefusedAndTheLineKept(t *testing.T) {
 	p := newProject(t)
 	user := "KAFKA_PASSWORD=mine\n"
 	write(t, p.path(EnvFile), user)
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	_, err := p.write(t, map[string]string{"KAFKA_PASSWORD": canary, "OTHER": "x"})
 	refusal := refusedWith(t, err, KindSetOutsideBlock)
 	if refusal[0].Key != "KAFKA_PASSWORD" || refusal[0].Lines[0] != 1 {
 		t.Fatalf("%+v", refusal[0])
 	}
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }
 
 func TestAKeyOnTwoUserLinesIsReportedWithBothLines(t *testing.T) {
@@ -334,10 +336,10 @@ func TestALineEditedOrMovedIntoTheBlockIsReportedAndKept(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, p.path(EnvFile), edit(p.env(t)))
-			before := snapshot(t, p.pipe)
+			before := sourcetest.Snapshot(t, p.pipe)
 			_, err := p.write(t, map[string]string{"B": canary})
 			refusedWith(t, err, KindBlockEdited)
-			sameSnapshot(t, before, snapshot(t, p.pipe))
+			sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 		})
 	}
 }
@@ -358,7 +360,7 @@ func TestMarkersThatDoNotMakeOneBlockAreReportedAndLeftAlone(t *testing.T) {
 				t.Parallel()
 				p := newProject(t)
 				write(t, p.path(file), text)
-				before := snapshot(t, p.pipe)
+				before := sourcetest.Snapshot(t, p.pipe)
 				_, err := p.write(t, map[string]string{"K": canary})
 				want := KindMarkers
 				if name == "broken digest" {
@@ -368,11 +370,11 @@ func TestMarkersThatDoNotMakeOneBlockAreReportedAndLeftAlone(t *testing.T) {
 				if refusal[0].File != file || len(refusal[0].Lines) == 0 {
 					t.Fatalf("%+v", refusal[0])
 				}
-				sameSnapshot(t, before, snapshot(t, p.pipe))
+				sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 				if file == GitignoreFile {
 					_, err := p.files.WriteGitignore(context.Background(), p.pipe)
 					refusedWith(t, err, want)
-					sameSnapshot(t, before, snapshot(t, p.pipe))
+					sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 				}
 			})
 		}
@@ -382,7 +384,7 @@ func TestMarkersThatDoNotMakeOneBlockAreReportedAndLeftAlone(t *testing.T) {
 func TestNothingIsWrittenOutsideTheTwoFiles(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
-	before := snapshot(t, p.root, "pipe/.env", "pipe/.gitignore")
+	before := sourcetest.Snapshot(t, p.root, "pipe/.env", "pipe/.gitignore")
 	if _, err := p.write(t, map[string]string{"A": canary}); err != nil {
 		t.Fatal(err)
 	}
@@ -392,5 +394,5 @@ func TestNothingIsWrittenOutsideTheTwoFiles(t *testing.T) {
 	if _, err := p.files.WriteGitignore(context.Background(), p.pipe); err != nil {
 		t.Fatal(err)
 	}
-	sameSnapshot(t, before, snapshot(t, p.root, "pipe/.env", "pipe/.gitignore"))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.root, "pipe/.env", "pipe/.gitignore"))
 }

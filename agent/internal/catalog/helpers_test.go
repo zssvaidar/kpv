@@ -1,14 +1,13 @@
 package catalog
 
 import (
-	"bytes"
 	"log/slog"
 	"os"
 	"path/filepath"
-	"sync"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // world is a scratch home directory with a roots store in it, and a catalog
@@ -20,24 +19,7 @@ type world struct {
 	browser *projectfs.Browser
 	roots   *projectfs.Roots
 	catalog *Catalog
-	logs    *lockedBuffer
-}
-
-type lockedBuffer struct {
-	mutex sync.Mutex
-	buf   bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.String()
+	logs    *sourcetest.LockedBuffer
 }
 
 func newWorld(t *testing.T) *world {
@@ -57,7 +39,7 @@ func newWorld(t *testing.T) *world {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = browser.Close() })
-	logs := &lockedBuffer{}
+	logs := &sourcetest.LockedBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	roots, err := projectfs.OpenRoots(browser, filepath.Join(home, ".config", "kpv", "roots.json"), logger)
 	if err != nil {
@@ -156,32 +138,4 @@ func kindOf(t *testing.T, err error) ErrorKind {
 		t.Fatalf("the failure is %T, not a *catalog.Error: %v", err, err)
 	}
 	return fault.Kind
-}
-
-// snapshot is every path under directory with its kind and content, so a
-// test can show that nothing on disk changed.
-func snapshot(t *testing.T, directory string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.Walk(directory, func(path string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(directory, path)
-		switch {
-		case info.Mode()&os.ModeSymlink != 0:
-			target, _ := os.Readlink(path)
-			out[rel] = "link:" + target
-		case info.IsDir():
-			out[rel] = "dir:" + info.Mode().String()
-		default:
-			data, _ := os.ReadFile(path)
-			out[rel] = "file:" + info.Mode().String() + ":" + string(data)
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }

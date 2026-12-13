@@ -30,6 +30,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // startupTimeout bounds how long the child may take to print its startup
@@ -134,24 +136,6 @@ func agentBinary(t *testing.T) string {
 	return builtBinary
 }
 
-// lockedBuffer collects what a child writes to one of its streams.
-type lockedBuffer struct {
-	mu   sync.Mutex
-	data bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.data.Write(p)
-}
-
-func (b *lockedBuffer) Bytes() []byte {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return append([]byte(nil), b.data.Bytes()...)
-}
-
 // answer is one response as a client sees it.
 type answer struct {
 	method, target string
@@ -183,8 +167,8 @@ type agent struct {
 	port    string
 	origin  string // http://127.0.0.1:port, the agent's own origin
 	token   string
-	stdout  *lockedBuffer
-	stderr  *lockedBuffer
+	stdout  *sourcetest.LockedBuffer
+	stderr  *sourcetest.LockedBuffer
 	// startupBytes is how much of stdout the startup lines are.
 	startupBytes int
 	client       *http.Client
@@ -205,7 +189,7 @@ func startAgent(t *testing.T, s *scratch, frames *[][]byte) *agent {
 	command := exec.Command(agentBinary(t))
 	command.Env = []string{"HOME=" + s.home, "XDG_CONFIG_HOME=" + s.config, "PATH=" + s.bin}
 	command.Dir = s.work
-	a := &agent{t: t, s: s, command: command, stdout: &lockedBuffer{}, stderr: &lockedBuffer{}, exited: make(chan struct{}), frames: frames}
+	a := &agent{t: t, s: s, command: command, stdout: &sourcetest.LockedBuffer{}, stderr: &sourcetest.LockedBuffer{}, exited: make(chan struct{}), frames: frames}
 	command.Stderr = a.stderr
 	pipe, err := command.StdoutPipe()
 	if err != nil {

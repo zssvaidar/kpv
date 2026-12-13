@@ -14,6 +14,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // opened is a pipeline at root/directory, opened, with its document.
@@ -96,7 +97,7 @@ func TestASaveKeepsAnExistingFilesModeAndTouchesNothingElse(t *testing.T) {
 	if err := os.Chmod(file, 0o640); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 
 	if _, err := w.catalog.Save(SaveRequest{
 		Location: document.Location, Pipeline: document.JSON, ExpectedSHA256: document.SHA256,
@@ -110,7 +111,7 @@ func TestASaveKeepsAnExistingFilesModeAndTouchesNothingElse(t *testing.T) {
 	if info.Mode().Perm() != 0o640 {
 		t.Errorf("pipeline.yaml is %v, want the mode it had", info.Mode().Perm())
 	}
-	after := snapshot(t, root)
+	after := sourcetest.Snapshot(t, root)
 	for path, was := range before {
 		if path == filepath.Join("orders", FileName) {
 			continue

@@ -152,11 +152,13 @@ These rules are tests that read the non-test source, so breaking one fails
   route serves its report until #111
 - `internal/sourcetest` is test-only: it holds the directory and file readers
   the `source_test.go` files above share (`Imports`, `Files`,
-  `FilesIncludingTests`, `File`, `ImportPaths`), and only `_test.go` files
-  import it (`internal/sourcetest/source_test.go`), so no package's allowed
-  list above names it and no production file reaches a file through it;
-  `internal/projectfs`'s boundary test allows it the directory reads alone.
-  Its `CLAUDE.md` says why it cannot live in `_test.go` files
+  `FilesIncludingTests`, `File`, `ImportPaths`), the whole-tree `Snapshot`
+  the unchanged-tree assertions compare and the `LockedBuffer` tests log
+  to, and only `_test.go` files import it (`internal/sourcetest/source_test.go`),
+  so no package's allowed list above names it and no production file reaches
+  a file through it; `internal/projectfs`'s boundary test allows it the
+  directory reads alone. Its `CLAUDE.md` says why it cannot live in `_test.go`
+  files
 
 Module-wide, in `internal/projectfs/boundary_test.go`:
 

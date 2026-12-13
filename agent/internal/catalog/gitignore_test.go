@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // gitIn runs git in directory with no user or system configuration and
@@ -129,7 +130,7 @@ func TestCreateLeavesTheRootGitignoreAndEverythingOutsideTheDirectoryAlone(t *te
 	own := "# mine\r\nbuild/\r\n*.log"
 	write(t, filepath.Join(root, ".gitignore"), own)
 	pipelineAt(t, root, "billing", "billing")
-	before := snapshot(t, w.home)
+	before := sourcetest.Snapshot(t, w.home)
 	created, err := w.catalog.Create(request(root, "Orders"))
 	if err != nil {
 		t.Fatal(err)
@@ -137,7 +138,7 @@ func TestCreateLeavesTheRootGitignoreAndEverythingOutsideTheDirectoryAlone(t *te
 	if got := read(t, filepath.Join(root, ".gitignore")); got != own {
 		t.Errorf("the root .gitignore is %q, want %q unchanged", got, own)
 	}
-	after := snapshot(t, w.home)
+	after := sourcetest.Snapshot(t, w.home)
 	inside := filepath.Join("code", created.Directory)
 	for path, was := range before {
 		if after[path] != was {

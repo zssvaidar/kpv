@@ -7,6 +7,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // blockOf is the .env block holding exactly these lines, LF endings.
@@ -39,12 +41,12 @@ func TestRemovingAKeyNotInTheBlockChangesNothing(t *testing.T) {
 	if _, err := p.write(t, map[string]string{"A": "1"}); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	report, err := p.change(t, nil, "MISSING", "MISSING")
 	if err != nil || report.Env != Unchanged || report.Gitignore != Unchanged || len(report.Problems) != 0 {
 		t.Fatalf("%+v %v", report, err)
 	}
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }
 
 // #68 removes a side's variables after its connection is removed; a user's
@@ -90,13 +92,13 @@ func TestAKeyBothSetAndRemovedOrAnInvalidKeyToRemoveIsRefusedByName(t *testing.T
 	if _, err := p.write(t, map[string]string{"A": "1"}); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	_, err := p.change(t, map[string]string{"A": canary, "B": "2"}, "A", "1BAD", "B")
 	problems := refusedWith(t, err, KindSetAndRemoved, KindSetAndRemoved, KindInvalidKey)
 	if problems[0].Key != "A" || problems[1].Key != "B" || problems[2].Key != "1BAD" {
 		t.Fatalf("%+v", problems)
 	}
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }
 
 // Setting and removing are one replacement of .env: interrupted, neither

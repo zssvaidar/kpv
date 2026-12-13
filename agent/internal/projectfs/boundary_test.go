@@ -1502,7 +1502,7 @@ func TestTheFilesystemIsOnlyReachedFromThePackagesAllowedToReachIt(t *testing.T)
 	}
 	allowed := map[string]string{
 		"internal/projectfs":  "is the package every filesystem call is supposed to go through",
-		"internal/sourcetest": "reads directories for the source tests; its source_test.go holds that only _test.go files import it, so nothing production reaches a file through it",
+		"internal/sourcetest": "reads directories for the source tests and snapshots trees for them; its source_test.go holds that only _test.go files import it, so nothing production reaches a file through it",
 	}
 
 	files := parseModule(t)

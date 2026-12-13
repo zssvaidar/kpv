@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func readFile(t *testing.T, path string) string {
@@ -46,7 +47,7 @@ func TestApplyWritesAddedModifiedAndDeletedFilesExactly(t *testing.T) {
 	if err := os.Chmod(filepath.Join(app, "src", "main.py"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	changes := map[string]string{
 		"src/main.py":          "print('applied')", // no final newline
 		"src/crlf.py":          "a\r\nb changed\r\n",
@@ -94,7 +95,7 @@ func TestApplyWritesAddedModifiedAndDeletedFilesExactly(t *testing.T) {
 	for path := range changes {
 		changed = append(changed, "app/"+path)
 	}
-	sameTree(t, before, snapshot(t, root), changed...)
+	sameTree(t, before, sourcetest.Snapshot(t, root), changed...)
 	if review := w.review(location); len(review.Files) != 0 || review.Revision != "" || len(review.Snapshots) != 1 || review.Snapshots[0].ID != report.Snapshot {
 		t.Fatalf("after apply: %+v", review)
 	}
@@ -103,7 +104,7 @@ func TestApplyWritesAddedModifiedAndDeletedFilesExactly(t *testing.T) {
 	if err != nil || !restored.Complete {
 		t.Fatalf("Restore = %+v, %v", restored, err)
 	}
-	after := snapshot(t, root)
+	after := sourcetest.Snapshot(t, root)
 	// The directories the apply made are kept, empty.
 	delete(after, "app/deep")
 	delete(after, "app/deep/er")
@@ -158,7 +159,7 @@ func TestEveryKindOfDriftIsListedAndNothingIsWritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	mkdir(t, filepath.Join(app, "dir.py"))
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.store.Apply(location, revision)
 	fault := kindIs(t, err, KindDrift)
 	var got []string
@@ -169,7 +170,7 @@ func TestEveryKindOfDriftIsListedAndNothingIsWritten(t *testing.T) {
 	if strings.Join(got, ",") != want {
 		t.Fatalf("drift\n got %s\nwant %s", strings.Join(got, ","), want)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	if review := w.review(location); len(review.Files) != 6 || len(review.Snapshots) != 0 {
 		t.Fatalf("after a drift: %+v", review)
 	}
@@ -185,10 +186,10 @@ func TestARevokedOrRenamedRootStopsTheApplyWithNothingWritten(t *testing.T) {
 		if _, err := w.roots.Revoke(root); err != nil {
 			t.Fatal(err)
 		}
-		before := snapshot(t, root)
+		before := sourcetest.Snapshot(t, root)
 		_, err := w.store.Apply(location, revision)
 		_ = kindIs(t, err, KindNotAuthorized)
-		sameTree(t, before, snapshot(t, root))
+		sameTree(t, before, sourcetest.Snapshot(t, root))
 	})
 	t.Run("renamed away", func(t *testing.T) {
 		t.Parallel()
@@ -199,13 +200,13 @@ func TestARevokedOrRenamedRootStopsTheApplyWithNothingWritten(t *testing.T) {
 		if err := os.Rename(root, moved); err != nil {
 			t.Fatal(err)
 		}
-		before := snapshot(t, moved)
+		before := sourcetest.Snapshot(t, moved)
 		_, err := w.store.Apply(location, revision)
 		fault := kindIs(t, err, KindRootUnavailable)
 		if fault.Reason == "" {
 			t.Fatal("no reason")
 		}
-		sameTree(t, before, snapshot(t, moved))
+		sameTree(t, before, sourcetest.Snapshot(t, moved))
 	})
 	t.Run("renamed away between the check and the write", func(t *testing.T) {
 		t.Parallel()
@@ -218,10 +219,10 @@ func TestARevokedOrRenamedRootStopsTheApplyWithNothingWritten(t *testing.T) {
 				t.Error(err)
 			}
 		}
-		before := snapshot(t, root)
+		before := sourcetest.Snapshot(t, root)
 		_, err := w.store.Apply(location, revision)
 		_ = kindIs(t, err, KindRootUnavailable)
-		sameTree(t, before, snapshot(t, moved))
+		sameTree(t, before, sourcetest.Snapshot(t, moved))
 		for _, name := range w.treeFiles() {
 			if strings.HasPrefix(name, snapshotPrefix) {
 				t.Fatalf("a snapshot was taken: %s", name)
@@ -252,10 +253,10 @@ func TestALinkSwappedIntoThePathBetweenTheCheckAndTheWriteWritesNothing(t *testi
 					t.Error(err)
 				}
 			}
-			outside := snapshot(t, elsewhere)
+			outside := sourcetest.Snapshot(t, elsewhere)
 			_, err := w.store.Apply(location, revision)
 			_ = kindIs(t, err, KindLink)
-			sameTree(t, outside, snapshot(t, elsewhere))
+			sameTree(t, outside, sourcetest.Snapshot(t, elsewhere))
 			if got := readFile(t, filepath.Join(target+"-old", map[string]string{"app/src": "main.py", "app": "src/main.py"}[swapped])); got != "print('hi')\n" {
 				t.Fatalf("the pinned directory was written: %q", got)
 			}
@@ -276,10 +277,10 @@ func TestASnapshotThatCannotBeWrittenLeavesTheProjectUntouched(t *testing.T) {
 		}
 		write(t, tree, "not a directory")
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.store.Apply(location, revision)
 	_ = kindIs(t, err, KindSnapshot)
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }
 
 func TestAFailurePartwayReportsEveryPathKeepsTheRestStagedAndRestoreUndoesIt(t *testing.T) {
@@ -287,7 +288,7 @@ func TestAFailurePartwayReportsEveryPathKeepsTheRestStagedAndRestoreUndoesIt(t *
 	w := newWorld(t)
 	root, location := w.pipeline()
 	write(t, filepath.Join(root, "app", "src", "b.py"), "b\r\n")
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	revision := w.stage(location,
 		Change{Path: "src/a.py", Text: []byte("a\n")},
 		Change{Path: "src/b.py", Text: []byte("b2\r\n")},
@@ -321,7 +322,7 @@ func TestAFailurePartwayReportsEveryPathKeepsTheRestStagedAndRestoreUndoesIt(t *
 	if !restored.Complete || results(restored) != "src/a.py:written,src/b.py:unchanged,src/main.py:unchanged" {
 		t.Fatalf("restore %s", results(restored))
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }
 
 func TestRestoreRefusesAFileChangedSinceTheApplyAndWritesNothing(t *testing.T) {
@@ -334,13 +335,13 @@ func TestRestoreRefusesAFileChangedSinceTheApplyAndWritesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(root, "app", "src", "new.py"), "edited after the apply\n")
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err = w.store.Restore(location, report.Snapshot)
 	fault := kindIs(t, err, KindDrift)
 	if len(fault.Drift) != 1 || fault.Drift[0] != (Drift{Path: "src/new.py", Now: Changed}) {
 		t.Fatalf("drift %+v", fault.Drift)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	_, err = w.store.Restore(location, "20260101T000000Z-00000000")
 	_ = kindIs(t, err, KindNotFound)
 	_, err = w.store.Restore(location, "../../x")

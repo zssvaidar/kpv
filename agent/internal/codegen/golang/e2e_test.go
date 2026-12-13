@@ -24,6 +24,7 @@ import (
 	"time"
 
 	rc "github.com/zssvaidar/kpv/agent/internal/runtimecontract"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // toolEnv is what the go tool needs beyond the given variables, with the
@@ -150,8 +151,7 @@ func TestEndToEndThroughARealBroker(t *testing.T) {
 	}
 	helper := filepath.Join(helperDir, "e2ehelper")
 
-	var runtimeStderr bytes.Buffer
-	var runtimeStderrMu sync.Mutex
+	var runtimeStderr sourcetest.LockedBuffer
 	kafka := func(args ...string) []byte {
 		t.Helper()
 		command := exec.Command(helper, args...)
@@ -159,9 +159,7 @@ func TestEndToEndThroughARealBroker(t *testing.T) {
 		command.Stderr = &stderr
 		out, err := command.Output()
 		if err != nil {
-			runtimeStderrMu.Lock()
 			stderrText := runtimeStderr.String()
-			runtimeStderrMu.Unlock()
 			t.Fatalf("e2ehelper %s: %v\n%s\nthe runtime's stderr:\n%s", args[0], err, stderr.Bytes(), stderrText)
 		}
 		return out
@@ -182,7 +180,7 @@ func TestEndToEndThroughARealBroker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime.Stderr = &lockedBuffer{buf: &runtimeStderr, mu: &runtimeStderrMu}
+	runtime.Stderr = &runtimeStderr
 	if err := runtime.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -242,9 +240,7 @@ func TestEndToEndThroughARealBroker(t *testing.T) {
 	}
 	<-done
 	err = runtime.Wait()
-	runtimeStderrMu.Lock()
 	stderrText := runtimeStderr.String()
-	runtimeStderrMu.Unlock()
 	if code := runtime.ProcessState.ExitCode(); code != rc.ExitStopped {
 		t.Fatalf("exit code %d (%v)\nstderr:\n%s", code, err, stderrText)
 	}
@@ -258,17 +254,6 @@ func TestEndToEndThroughARealBroker(t *testing.T) {
 	if committed != "2" {
 		t.Errorf("the committed source offset is %s, want 2 (both messages final)", committed)
 	}
-}
-
-type lockedBuffer struct {
-	buf *bytes.Buffer
-	mu  *sync.Mutex
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
 }
 
 // murmur2 is Kafka's Java client hash, the reference runtimecontract's

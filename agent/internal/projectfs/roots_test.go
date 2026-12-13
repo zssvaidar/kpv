@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // rootsFixture is a real tree:
@@ -32,8 +34,7 @@ type rootsFixture struct {
 	t                   *testing.T
 	base, home, outside string
 	store               string
-	logs                *bytes.Buffer
-	logMutex            *sync.Mutex
+	logs                *sourcetest.LockedBuffer
 	guard               *Guard
 	browser             *Browser
 	roots               *Roots
@@ -47,9 +48,8 @@ func newRootsFixture(t *testing.T) *rootsFixture {
 	}
 	f := &rootsFixture{
 		t: t, base: base,
-		home:     filepath.Join(base, "home"),
-		outside:  filepath.Join(base, "outside"),
-		logMutex: &sync.Mutex{},
+		home:    filepath.Join(base, "home"),
+		outside: filepath.Join(base, "outside"),
 	}
 	f.store = filepath.Join(f.home, ".config", "kpv", "roots.json")
 	for _, directory := range []string{
@@ -85,8 +85,8 @@ func (f *rootsFixture) openWithHome(home string) {
 		f.t.Fatalf("new browser: %v", err)
 	}
 	f.t.Cleanup(func() { _ = browser.Close() })
-	f.logs = &bytes.Buffer{}
-	logger := slog.New(slog.NewTextHandler(lockedWriter{f.logMutex, f.logs}, nil))
+	f.logs = &sourcetest.LockedBuffer{}
+	logger := slog.New(slog.NewTextHandler(f.logs, nil))
 	roots, err := OpenRoots(browser, f.store, logger)
 	if err != nil {
 		f.t.Fatalf("open the roots: %v", err)
@@ -94,20 +94,7 @@ func (f *rootsFixture) openWithHome(home string) {
 	f.guard, f.browser, f.roots = guard, browser, roots
 }
 
-type lockedWriter struct {
-	mutex  *sync.Mutex
-	writer *bytes.Buffer
-}
-
-func (w lockedWriter) Write(p []byte) (int, error) {
-	w.mutex.Lock()
-	defer w.mutex.Unlock()
-	return w.writer.Write(p)
-}
-
 func (f *rootsFixture) log() string {
-	f.logMutex.Lock()
-	defer f.logMutex.Unlock()
 	return f.logs.String()
 }
 

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func hashOf(text string) string {
@@ -117,7 +119,7 @@ func TestASourcePathTheAgentWillNotReasonAboutIsInvalidBeforeTheDiskIsTouched(t 
 func TestPipelineYAMLIsReservedAndGeneratedIsNotWritten(t *testing.T) {
 	t.Parallel()
 	w, root, orders := sourceWorld(t)
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	for _, path := range []string{"pipeline.yaml", "PIPELINE.YAML", "Pipeline.Yaml"} {
 		if _, err := w.catalog.ReadSource(orders, path); sourceKind(t, err) != KindReserved {
 			t.Errorf("read %s: %v", path, err)
@@ -131,7 +133,7 @@ func TestPipelineYAMLIsReservedAndGeneratedIsNotWritten(t *testing.T) {
 			t.Errorf("write %s: %v", path, err)
 		}
 	}
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a refused write changed the disk")
 	}
 }
@@ -251,7 +253,7 @@ func TestAWriteCreatesTheFileAndItsDirectoriesInsideThePipelineOnly(t *testing.T
 	w, root, orders := sourceWorld(t)
 	write(t, filepath.Join(root, "beside.txt"), "beside\n")
 	pipelineAt(t, root, "billing", "billing")
-	outsideBefore := snapshot(t, root)
+	outsideBefore := sourcetest.Snapshot(t, root)
 	for path := range outsideBefore {
 		if path == "orders" || strings.HasPrefix(path, "orders"+string(filepath.Separator)) {
 			delete(outsideBefore, path)
@@ -290,7 +292,7 @@ func TestAWriteCreatesTheFileAndItsDirectoriesInsideThePipelineOnly(t *testing.T
 		t.Errorf("the update answered %q %v and wrote %q", again, err, read(t, written))
 	}
 
-	outsideAfter := snapshot(t, root)
+	outsideAfter := sourcetest.Snapshot(t, root)
 	for path := range outsideAfter {
 		if path == "orders" || strings.HasPrefix(path, "orders"+string(filepath.Separator)) {
 			delete(outsideAfter, path)
@@ -324,7 +326,7 @@ func TestAWriteThatDoesNotMatchWhatIsOnDiskWritesNothing(t *testing.T) {
 	t.Parallel()
 	w, root, orders := sourceWorld(t)
 	current := hashOf("print('hi')\n")
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.catalog.WriteSource(SourceWrite{Location: orders, Path: "src/main.py", Text: "x", ExpectedSHA256: hashOf("something else")})
 	var fault *Error
 	if !errors.As(err, &fault) || fault.Kind != KindChanged || fault.SHA256 != current {
@@ -356,7 +358,7 @@ func TestAWriteThatDoesNotMatchWhatIsOnDiskWritesNothing(t *testing.T) {
 		t.Errorf("a text of exactly 1 MiB: %v", err)
 	}
 	_ = os.Remove(filepath.Join(root, "orders", "src", "exact.txt"))
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a refused write changed the disk")
 	}
 }
@@ -376,7 +378,7 @@ func TestAWriteIsNeverMadeThroughALink(t *testing.T) {
 	if err := os.Symlink(filepath.Join(root, "billing"), filepath.Join(root, "pipeline-link")); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	for name, test := range map[string]struct {
 		location Location
 		path     string
@@ -396,7 +398,7 @@ func TestAWriteIsNeverMadeThroughALink(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a write through a link changed the disk")
 	}
 }
@@ -405,7 +407,7 @@ func TestAWriteThatFailsPartwayLeavesThePreviousBytes(t *testing.T) {
 	t.Parallel()
 	w, root, orders := sourceWorld(t)
 	w.catalog.hook.midSourceWrite = func() error { return errors.New("the disk is full") }
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.catalog.WriteSource(SourceWrite{Location: orders, Path: "src/main.py", Text: "a whole new file\n", ExpectedSHA256: hashOf("print('hi')\n")})
 	if sourceKind(t, err) != KindIO {
 		t.Errorf("a failed write answered %v", err)
@@ -413,7 +415,7 @@ func TestAWriteThatFailsPartwayLeavesThePreviousBytes(t *testing.T) {
 	if fault := err.Error(); strings.Contains(fault, "disk") || strings.Contains(fault, root) {
 		t.Errorf("the error carries the underlying failure or a path: %s", fault)
 	}
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a failed write changed the disk:\nbefore %v\nafter  %v", before, after)
 	}
 }
@@ -485,12 +487,12 @@ func TestADirectorySwappedForALinkWhileItIsPinnedIsNotFollowed(t *testing.T) {
 	if err := os.Rename(src+"-moved", src); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, filepath.Join(root, "billing"))
+	before := sourcetest.Snapshot(t, filepath.Join(root, "billing"))
 	_, err := w.catalog.WriteSource(SourceWrite{Location: orders, Path: "src/main.py", Text: "attacker\n", ExpectedSHA256: hashOf("print('hi')\n")})
 	if kind := sourceKind(t, err); kind != KindLink && kind != KindChanged {
 		t.Errorf("a write through a swapped directory: %v", err)
 	}
-	if after := snapshot(t, filepath.Join(root, "billing")); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, filepath.Join(root, "billing")); !reflect.DeepEqual(before, after) {
 		t.Errorf("the write reached the link's target")
 	}
 }
@@ -511,7 +513,7 @@ func TestAWriteHasEveryRefusalTheReadHas(t *testing.T) {
 	write(t, filepath.Join(dir, "file"), "a file\n")
 	// The snapshot reads every file, which a FIFO would block, so it is taken
 	// before the FIFO is made and compared after it is removed.
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	fifo := filepath.Join(dir, "fifo")
 	mkfifo(t, fifo)
 	for name, test := range map[string]struct {
@@ -545,7 +547,7 @@ func TestAWriteHasEveryRefusalTheReadHas(t *testing.T) {
 	if err := os.Remove(fifo); err != nil {
 		t.Fatal(err)
 	}
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a refused write changed the disk:\nbefore %v\nafter  %v", before, after)
 	}
 }

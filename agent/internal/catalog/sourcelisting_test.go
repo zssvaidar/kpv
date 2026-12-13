@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
@@ -46,7 +47,7 @@ func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(filepath.Join(dir, "unreadable.py"), 0o644) })
 	// The snapshot reads every file, which a FIFO would block, so it is
 	// taken before the FIFO is made and compared after it is removed.
-	before := snapshot(t, dir)
+	before := sourcetest.Snapshot(t, dir)
 	mkfifo(t, filepath.Join(dir, "pipe"))
 
 	listing, err := w.catalog.ListSourceFiles(orders, "")
@@ -56,7 +57,7 @@ func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "pipe")); err != nil {
 		t.Fatal(err)
 	}
-	if after := snapshot(t, dir); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, dir); !reflect.DeepEqual(before, after) {
 		t.Errorf("listing changed the disk")
 	}
 	if listing.Location != orders || listing.Path != "" || listing.Truncated || listing.HiddenCount != 3 {
@@ -262,11 +263,11 @@ func TestADirectorySwappedForALinkWhileItIsPinnedIsNotListedThrough(t *testing.T
 		t.Fatal(err)
 	}
 	w.catalog.hook.beforeSourcePin = nil
-	before := snapshot(t, filepath.Join(root, "billing"))
+	before := sourcetest.Snapshot(t, filepath.Join(root, "billing"))
 	if _, err := w.catalog.ListSourceFiles(orders, "src"); err != nil {
 		t.Errorf("listing the restored directory: %v", err)
 	}
-	if after := snapshot(t, filepath.Join(root, "billing")); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, filepath.Join(root, "billing")); !reflect.DeepEqual(before, after) {
 		t.Errorf("the listing reached the link's target")
 	}
 }

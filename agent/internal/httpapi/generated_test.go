@@ -30,6 +30,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // generatedTree is a scratch home with one authorized root, code/, served
@@ -201,45 +202,6 @@ func (tree *generatedTree) plantGenerated(t *testing.T) map[string]string {
 	return outputs
 }
 
-// snapshotUnder is every entry under dir (skipping skip when given) by its
-// description: type, content or link target, byte for byte.
-func snapshotUnder(t *testing.T, dir, skip string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == skip {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		description := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			description += " -> " + target
-		case info.Mode().IsRegular():
-			description += " " + readText(t, path)
-		}
-		out[path] = description
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 func sameTreeText(t *testing.T, what string, before, after map[string]string) {
 	t.Helper()
 	if snapshotText(before) == snapshotText(after) {
@@ -400,9 +362,10 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	t.Parallel()
 	tree := newGeneratedTree(t)
 	outputs := tree.plantGenerated(t)
-	generatedDir := filepath.Join(tree.pipeDir("orders"), "generated")
-	outsideBefore := snapshotUnder(t, tree.root, generatedDir)
-	wholeTreeBefore := snapshotUnder(t, tree.root, "")
+	// generatedRel is orders/generated relative to the root, the skip sourcetest.Snapshot takes.
+	generatedRel := filepath.Join("orders", "generated")
+	outsideBefore := sourcetest.Snapshot(t, tree.root, generatedRel)
+	wholeTreeBefore := sourcetest.Snapshot(t, tree.root)
 
 	preview := previewAnswer(t, tree.preview(t, "orders"))
 	if preview.Root != tree.root || preview.Directory == nil || *preview.Directory != "orders" {
@@ -412,7 +375,7 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 		t.Fatalf("pipelineSha256 is %s, want the test's own hash of pipeline.yaml %s",
 			preview.PipelineSha256, shaOf(minimalPipeline))
 	}
-	sameTreeText(t, "the whole tree after a preview", wholeTreeBefore, snapshotUnder(t, tree.root, ""))
+	sameTreeText(t, "the whole tree after a preview", wholeTreeBefore, sourcetest.Snapshot(t, tree.root))
 
 	wantOrder := []string{"__init__.py", "__main__.py", "kafka_adapter.py", "old.py", "pipeline.py"}
 	if len(preview.Files) != len(wantOrder) {
@@ -511,7 +474,7 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	if _, listed := byPath["kafka_adapter.py"]; listed {
 		t.Errorf("the manifest lists the directory: %+v", manifest.Files)
 	}
-	sameTreeText(t, "everything outside generated/", outsideBefore, snapshotUnder(t, tree.root, generatedDir))
+	sameTreeText(t, "everything outside generated/", outsideBefore, sourcetest.Snapshot(t, tree.root, generatedRel))
 
 	// The plain regenerate: empty choices with the current hash still
 	// runs, and the two not-regular files are reported again untouched.
@@ -624,13 +587,13 @@ func TestGeneratedUnknownAndDuplicateChoicesRefuseTheWholeResolve(t *testing.T) 
 		t.Helper()
 		tree := newGeneratedTree(t)
 		tree.plantGenerated(t)
-		before := snapshotUnder(t, tree.root, "")
+		before := sourcetest.Snapshot(t, tree.root)
 		preview := previewAnswer(t, tree.preview(t, "orders"))
 		report := reportAnswer(t, tree.resolve(t, tree.resolveBody(t, "orders", string(preview.PipelineSha256), pick(preview))))
 		if report.Problem == nil || report.Problem.Kind != GeneratedProblemKindInvalidChoice {
 			t.Fatalf("the report's problem is %+v, want invalidChoice", report.Problem)
 		}
-		sameTreeText(t, "the tree after a refused choice set", before, snapshotUnder(t, tree.root, ""))
+		sameTreeText(t, "the tree after a refused choice set", before, sourcetest.Snapshot(t, tree.root))
 	}
 	zeros := strings.Repeat("0", 64)
 	t.Run("an unknown path", func(t *testing.T) {
@@ -656,12 +619,12 @@ func TestGeneratedPipelineHashMismatchWritesNothing(t *testing.T) {
 	if err := os.WriteFile(tree.pipelinePath("orders"), []byte(minimalPipeline+"\n# a comment\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotUnder(t, tree.root, "")
+	before := sourcetest.Snapshot(t, tree.root)
 	answer := tree.resolve(t, tree.resolveBody(t, "orders", string(preview.PipelineSha256), []any{
 		choice("pipeline.py", "discard", string(*previewByPath(t, preview, "pipeline.py").ExpectedSha256)),
 	}))
 	generatedFailureOf(t, answer, GeneratedErrorKindChanged)
-	sameTreeText(t, "the tree after a changed pipelineSha256", before, snapshotUnder(t, tree.root, ""))
+	sameTreeText(t, "the tree after a changed pipelineSha256", before, sourcetest.Snapshot(t, tree.root))
 }
 
 func TestGeneratedUnavailableLanguageAnswersOnBothRoutes(t *testing.T) {

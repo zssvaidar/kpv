@@ -1,7 +1,6 @@
 package gittrack
 
 import (
-	"bytes"
 	"crypto/sha1" //nolint:gosec // git's index checksum
 	"crypto/sha256"
 	"encoding/binary"
@@ -10,10 +9,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // scratch is one authorized root in a scratch directory. Nothing here is the
@@ -22,24 +21,7 @@ type scratch struct {
 	t    *testing.T
 	base string // above the root, outside every root
 	root string
-	logs *logBuffer
-}
-
-type logBuffer struct {
-	mutex sync.Mutex
-	text  bytes.Buffer
-}
-
-func (b *logBuffer) Write(p []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.text.Write(p)
-}
-
-func (b *logBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.text.String()
+	logs *sourcetest.LockedBuffer
 }
 
 func newScratch(t *testing.T) *scratch {
@@ -52,7 +34,7 @@ func newScratch(t *testing.T) *scratch {
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	return &scratch{t: t, base: base, root: root, logs: &logBuffer{}}
+	return &scratch{t: t, base: base, root: root, logs: &sourcetest.LockedBuffer{}}
 }
 
 // check runs the agent's check for the pipeline at directory in the root

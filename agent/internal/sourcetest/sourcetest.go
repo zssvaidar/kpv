@@ -1,8 +1,11 @@
-// Package sourcetest holds the readers the packages' structural tests
-// share. Each source_test.go asks which packages a directory's non-test
+// Package sourcetest holds the test helpers the packages share: the
+// readers the structural tests use, the whole-tree Snapshot the
+// unchanged-tree assertions compare, and the LockedBuffer tests log
+// to. Each source_test.go asks which packages a directory's non-test
 // files import, or parses those files to look inside them, because an
 // import boundary is not observable from behaviour; the reading itself
-// was copied in twenty-one of them.
+// was copied in twenty-one of them. The snapshot walk and the locked
+// buffer were likewise copied in ten packages each.
 //
 // Test-only, and held that way: only _test.go files import this package
 // (source_test.go), so no production file reaches a file through it. The

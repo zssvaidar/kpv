@@ -1,7 +1,6 @@
 package connections
 
 import (
-	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -20,6 +19,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // The known credentials the leak tests look for.
@@ -27,23 +27,6 @@ const (
 	knownPassword = "leak-canary-password-5f2c9a"
 	knownUsername = "svc-orders"
 )
-
-type lockedBuffer struct {
-	mutex sync.Mutex
-	buf   bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.String()
-}
 
 // world is a scratch home with a roots store, a catalog over those roots,
 // and a connection store beside the roots store. Nothing here is the real
@@ -56,7 +39,7 @@ type world struct {
 	private  *projectfs.PrivateFile
 	catalog  *catalog.Catalog
 	store    *Store
-	logs     *lockedBuffer
+	logs     *sourcetest.LockedBuffer
 	logger   *slog.Logger
 	guard    *projectfs.Guard
 	browser  *projectfs.Browser
@@ -73,7 +56,7 @@ func newWorld(t *testing.T) *world {
 	if err := os.MkdirAll(home, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	w := &world{t: t, home: home, logs: &lockedBuffer{}}
+	w := &world{t: t, home: home, logs: &sourcetest.LockedBuffer{}}
 	w.logger = slog.New(slog.NewTextHandler(w.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	w.rootsLoc = filepath.Join(home, ".config", "kpv", "roots.json")
 	w.file = filepath.Join(home, ".config", "kpv", "connections.json")

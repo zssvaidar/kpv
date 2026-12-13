@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // swapForLink renames the directory at at and puts a link to target at its
@@ -95,14 +96,14 @@ func TestALinkInThePipelinePathIsRefusedChanged(t *testing.T) {
 						swapForLink(t, filepath.Join(p.root, "group"), "other")
 					}
 				}
-				before := snapshot(t, filepath.Dir(p.root))
+				before := sourcetest.Snapshot(t, filepath.Dir(p.root))
 				err := run(p, dir)
 				var refusal *Error
 				if !errors.As(err, &refusal) || refusal.Problems[0].Kind != KindRefused ||
 					refusal.Problems[0].Guard != projectfs.KindChanged || projectfs.KindOf(err) != projectfs.KindChanged {
 					t.Fatalf("%v", err)
 				}
-				after := snapshot(t, filepath.Dir(p.root))
+				after := sourcetest.Snapshot(t, filepath.Dir(p.root))
 				if swapped == "given" {
 					sameSnapshot(t, before, after)
 					return
@@ -138,7 +139,7 @@ func TestAPipelineDirectoryThatIsNotADirectoryIsReported(t *testing.T) {
 	p := newProject(t)
 	file := filepath.Join(p.root, "file")
 	write(t, file, "x\n")
-	before := snapshot(t, p.root)
+	before := sourcetest.Snapshot(t, p.root)
 	_, err := p.files.WriteEnv(context.Background(), file, secretsOf(map[string]string{"K": canary}), nil)
 	problems := refusedWith(t, err, KindNotRegularFile)
 	if problems[0].Guard != projectfs.KindNotDirectory {
@@ -149,7 +150,7 @@ func TestAPipelineDirectoryThatIsNotADirectoryIsReported(t *testing.T) {
 	if problems[0].Guard != projectfs.KindNotDirectory {
 		t.Errorf("a file above the pipeline directory is Guard %q, want %q", problems[0].Guard, projectfs.KindNotDirectory)
 	}
-	sameSnapshot(t, before, snapshot(t, p.root))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.root))
 }
 
 // A relative pipeline directory is resolved against the working directory,
@@ -173,7 +174,7 @@ func TestARelativePipelineDirectoryIsForbidden(t *testing.T) {
 		t.Run(call, func(t *testing.T) {
 			t.Parallel()
 			p := newProject(t)
-			before := snapshot(t, filepath.Dir(p.root))
+			before := sourcetest.Snapshot(t, filepath.Dir(p.root))
 			err := run(p, "pipe")
 			var refusal *Error
 			if !errors.As(err, &refusal) || refusal.Problems[0].Kind != KindRefused ||
@@ -183,7 +184,7 @@ func TestARelativePipelineDirectoryIsForbidden(t *testing.T) {
 			if strings.Contains(err.Error(), canary) {
 				t.Errorf("the refusal holds the value: %v", err)
 			}
-			sameSnapshot(t, before, snapshot(t, filepath.Dir(p.root)))
+			sameSnapshot(t, before, sourcetest.Snapshot(t, filepath.Dir(p.root)))
 			if _, statErr := os.Lstat(filepath.Join("pipe")); !errors.Is(statErr, fs.ErrNotExist) {
 				t.Errorf("something exists at pipe in the package directory: %v", statErr)
 			}
@@ -206,8 +207,8 @@ func TestADirectorySwappedDuringAWriteKeepsGettingThatWrite(t *testing.T) {
 				write(t, filepath.Join(sibling, "pipeline.yaml"), "id: sibling\n")
 				write(t, filepath.Join(sibling, GitignoreFile), "dist\n")
 				write(t, filepath.Join(p.root, "other", "pipe", "pipeline.yaml"), "id: other\n")
-				siblingBefore := snapshot(t, sibling)
-				otherBefore := snapshot(t, filepath.Join(p.root, "other"))
+				siblingBefore := sourcetest.Snapshot(t, sibling)
+				otherBefore := sourcetest.Snapshot(t, filepath.Join(p.root, "other"))
 
 				original := ""
 				swap := func() {
@@ -245,11 +246,11 @@ func TestADirectorySwappedDuringAWriteKeepsGettingThatWrite(t *testing.T) {
 				// For an ancestor swap the link at group/ leads to other/, so
 				// group/pipe then names other/pipe; group/sibling moved with
 				// its parent.
-				sameSnapshot(t, otherBefore, snapshot(t, filepath.Join(p.root, "other")))
+				sameSnapshot(t, otherBefore, sourcetest.Snapshot(t, filepath.Join(p.root, "other")))
 				if swapped == "ancestor" {
 					sibling = filepath.Join(filepath.Dir(original), "sibling")
 				}
-				sameSnapshot(t, siblingBefore, snapshot(t, sibling))
+				sameSnapshot(t, siblingBefore, sourcetest.Snapshot(t, sibling))
 			})
 		}
 	}
@@ -266,7 +267,7 @@ func TestWritesRacingADirectorySwapNeverLandOutsideThePipelineDirectory(t *testi
 	sibling := filepath.Join(p.root, "sibling")
 	write(t, filepath.Join(sibling, "pipeline.yaml"), "id: sibling\n")
 	write(t, filepath.Join(sibling, GitignoreFile), "dist\n")
-	before := outsidePipe(snapshot(t, p.root), "pipe")
+	before := outsidePipe(sourcetest.Snapshot(t, p.root), "pipe")
 
 	var stop atomic.Bool
 	var swapper sync.WaitGroup
@@ -341,7 +342,7 @@ func TestWritesRacingADirectorySwapNeverLandOutsideThePipelineDirectory(t *testi
 		t.Fatal("no write succeeded, so this checked nothing")
 	}
 
-	sameSnapshot(t, before, outsidePipe(snapshot(t, p.root), "pipe"))
+	sameSnapshot(t, before, outsidePipe(sourcetest.Snapshot(t, p.root), "pipe"))
 	err := filepath.WalkDir(p.root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil || entry.Name() != EnvFile {
 			return err

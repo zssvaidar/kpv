@@ -27,7 +27,7 @@ model; the running agent reaches it only through `internal/generated`
 - `Run(ctx, dir, model, generators...)` takes the pipeline directory as a
   `projectfs.Path`; it does not decide where a pipeline lives (#48). Only
   `dir/generated/` is ever created, changed or removed. Every test compares the
-  rest of the tree byte for byte (`snapshot` in `helpers_test.go`)
+  rest of the tree byte for byte (`sourcetest.Snapshot`)
 - the order is fixed (doc comment on `Run`): generate and check every path
   (`paths.go`), read `generated/` and the manifest, check every output against
   the disk, and only then write, each file with `Path.WriteAtomically`, the

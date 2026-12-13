@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // project is one authorized root in a scratch directory, holding a pipeline
@@ -173,66 +173,20 @@ func manifestPaths(t *testing.T, p *project) []string {
 	return out
 }
 
-// snapshot is everything under dir, byte for byte: each entry's type, mode,
-// and content or link target, skipping the subtrees named in skip (absolute
-// paths).
-func snapshot(t *testing.T, dir string, skip ...string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		for _, skipped := range skip {
-			if path == skipped {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		description := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			description += " -> " + target
-		case info.Mode().IsRegular():
-			data, err := os.ReadFile(path)
-			switch {
-			case errors.Is(err, fs.ErrPermission):
-				description += " (unreadable)"
-			case err != nil:
-				return err
-			default:
-				description += " " + string(data)
-			}
-		}
-		out[path] = description
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 // outside is a snapshot of the whole authorized root except generated/.
 func (p *project) outside(t *testing.T) map[string]string {
 	t.Helper()
-	return snapshot(t, p.root, p.generated())
+	skip, err := filepath.Rel(p.root, p.generated())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sourcetest.Snapshot(t, p.root, skip)
 }
 
 // whole is a snapshot of the whole authorized root, generated/ included.
 func (p *project) whole(t *testing.T) map[string]string {
 	t.Helper()
-	return snapshot(t, p.root)
+	return sourcetest.Snapshot(t, p.root)
 }
 
 func sameSnapshot(t *testing.T, what string, before, after map[string]string) {
