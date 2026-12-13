@@ -35,8 +35,12 @@ type loaded struct {
 // described; or an error, which is errNoPipeline for a directory without the
 // file, and a *projectfs.PathError of KindForbidden when the pin or its root
 // stopped working.
-func readIn(dir projectfs.Path) (*loaded, *Unreadable, time.Time, error) {
-	data, problem, modified, err := readBytesIn(dir)
+//
+// beforeOpen, when set, is called after the file has been described and
+// right before it is opened (readBytesIn says why the tests want it there).
+// The Catalog methods pass their hook; Load passes none.
+func readIn(dir projectfs.Path, beforeOpen func(dir string)) (*loaded, *Unreadable, time.Time, error) {
+	data, problem, modified, err := readBytesIn(dir, beforeOpen)
 	if err != nil || problem != nil {
 		return nil, problem, modified, err
 	}
@@ -58,13 +62,30 @@ func readIn(dir projectfs.Path) (*loaded, *Unreadable, time.Time, error) {
 //
 // The file is described before it is opened and read only when it is a
 // regular file of at most MaxFileSize. It is opened through the pinned
-// directory, which keeps the open inside that directory; the open file is
-// described again, and the name once more after the read, so a link or
-// another kind of file swapped in at that moment is reported rather than
-// trusted. A swap there and back between the Lstat and the open, to a link to
-// another file in the same pipeline directory, is the window left; reading
-// that file is all it could do.
-func readBytesIn(dir projectfs.Path) ([]byte, *Unreadable, time.Time, error) {
+// directory, which keeps the open inside that directory, with
+// Path.OpenForRead (#80): an open that does not follow a symbolic link in
+// the last component and cannot block on whatever is at the name when the
+// open happens, so a link swapped in between the description above and the
+// open answers link here and a FIFO swapped in answers notRegularFile,
+// each with nothing read — including a link to another regular file in the
+// same pipeline directory, which the pin alone would have let through.
+// OpenForRead's own comment and internal/projectfs/CLAUDE.md say how that
+// is kept on platforms whose roots resolve such a link themselves, and
+// what is left where a platform has no non-following, non-blocking open.
+//
+// What that leaves is the ordinary races of a directory another process
+// writes to, none of which reads a different kind of file than the one
+// described: pipeline.yaml replaced by another regular file between the
+// description above and OpenForRead's is the file at that name now, and is
+// read if it is regular and small enough (the opened file is described
+// again below either way); and the name becoming a link after the open is
+// reported after the read, discarding the bytes read from the file that
+// was opened, as before.
+//
+// beforeOpen is the Catalog hook tests use to swap the name at exactly
+// that moment (catalog.go's beforePipelineOpen); production passes none
+// from here, because the Catalog methods pass theirs.
+func readBytesIn(dir projectfs.Path, beforeOpen func(dir string)) ([]byte, *Unreadable, time.Time, error) {
 	none := time.Time{}
 	file, err := dir.Join(FileName)
 	if err != nil {
@@ -91,16 +112,40 @@ func readBytesIn(dir projectfs.Path) ([]byte, *Unreadable, time.Time, error) {
 		return nil, unreadable(UnreadableTooLarge), modified, nil
 	}
 
-	opened, err := file.Open()
+	if beforeOpen != nil {
+		beforeOpen(dir.Real())
+	}
+	opened, err := file.OpenForRead()
 	if err != nil {
-		if projectfs.KindOf(err) == projectfs.KindForbidden {
+		switch projectfs.KindOf(err) {
+		case projectfs.KindLink:
+			// A link was at the name when OpenForRead described it, or
+			// was swapped in between that description and its open.
+			return nil, unreadable(UnreadableLink), none, nil
+		case projectfs.KindNotRegularFile:
+			// What was opened in place of the regular file described
+			// was a FIFO or another non-regular file.
+			return nil, unreadable(UnreadableNotRegularFile), none, nil
+		case projectfs.KindChanged:
+			// OpenForRead opened a different regular file than the one
+			// it described and refused it; what is at the name now
+			// says whether the swap is still there to be reported.
+			if again, lstatErr := file.Lstat(); lstatErr == nil {
+				if again.Mode()&fs.ModeSymlink != 0 {
+					return nil, unreadable(UnreadableLink), none, nil
+				}
+				if !again.Mode().IsRegular() {
+					return nil, unreadable(UnreadableNotRegularFile), none, nil
+				}
+			}
+			return nil, unreadable(UnreadableUnreadable), modified, nil
+		case projectfs.KindForbidden:
 			// The pinned directory refuses a link that leaves it.
 			if again, lstatErr := file.Lstat(); lstatErr == nil && again.Mode()&fs.ModeSymlink != 0 {
 				return nil, unreadable(UnreadableLink), none, nil
 			}
 			return nil, nil, none, err
-		}
-		if projectfs.KindOf(err) == projectfs.KindNotFound {
+		case projectfs.KindNotFound:
 			return nil, nil, none, errNoPipeline
 		}
 		return nil, unreadable(UnreadableUnreadable), modified, nil
@@ -206,12 +251,19 @@ func digest(data []byte) string {
 // or no directory, KindUnreadable with why when it did not load, and
 // KindNotAuthorized when dir's root is no longer authorized.
 func Load(dir projectfs.Path) (*pipeline.Pipeline, []pipeline.Step, error) {
+	return load(dir, nil)
+}
+
+// load is Load with readIn's beforeOpen hook, which is how this package's
+// swap test (#80) reaches Load, a free function with no Catalog to hold a
+// hook. Load passes none.
+func load(dir projectfs.Path, beforeOpen func(dir string)) (*pipeline.Pipeline, []pipeline.Step, error) {
 	pin, err := dir.Pin()
 	if err != nil {
 		return nil, nil, pinFailure(err)
 	}
 	defer func() { _ = pin.Close() }()
-	file, problem, _, err := readIn(pin.Path())
+	file, problem, _, err := readIn(pin.Path(), beforeOpen)
 	switch {
 	case err != nil:
 		return nil, nil, pinFailure(err)

@@ -410,8 +410,9 @@ func (c *Catalog) unlessRootGone(root string, kind ErrorKind) *Error {
 // regular file of at most MaxFileSize. The open file must be the file
 // described (sameFile), so a link or another file swapped in at that moment
 // is KindChanged rather than read, and the name is described once more after
-// the read. A FIFO swapped in between the Lstat and the open is the window
-// left, as for readIn: the open waits for a writer.
+// the read. A FIFO swapped in between the Lstat and the open would block
+// here; reading pipeline.yaml (readIn, #80) has no such window, because it
+// opens through projectfs.Path.OpenForRead.
 func (c *Catalog) readSourceIn(root string, dir projectfs.Path, name string) ([]byte, error) {
 	file, err := dir.Join(name)
 	if err != nil {

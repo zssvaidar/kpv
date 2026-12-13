@@ -70,6 +70,7 @@ func TestEveryOperationRefusesAPathOutsideTheRoot(t *testing.T) {
 
 		for name, operation := range map[string]func() error{
 			"Path.Open":            func() error { _, err := handle.Open(); return err },
+			"Path.OpenForRead":     func() error { _, err := handle.OpenForRead(); return err },
 			"Path.OpenFile":        func() error { _, err := handle.OpenFile(os.O_RDWR, 0o644); return err },
 			"Path.Create":          func() error { _, err := handle.Create(); return err },
 			"Path.ReadFile":        func() error { _, err := handle.ReadFile(); return err },

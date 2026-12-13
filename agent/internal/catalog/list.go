@@ -120,7 +120,7 @@ func (c *Catalog) scanRoot(path string) scan {
 	}
 
 	// A root that holds pipeline.yaml is that one pipeline.
-	file, problem, modified, err := readIn(dir)
+	file, problem, modified, err := readIn(dir, c.hook.beforePipelineOpen)
 	switch {
 	case err == nil:
 		return scan{entries: []Entry{entryOf(Location{Root: path}, dir.Real(), file, problem, modified)}}
@@ -217,7 +217,7 @@ func (c *Catalog) scanDirectory(dir projectfs.Path, root, name string) (Entry, b
 		return entryOf(location, sub.Real(), nil, unreadable(UnreadableUnreadable), time.Time{}), true, false, ""
 	}
 	defer func() { _ = pin.Close() }()
-	file, problem, modified, err := readIn(pin.Path())
+	file, problem, modified, err := readIn(pin.Path(), c.hook.beforePipelineOpen)
 	switch {
 	case err == errNoPipeline:
 		return Entry{}, false, false, ""

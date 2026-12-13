@@ -36,10 +36,15 @@ The list (`list.go`)
 - at most `projectfs.MaxListing` entries of a root are examined; more is
   `Truncated`, which #24 treats as unchecked
 - each root and each pipeline directory is pinned (`Path.Pin`) before
-  `pipeline.yaml` is read by its single name through the pin. A
+  `pipeline.yaml` is read by its single name through the pin, and read
+  with `Path.OpenForRead` (#80, `file.go`'s `readBytesIn`): a
   `pipeline.yaml` that is a link is `link`, a directory, FIFO or device
-  `notRegularFile`, over 1 MiB `tooLarge`, and none of them is read
-  (`file.go`, `readIn`, which says what window is left)
+  `notRegularFile`, over 1 MiB `tooLarge`, and none of them is read. A link
+  or FIFO swapped in between the description and the open is the same
+  answer with nothing read, the link's sibling `link` included; the swap
+  tests are `swap_test.go` (List, Open and Load, through the
+  `beforePipelineOpen` hook) and `swap_unix_test.go` (the FIFO, inside a
+  2-second bound with no writer).
 - a file that fails to parse or fails the schema is `parse` or `schema` with
   every problem (pointer, line, column, message) and no id, name or language.
   Problems are in one total order, by line, column, pointer, then message (a
@@ -91,7 +96,8 @@ Open and create (`open.go`, `create.go`)
   an underlying error's text; logs carry kinds and counts
 - tests reach inside an operation through `Catalog.hook` (`afterMkdir`,
   `beforeWrite`, `beforeGitignore`, `scanning`, `beforePin`, `midSourceWrite`,
-  `beforeSourcePin`); every test uses a scratch home and roots store
+  `beforeSourcePin`, `beforePipelineOpen`); every test uses a scratch home
+  and roots store
 
 The save (`save.go`, #78)
 

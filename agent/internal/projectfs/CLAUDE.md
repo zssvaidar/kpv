@@ -25,6 +25,28 @@ leaves a root.
   without execute: its `Stat(".")` fails); a caller that must tell that from
   a swap `Lstat`s the name again, as `internal/catalog`'s list and open do
   (#48, `TestADirectoryThatCannotBeSearchedOpensUnreadableAsTheListShowsIt`)
+- `Path.OpenForRead` (#80) opens a file for reading by the name in its
+  (pinned) directory without following a symbolic link in the last
+  component and without blocking on whatever is there: it describes the
+  file first (`link` if it is a link), opens `O_RDONLY|O_NONBLOCK|O_NOFOLLOW`
+  (`openNonblock`, `openNoFollow` in the per-platform `nonblock_*.go` and
+  `nofollow_*.go` files, held to `syscall`'s values by their tests), and
+  refuses any opened file that is not the file described, by
+  `os.SameFile` and kind of file (`link`, `notRegularFile` or `changed`,
+  `errors.go`). The identity check is what keeps the promise where
+  `os.Root` will not: Root resolves a final link that stays inside the
+  root itself and ignores a caller's `O_NOFOLLOW`, so the flag alone
+  handed out the link's target on unix; the check refuses it, closed,
+  before anything is handed out. A FIFO that was already there comes back
+  as a file, opened at once where O_NONBLOCK exists, and is the caller's
+  to refuse by its `Stat`. Where a platform has neither flag
+  (`openNoFollow` is 0, every non-unix platform today) the kernel open
+  can follow and wait as any open can; the description and identity
+  checks still refuse a link described as such and any different file
+  opened, so the window left there is an open that waits before the
+  check, not a different file handed out. Tests: `openforread_test.go`,
+  `openforread_unix_test.go`, `nofollow_test.go`; the caller that needs
+  this is `internal/catalog`'s `readIn` (#80)
 - a Path that is not from a pin walks its name again on every operation
   (`pin.go`'s `PinnedDir` comment). `Resolve` follows a link already on the
   given path, and an ancestor swapped for a link after `Resolve` redirects a

@@ -54,6 +54,19 @@ const (
 	KindChanged ErrorKind = "changed"
 )
 
+// The two kinds below are only Path.OpenForRead (#80): what was at the name
+// when it was described, or what was opened under it, was a symbolic link or
+// not a regular file, and so nothing was handed out.
+const (
+	// KindLink is a symbolic link in the last component of a path
+	// OpenForRead was asked to open, which it never follows.
+	KindLink ErrorKind = "link"
+	// KindNotRegularFile is what OpenForRead opened in place of the regular
+	// file it described: a FIFO, device, socket or directory swapped in
+	// between the description and the open.
+	KindNotRegularFile ErrorKind = "notRegularFile"
+)
+
 // PathError is the one structured failure this package reports. Every field
 // except Kind and Message is optional, so a refusal reports as much as it
 // actually knows: the path as the caller wrote it, the real path link

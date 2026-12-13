@@ -105,7 +105,7 @@ func (c *Catalog) save(request SaveRequest) (string, error) {
 	}
 	defer release()
 
-	current, problem, _, err := readBytesIn(dir)
+	current, problem, _, err := readBytesIn(dir, c.hook.beforePipelineOpen)
 	switch {
 	case errors.Is(err, errNoPipeline):
 		return "", c.notFoundUnlessRootGone(request.Root)

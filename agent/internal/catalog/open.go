@@ -70,7 +70,7 @@ func (c *Catalog) Open(location Location) (*Document, error) {
 		dir = pin.Path()
 	}
 
-	file, problem, modified, err := readIn(dir)
+	file, problem, modified, err := readIn(dir, c.hook.beforePipelineOpen)
 	var tracking gittrack.Answer
 	if err == nil && problem == nil {
 		tracking = c.tracking.Check(dir, rootPin.Path(), location.Directory)

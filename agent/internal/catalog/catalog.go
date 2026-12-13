@@ -187,6 +187,10 @@ type hooks struct {
 	// beforeSourcePin is called with a directory's name after a source read
 	// or write has looked at it and right before it is pinned.
 	beforeSourcePin func(name string)
+	// beforePipelineOpen is called with a pinned pipeline directory's real
+	// path after pipeline.yaml in it has been described and right before
+	// it is opened to be read (#80, file.go's readBytesIn).
+	beforePipelineOpen func(dir string)
 }
 
 // Catalog lists, opens and creates pipelines under the roots a
