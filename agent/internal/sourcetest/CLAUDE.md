@@ -15,9 +15,9 @@ copied in ten packages each before they were made once here.
   `internal/codegen/casetest`'s does for itself. The files are ordinary
   `.go` files because the go command does not let one package's tests
   import a package that has only `_test.go` files in it; that is why
-  `internal/projectfs`'s boundary test allows this package the directory
-  reads below, and no other package, with nothing reachable from
-  production code through it
+  `internal/projectfs`'s boundary test allows this package to read
+  directories for the source tests and snapshot trees for them, and no
+  other package, with nothing reachable from production code through it
 - `Imports(t, directory)` is every import of the directory's non-test
   files, parsed with `parser.ImportsOnly`; `Files(t, directory)` parses
   them in full, keyed by file name, with the file set for a test that
