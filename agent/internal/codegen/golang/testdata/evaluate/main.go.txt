@@ -1,0 +1,60 @@
+// The evaluate driver: runs the rendered #90 evaluate expressions (in
+// cases_gen.go beside this file, written by the test) against their
+// payloads and writes one outcome line per case.
+//
+//	<cases.json>
+//
+// cases.json is [{"name", "format", "payload" (base64)}], in the same
+// order as renderedCases; each line written is {"name", "value"} or
+// {"name", "error"}.
+
+package main
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"os"
+
+	"kpv.local/runtime/kpv"
+)
+
+type evaluateInput struct {
+	Name    string `json:"name"`
+	Format  string `json:"format"`
+	Payload string `json:"payload"`
+}
+
+func main() {
+	raw, err := os.ReadFile(os.Args[1])
+	if err != nil {
+		os.Exit(3)
+	}
+	var inputs []evaluateInput
+	if err := json.Unmarshal(raw, &inputs); err != nil {
+		os.Exit(3)
+	}
+	encoder := json.NewEncoder(os.Stdout)
+	for i, in := range inputs {
+		payloadBytes, err := base64.StdEncoding.DecodeString(in.Payload)
+		if err != nil {
+			os.Exit(3)
+		}
+		payload, err := kpv.ParsePayload(payloadBytes, in.Format)
+		if err != nil {
+			_ = encoder.Encode(map[string]any{"name": in.Name, "error": "invalidPayload"})
+			continue
+		}
+		value, err := renderedCases[i](payload)
+		if err != nil {
+			var failure *kpv.ExpressionError
+			kind := err.Error()
+			if errors.As(err, &failure) {
+				kind = failure.Kind
+			}
+			_ = encoder.Encode(map[string]any{"name": in.Name, "error": kind})
+			continue
+		}
+		_ = encoder.Encode(map[string]any{"name": in.Name, "value": value})
+	}
+}

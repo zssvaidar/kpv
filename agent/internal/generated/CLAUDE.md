@@ -17,10 +17,9 @@ choices)` both open the pipeline fresh through `catalog.Open` (model,
   directory through the guard again (`guard.Resolve(doc.Dir)`), and select
   the generator wired for `doc.Pipeline.Language`. A language with no
   wired pair is `unavailable` before anything is examined, shown or
-  written. `cmd/agent` wires two pairs today,
-  `{LanguagePython, python.New()}` and
-  `{LanguageTypescript, typescript.New()}` (#17, #18): Go pipelines answer
-  `unavailable` until #19 lands and its pair joins the list. Selection
+  written. `cmd/agent` wires three pairs today,
+  `{LanguagePython, python.New()}`, `{LanguageTypescript, typescript.New()}`
+  and `{LanguageGo, golang.New()}` (#17, #18, #19). Selection
   evolvability is the point of
   the explicit pairing: a language-agnostic generator (#20, #21) joining
   later changes selection here, not in callers
@@ -65,7 +64,11 @@ Tests
 
 - `generated_test.go`: `New` refuses a nil catalog/guard, no pairs, a nil
   generator, an empty language and a duplicate language (the wiring
-  cmd/agent passes is checked at startup, not discovered per request)
+  cmd/agent passes is checked at startup, not discovered per request), and
+  with the real generators wired in their stores a TypeScript pipeline
+  previews against the real TypeScript output (#18) while a Go (and
+  Python) pipeline previews and resolves, a language with no pair wired
+  in its store answering unavailable (#19)
 - the routes end to end — preview hashes and texts against fixture
   bytes and `python.New()` computed in-test, stale and wrong-verb
   choices, a changed `pipelineSha256`, language gating, the rejection

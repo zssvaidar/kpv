@@ -8,9 +8,9 @@
 // catalog; httpapi itself imports neither internal/codegen nor
 // internal/pipeline, and never touches the parsed model.
 //
-// The only generator wired today is Python's (cmd/agent passes exactly
-// that pair). A pipeline whose language has no wired generator — TypeScript
-// and Go until #18 and #19 land — answers kind unavailable on both
+// The generators wired today are Python's, TypeScript's and Go's
+// (cmd/agent passes those pairs). A pipeline whose language has no
+// wired generator answers kind unavailable on both
 // operations and nothing is shown or written. Selection is by the opened
 // document's language, never by passing every generator to every pipeline:
 // the Python generator refuses a non-Python model, and a language-agnostic

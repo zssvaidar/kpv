@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	codegengolang "github.com/zssvaidar/kpv/agent/internal/codegen/golang"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
@@ -84,13 +85,14 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		return nil, err
 	}
 	// The generated-files preview and resolve (#70, slice 2) examine and
-	// act through codegen behind the generated service. Two generators
-	// exist today — Python's (#17) and TypeScript's (#18); when the Go
-	// generator (#19) lands, its pair joins this list and Go pipelines
-	// stop answering unavailable.
+	// act through codegen behind the generated service. Three
+	// generators exist today — Python's (#17), TypeScript's (#18) and
+	// Go's (#19) — in the pairs below; a pipeline in one of those
+	// languages does not answer unavailable.
 	generatedFiles, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
+		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
 	}, logger)
 	if err != nil {
 		_ = browser.Close()
