@@ -298,6 +298,103 @@ func TestAFileChangedWhileResolveIsWritingItIsNotOverwrittenOrDeleted(t *testing
 	}
 }
 
+func TestAFileDeletedWhileResolveIsDiscardingItIsReportedNotWritten(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	runOK(t, p, model("orders"), emitting(map[string]string{"a.txt": "a1", "b.txt": "b1", "keep.txt": "k"}))
+	write(t, p.generated("a.txt"), "a shown")
+	write(t, p.generated("b.txt"), "b shown")
+	// u.txt is unowned: a hand-written file at a path the resolve
+	// emits, with no manifest entry.
+	write(t, p.generated("u.txt"), "u shown")
+	before := p.outside(t)
+
+	raced := hooks{beforeWrite: func(path string) {
+		if path == "a.txt" || path == "u.txt" {
+			if err := os.Remove(p.generated(path)); err != nil {
+				t.Error(err)
+			}
+		}
+	}}
+	report, err := resolve(context.Background(), p.dir, model("orders"), []Choice{
+		{Path: "a.txt", Action: ResolveDiscard, ExpectedSHA256: hashOf([]byte("a shown"))},
+		{Path: "b.txt", Action: ResolveDiscard, ExpectedSHA256: hashOf([]byte("b shown"))},
+		{Path: "u.txt", Action: ResolveDiscard, ExpectedSHA256: hashOf([]byte("u shown"))},
+	}, []Generator{emitting(map[string]string{"a.txt": "a2", "b.txt": "b2", "keep.txt": "k", "u.txt": "u2"})}, raced)
+
+	if problemOf(t, report, err).Kind != ProblemConflicts {
+		t.Fatalf("problem %+v", report.Problem)
+	}
+	wantStatuses(t, report, map[string]Status{
+		"a.txt": StatusNotWritten, "b.txt": StatusDiscarded, "keep.txt": StatusUnchanged, "u.txt": StatusNotWritten,
+	})
+	for _, path := range []string{"a.txt", "u.txt"} {
+		entry := entryOf(t, report, path)
+		if entry.Reason != ReasonStaleChoice {
+			t.Fatalf("%s reason %q", path, entry.Reason)
+		}
+		if entry.Kind != "" {
+			t.Fatalf("%s kind %s", path, entry.Kind)
+		}
+		if exists(p.generated(path)) {
+			t.Fatalf("%s reappeared from a stale discard", path)
+		}
+	}
+	if read(t, p.generated("b.txt")) != "b2" {
+		t.Fatal("the sound discard was not applied")
+	}
+	document := readManifestFile(t, p)
+	byPath := map[string]manifestEntry{}
+	for _, entry := range document.Files {
+		byPath[entry.Path] = entry
+	}
+	// a.txt keeps its previous entry (the next run regenerates the
+	// absent file), u.txt gains none, and b.txt records its new hash.
+	if byPath["a.txt"].SHA256 != hashOf([]byte("a1")) || byPath["b.txt"].SHA256 != hashOf([]byte("b2")) ||
+		byPath["keep.txt"].SHA256 != hashOf([]byte("k")) {
+		t.Fatalf("manifest %+v", document.Files)
+	}
+	if _, ok := byPath["u.txt"]; ok {
+		t.Fatalf("manifest %+v", document.Files)
+	}
+	sameSnapshot(t, "the tree outside generated/", before, p.outside(t))
+}
+
+func TestAnOrphanDeletedWhileResolveIsDeletingItIsDroppedAndNotReported(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	runOK(t, p, model("orders"), emitting(map[string]string{"keep.txt": "k", "sound.txt": "s", "sub/gone.txt": "g"}))
+	runOK(t, p, model("orders"), emitting(map[string]string{"keep.txt": "k"}))
+	before := p.outside(t)
+
+	raced := hooks{beforeDelete: func(path string) {
+		if path == "sub/gone.txt" {
+			if err := os.Remove(p.generated("sub", "gone.txt")); err != nil {
+				t.Error(err)
+			}
+		}
+	}}
+	report, err := resolve(context.Background(), p.dir, model("orders"), []Choice{
+		{Path: "sub/gone.txt", Action: ResolveDelete, ExpectedSHA256: hashOf([]byte("g"))},
+		{Path: "sound.txt", Action: ResolveDelete, ExpectedSHA256: hashOf([]byte("s"))},
+	}, []Generator{emitting(map[string]string{"keep.txt": "k"})}, raced)
+
+	if err != nil {
+		t.Fatalf("resolve: %v; report %+v", err, report)
+	}
+	// The raced orphan is gone, so like an orphan already gone when the
+	// resolve is examined it is dropped and not reported at all, and
+	// the resolve is clean.
+	wantStatuses(t, report, map[string]Status{"keep.txt": StatusUnchanged, "sound.txt": StatusDeleted})
+	if exists(p.generated("sound.txt")) || exists(p.generated("sub", "gone.txt")) {
+		t.Fatal("an orphan is still there")
+	}
+	if got := manifestPaths(t, p); len(got) != 1 || got[0] != "keep.txt" {
+		t.Fatalf("manifest %v", got)
+	}
+	sameSnapshot(t, "the tree outside generated/", before, p.outside(t))
+}
+
 func TestANotRegularFileCanBeNeitherDiscardedNorDeleted(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)

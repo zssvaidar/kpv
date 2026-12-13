@@ -88,8 +88,12 @@ type Choice struct {
 // discarded file is recorded with its new hash, a deleted orphan is
 // dropped, a kept modified file keeps its old entry and a kept orphan
 // stays listed as orphaned. A choice naming an orphan that is already
-// gone has nothing to act on: like Run, it is dropped from the
-// manifest and not reported.
+// gone, or that is gone when looked at again just before its delete,
+// has nothing to act on: like Run, it is dropped from the manifest
+// and not reported. A discard whose file is gone at that second look
+// is not written and is reported notWritten with ReasonStaleChoice,
+// so it still conflicts; its previous manifest entry, if any, is
+// carried as before.
 //
 // A failure part-way (the guard refusing, the filesystem failing, the
 // context ending) stops the remaining writes and deletes, as Run does,
@@ -313,6 +317,17 @@ func resolve(ctx context.Context, dir projectfs.Path, model *pipeline.Pipeline, 
 					failure = &Error{Problem: Problem{Kind: ProblemWriteFailed, GuardKind: again.Kind}}
 					continue
 				}
+				// A file deleted after it was shown examines as
+				// Written (unowned) or Regenerated (a manifest entry
+				// is present), but nothing was written here: report
+				// it notWritten, like the other stale outcomes, so
+				// it still conflicts.
+				if again.Status == StatusWritten || again.Status == StatusRegenerated {
+					if state := t.lookAtFile(path); state.absent {
+						planned[i] = FileReport{Path: path, Status: StatusNotWritten, Reason: ReasonStaleChoice}
+						continue
+					}
+				}
 				if again.Reason == "" {
 					planned[i].Reason = ReasonStaleChoice
 				}
@@ -391,6 +406,7 @@ func resolve(ctx context.Context, dir projectfs.Path, model *pipeline.Pipeline, 
 	}
 
 	deleted := map[string]bool{}
+	gone := map[string]bool{}
 	for _, orphan := range orphans {
 		path := orphan.Path
 		if !deleteOrphan[path] || failure != nil {
@@ -406,6 +422,13 @@ func resolve(ctx context.Context, dir projectfs.Path, model *pipeline.Pipeline, 
 		}
 		// Look again, a moment before deleting, as for a discard.
 		state := t.lookAtFile(path)
+		if state.absent {
+			// Deleted after it was shown: like an orphan already
+			// gone when examined, it is dropped below and not
+			// reported, rather than left orphaned for one more run.
+			gone[path] = true
+			continue
+		}
 		if !state.regular || hashOf(state.content) != choiceByPath[path].ExpectedSHA256 {
 			if state.report.Status == StatusFailed {
 				orphans[at].Kind = state.report.Kind
@@ -428,6 +451,16 @@ func resolve(ctx context.Context, dir projectfs.Path, model *pipeline.Pipeline, 
 		}
 		orphans[at] = FileReport{Path: path, Status: StatusDeleted}
 		deleted[path] = true
+	}
+
+	if len(gone) > 0 {
+		kept := make([]FileReport, 0, len(orphans))
+		for _, orphan := range orphans {
+			if !gone[orphan.Path] {
+				kept = append(kept, orphan)
+			}
+		}
+		orphans = kept
 	}
 
 	// The manifest, last, describing what is on disk now.
