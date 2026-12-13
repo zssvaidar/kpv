@@ -9,12 +9,18 @@ import { Validator } from '@cfworker/json-schema';
 import { describe, expect, it } from 'vitest';
 import type { ZodType } from 'zod';
 
-import type { DeployError, DeployProblem, DeployReport } from './index.js';
+import type {
+  DeployError,
+  DeployProblem,
+  DeployReport,
+  DeployStatus,
+} from './index.js';
 import {
   deployErrorSchema,
   deployJsonSchema,
   deployReportSchema,
   deployRequestSchema,
+  deployStatusSchema,
   pipelinesJsonSchema,
 } from './index.js';
 
@@ -33,9 +39,11 @@ interface Fixtures {
   requests: CaseSet;
   reports: CaseSet;
   errors: CaseSet;
+  statuses: CaseSet;
   pairingViolations: {
     reports: Case[];
     errors: Case[];
+    statuses: Case[];
   };
 }
 
@@ -73,6 +81,12 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     deployReportSchema,
   ],
   ['error', fixtures.errors, validatorFor('deployError'), deployErrorSchema],
+  [
+    'status',
+    fixtures.statuses,
+    validatorFor('deployStatus'),
+    deployStatusSchema,
+  ],
 ];
 
 const stepOrder = [
@@ -120,15 +134,25 @@ const errorPaired = (failure: DeployError): boolean =>
   (failure.error === 'rootUnavailable') === (failure.reason !== undefined) &&
   (failure.error === 'prerequisites') === (failure.sentences !== undefined);
 
+/** Whether a status keeps its pairings: step exactly while running, a
+ * running deploy has an id and no report, a finished report its id. */
+const statusPaired = (status: DeployStatus): boolean =>
+  status.running === (status.step !== undefined) &&
+  (!status.running ||
+    (status.deployId !== undefined && status.report === undefined)) &&
+  (status.report === undefined || status.deployId !== undefined);
+
 const paired = (
-  shape: 'request' | 'report' | 'error',
-  value: DeployReport | DeployError | object,
+  shape: 'request' | 'report' | 'error' | 'status',
+  value: DeployReport | DeployError | DeployStatus | object,
 ): boolean => {
   switch (shape) {
     case 'report':
       return reportPaired(value as DeployReport);
     case 'error':
       return errorPaired(value as DeployError);
+    case 'status':
+      return statusPaired(value as DeployStatus);
     case 'request':
       return true;
   }
@@ -142,6 +166,7 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
     }
     expect(fixtures.pairingViolations.reports.length).toBeGreaterThan(0);
     expect(fixtures.pairingViolations.errors.length).toBeGreaterThan(0);
+    expect(fixtures.pairingViolations.statuses.length).toBeGreaterThan(0);
   });
 
   for (const [name, set, validator, zod] of groups) {
@@ -151,7 +176,10 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
         const parsed = zod.safeParse(body);
         expect(parsed.error?.issues ?? [], why).toEqual([]);
         expect(
-          paired(name as 'request' | 'report' | 'error', parsed.data as never),
+          paired(
+            name as 'request' | 'report' | 'error' | 'status',
+            parsed.data as never,
+          ),
           why,
         ).toBe(true);
       });
@@ -169,13 +197,17 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
     const violations: [string, Case[], ZodType][] = [
       ['report', fixtures.pairingViolations.reports, deployReportSchema],
       ['error', fixtures.pairingViolations.errors, deployErrorSchema],
+      ['status', fixtures.pairingViolations.statuses, deployStatusSchema],
     ];
     for (const [name, cases, zod] of violations) {
       for (const { body, why } of cases) {
         const parsed = zod.safeParse(body);
         expect(parsed.success, why).toBe(true);
         expect(
-          paired(name as 'request' | 'report' | 'error', parsed.data as never),
+          paired(
+            name as 'request' | 'report' | 'error' | 'status',
+            parsed.data as never,
+          ),
           why,
         ).toBe(false);
       }

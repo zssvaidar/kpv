@@ -1,12 +1,15 @@
 # internal/deploy
 
-The deploy operation (#32, slice 1): prerequisites, the connection
-environment, generation, and one synchronous `docker compose up -d
---build`, with a best-effort compose down cleanup when the up fails,
-answered as one final report. No live streaming and no web control in
-this slice — slice 2 owns the channel progress and the deploy control.
-Stop/recreate as a user operation is #33; this package's internal
-cleanup down is not it.
+The deploy operation (#32): prerequisites, the connection
+environment, generation, and one `docker compose up -d --build`, with
+a best-effort compose down cleanup when the up fails, answered as one
+final report. Since slice 2 the run also streams: step events and the
+compose runs' redacted, coalesced output are published as they happen
+through the `Publisher` seam `httpapi` backs with the channel hub, one
+deploy per location at a time answers `busy` to a concurrent POST, and
+the status query and cancel route below read and steer the same
+in-memory state. Stop/recreate as a user operation is #33; this
+package's internal cleanup down is not it.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
@@ -16,6 +19,14 @@ nor `os` or `path/filepath`. No lower package imports it;
 `internal/httpapi` holds a `*Store` in `Options.Deploy` and imports only
 this package of the pieces here. `cmd/agent` wires it like
 `internal/generated`'s store, over the same catalog and guard.
+
+Streaming goes through `Publisher`/`Event` (`stream.go`), this
+package's own seam: deploy never spells the channel envelope.
+`httpapi.New` calls `SetPublisher` with an adapter over the one hub
+its server serves, so the hub delivering subscriptions is the hub a
+deploy publishes on, and the adapter converts the report with the one
+`deployReportOf` the POST answer uses. A store nobody wired (a test's)
+publishes nothing; its status query still answers from the same state.
 
 ## Selection
 
@@ -77,21 +88,24 @@ Each is named in the report, in this order, always all five:
    paths, a manifest problem, a guard refusal, a partial write, an
    interruption) is `generateFailed` with its reported paths when it
    has any. Nothing is built or started over any of them.
-4. **up** — `process.RunCompose(DockerComposeUp, project, dir)`: one
-   call, `docker compose -f generated/compose.yaml -p <project> up -d
---build` in the pipeline directory, which builds through the
-   compose file's build section (#21's `image:`/`build:`) then starts.
-   There is no separate build step. Re-deploy while running is this
-   call again — compose recreates the changed service, never a second
-   container, which is the documented already-running behaviour; the
-   docker test deploys twice and asserts exactly one container.
-5. **cleanup** — only when the up failed: `RunCompose(DockerComposeDown,
-…)` with the same project, best-effort, under a **fresh bounded
-   context** (`context.Background()` plus 3 minutes — the request's
-   context may be the cancel that failed the up, and the cleanup must
-   not inherit it). Skipped whenever the up succeeded or was never
-   reached. Its failure is the step's `failed` status only; the up's
-   problem stays the answer's reason.
+4. **up** — `process.RunComposeStreaming(DockerComposeUp, project, dir,
+sink)`: one call, `docker compose -f generated/compose.yaml -p
+<project> up -d --build` in the pipeline directory, which builds
+   through the compose file's build section (#21's `image:`/`build:`)
+   then starts, its stdout and stderr delivered linewise to the sink
+   (stream.go) as they arrive. There is no separate build step.
+   Re-deploy while running is this call again — compose recreates the
+   changed service, never a second container, which is the documented
+   already-running behaviour; the docker test deploys twice and asserts
+   exactly one container.
+5. **cleanup** — only when the up failed:
+   `RunComposeStreaming(DockerComposeDown, …)` with the same project,
+   best-effort, under a **fresh bounded context**
+   (`context.Background()` plus 3 minutes — the request's context may be
+   the cancel that failed the up, and the cleanup must not inherit it).
+   Skipped whenever the up succeeded or was never reached. Its failure
+   is the step's `failed` status only; the up's problem stays the
+   answer's reason.
 
 A deploy that ran answers its report at 200 whatever the steps say,
 including a canceled up (the request context drives the steps, the
@@ -99,6 +113,52 @@ process group is killed, then the cleanup down runs fresh — a canceled
 deploy leaves no container or network from its partial up, asserted in
 the docker tests). Log lines carry step names and kinds only, never
 output and never a value.
+
+## Streaming, single flight, status and cancel (slice 2)
+
+One deploy per location (root + directory) at a time: `Deploy` claims
+the flight before the prerequisites check and derives the run's
+context from the caller's; a concurrent POST answers kind `busy`
+(409) and touches nothing. The claim is released when the deploy
+returns, whatever path it took.
+
+Events, in seq order per deploy (monotonic from 1, gaps only where a
+publisher is absent): `started`, then per step `step` events
+(`running`, then `ok`/`failed`, or `skipped` for steps never reached),
+`output` events during the up and cleanup runs, and `finished`
+carrying the final report — the same report the POST answers.
+Streaming begins once prerequisites and the location are settled
+(slice 1's order, unchanged): a pre-report failure publishes nothing
+and answers the POST as an error, as before.
+
+Builder-pinned bounds (`stream.go`, held by the burst/tail tests):
+
+- **Coalescing**: output lines flush as one `output` event per
+  **100 ms** or per **20 lines**, so a fast build log cannot fill the
+  hub's 64-message client queue and disconnect a reading page.
+  Consecutive lines from one step and stream ride in one event.
+- **Tail bound 200 lines**: the status query's tail and each step's
+  report `output` keep the last 200 lines of a run (the deploy-wide
+  tail across up + cleanup; each step's output its own run's last 200).
+- **Line cap 1024 bytes**, truncated after redaction with a
+  `…[truncated]` marker.
+- The **sink never blocks**: redact, truncate, append under a mutex,
+  publish through the hub's non-blocking `Publish`. Process's line
+  writers call it under their own locks; a page that cannot keep up is
+  disconnected by the hub, never waited for.
+
+`Status(location)` opens the pipeline (so wrong/unauthorized/
+unavailable roots map as a deploy's do) and answers from memory:
+running with deploy id, current step and tail; else the last finished
+report with its tail; else idle with an empty tail. The channel has
+no replay — this query is the late subscriber's reconcile.
+`Cancel(location)` cancels the running deploy's context through the
+stored cancel func and answers that status as it stood; the run's own
+cleanup path then downs the partial project and its `finished` event
+carries the cancelled report — cancel itself claims nothing. With
+nothing running it is kind `notFound` (a wrong root still answers its
+own kind first) and does nothing. No channel command starts or
+cancels anything; commands stay subscribe/unsubscribe.
 
 ## The process extension it stands on
 
@@ -112,42 +172,51 @@ one `{project}` slot; `process` validates the project against
 `^[a-z0-9][a-z0-9_-]*$` (64-byte cap) and the working directory
 (absolute, exists, is a directory) inside `process` before anything
 starts, substitutes, sets the child's directory, and otherwise behaves
-exactly as `Run` — the shared `execute` core. `Run`'s own contract is
-unchanged. No caller-chosen flag, executable, environment or further
+exactly as `Run` — the shared `execute` core. Slice 2's
+`RunComposeStreaming` is the same entry point with a line sink
+(`process/CLAUDE.md`): same validation, caps and group kill, lines
+delivered as they complete. `Run`'s own contract is unchanged, byte
+for byte. No caller-chosen flag, executable, environment or further
 argument exists anywhere on this path.
 
-## Honest limits of the synchronous report
+## Honest limits of the streamed tail
 
-- **Capture-until-end, no live tail.** The up step's `output` is what
-  the finished run wrote, returned when the deploy returns. Slice 2
-  replaces this with streamed output.
-- **Bounds.** Stdout is capped at 8 MiB: one byte more kills the run
-  as `outputTooLarge`, mapped to problem `upFailed` with
-  `processKind: outputTooLarge`, and the stdout captured so far is
-  discarded by the cap (the retained stderr still reports). Stderr is
-  `process.MaxStderr` — the **first 64 KiB retained**, the rest read
-  and dropped inside `process`, never blocking the child; when it was
-  truncated, the retained text's trailing partial line is dropped
-  before redaction (see Redaction). A failure whose text lies past
-  those bounds is not in the report.
-- **Redaction.** Deploy collects no credential itself: after a
-  successful env step it runs the up/cleanup output through
-  `connectionenv.Mapping.Redact(plan, …)`, which replaces every
-  resolved credential value (SASL username and password, each TLS
-  variable's base64 value, and the PEM and client-key texts behind
-  them, longest first) with `[redacted]` before the output is returned
-  or logged — output is never logged at all. The retained-stderr cut
-  is the one place a whole value can be missing: a value straddling
-  byte 64 KiB leaves its leading bytes at the end of the retained
-  text, which whole-value replacement cannot match — so when the
-  stderr was truncated, deploy drops its trailing partial line before
-  redacting, and `Redact` additionally strips any trailing fragment
-  that is a prefix of a resolved value (a multi-line value cut
-  mid-text), so no credential value or prefix of one reaches the
-  report on either the up or the cleanup path. A hand-set user value is
-  not one the mapping resolved and is not redacted. Deploy never runs
-  `docker compose config`, which would expand the environment into
-  output.
+- **The report's output is a tail, not a capture.** Slice 2 replaced
+  slice 1's capture-until-end: each step's `output` is its run's last
+  200 redacted lines (the bound above). The full live stream exists
+  only for subscribers at the time; a failure whose text scrolled out
+  of the tail is in the channel stream, not the report.
+- **Bounds.** Stdout is still capped at 8 MiB counted inside
+  `process` before any redaction: one byte more kills the run as
+  `outputTooLarge`, mapped to problem `upFailed` with
+  `processKind: outputTooLarge`. Lines already streamed stay streamed
+  (the tail holds them); the non-streaming capture that slice 1
+  discarded on overflow is gone with the capture itself. Stderr is no
+  longer first-64-KiB retention for these entries: streaming delivers
+  every stderr line to the sink (which tail-bounds it), and `process`
+  still retains its first `MaxStderr` bytes in the returned `Output`,
+  which deploy ignores on the streaming path.
+- **Redaction, at the sink.** The sink redacts each line through
+  `connectionenv.Mapping.Redact(plan, …)` — every resolved credential
+  value (SASL username and password, each TLS variable's base64 value,
+  and the PEM and client-key texts behind them, longest first)
+  replaced with `[redacted]` — before coalescing, publishing, tail
+  retention or any logging (output is never logged). Truncation to
+  1024 bytes happens after redaction, so a secret straddling the cut
+  is matched whole first. `Redact` is line-aware for the multi-line
+  values behind the single-line ones it writes (passwords hold no
+  line feed and TLS material travels as single-line base64, but a
+  build can decode that base64 and echo the PEM text itself): each
+  line of a PEM text — header, body and footer — is a redactable
+  value, so a PEM echoed line by line at the sink is replaced line
+  by line before anything downstream retains it, and an end-of-line
+  fragment (8 bytes or more) of such a line is stripped from a
+  line's end. Slice 1's retained-stderr-cut prefix hazard (B1)
+  cannot arise: there is no byte cut before redaction any more, only
+  the line cap after it. A
+  hand-set user value is not one the mapping resolved and is not
+  redacted. Deploy never runs `docker compose config`, which would
+  expand the environment into output.
 - **The HTTP write deadline.** The handler extends the connection's
   write deadline to 15 minutes for this route alone
   (`internal/httpapi/CLAUDE.md`); the bounds above are what fit inside
@@ -158,11 +227,16 @@ argument exists anywhere on this path.
 `POST /api/pipelines/deploy` (strict `{root, directory?}` body, 8192-byte
 cap) is in `internal/httpapi` (`deploy.go` there): a nil service is the
 uniform rejection, failures are `DeployError` kinds with fixed
-sentences (`prerequisites` also carries the entries' sentences), and a
-ran deploy answers `DeployReport` at 200. The schema is
+sentences (`prerequisites` also carries the entries' sentences, a
+second concurrent deploy `busy` at 409), and a ran deploy answers
+`DeployReport` at 200. Beside it, slice 2's `GET
+/api/pipelines/deploy?root=&directory=` answers `DeployStatus`, and
+`POST /api/pipelines/deploy/cancel` (the same strict body) cancels the
+running deploy and answers its status as it stood. The schema is
 `schema/deploy.schema.json`; error kinds, pairings (steps in order,
 output only on up/cleanup, problem exactly when a step failed, each
-problem field with exactly its kind) are held by the shared fixtures in
+problem field with exactly its kind; a status's step exactly while
+running, no report while running) are held by the shared fixtures in
 both toolchains.
 
 ## Tests
@@ -190,6 +264,25 @@ Feature first, through the real surfaces:
   `internal/connectionenv/redact_test.go` holds every redacted form
   against the `.env` the mapping itself wrote, trailing prefixes
   included.
+- `streaming_test.go` (slice 2) — the same harness with a recording
+  publisher and, for the burst, a real channel hub with real socket
+  clients: exact `started → step… → output… → finished` sequence with
+  monotonic seq, redaction absent from events, status tail, report
+  and logs alike (a multi-line PEM echoed line by line included:
+  `TestDeployStreamingRedactsMultiLinePEMLines`; and the pre-report
+  window's step pairing:
+  `TestDeployStatusNamesPrerequisitesInThePreReportWindow`), a
+  500-line burst coalesced to near one event per
+  20 lines with the 200-line tail bound in report and status, a long
+  line truncated marked after redaction, busy single-flight, cancel →
+  cleanup-down → finished (with status reconcile mid-run and the
+  finished report after), and status before any deploy. The straddle
+  cases above now pass through the line cap instead of the retained
+  cut; their assertions (no whole value, no 10-byte prefix) stand
+  unchanged. `internal/process/stream_test.go` holds the streaming
+  variant at `process`'s surface; `internal/httpapi`'s
+  `deploy_streaming_test.go` holds the status/cancel routes and the
+  publisher adapter over the real channel.
 - `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it
   unset): real build+up of a fixture service (no Kafka), a deliberate
   build failure (`RUN echo planted-build-boom && exit 1`) reporting

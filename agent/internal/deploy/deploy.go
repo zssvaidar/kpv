@@ -1,11 +1,14 @@
-// Package deploy is the deploy operation (#32, slice 1): prerequisites,
-// the pipeline's connection environment, generation, and one synchronous
+// Package deploy is the deploy operation (#32): prerequisites, the
+// pipeline's connection environment, generation, and one
 // `docker compose up -d --build` — with a best-effort compose down
-// cleanup when the up fails — answered as one final report. There is no
-// live streaming and no web control in this slice: the build's output is
-// captured until the run ends and reported, bounded and redacted (see
-// CLAUDE.md for the honest limits that follow from process.Run's capture
-// semantics).
+// cleanup when the up fails — answered as one final report. Since
+// slice 2 the run also streams: each step's progress and the compose
+// runs' redacted, coalesced output lines are published through the
+// Publisher httpapi backs with the channel hub as they happen
+// (stream.go), one deploy per location at a time, with a status query
+// and a cancel route over the same in-memory state. The POST still
+// answers the final report synchronously, its steps' output now the
+// bounded redacted tail of each run.
 //
 // It is modelled on internal/generated's Store: it opens the pipeline
 // through the catalog, resolves its directory through the guard, selects
@@ -30,7 +33,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"strings"
+	"sync"
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
@@ -82,9 +85,10 @@ const (
 )
 
 // Step is one step's outcome. Output is present only on the up step
-// (and, when a cleanup down wrote anything, the cleanup step): the
-// bounded captured stdout and retained stderr of that run, with every
-// resolved credential value replaced by [redacted]. It is never logged.
+// (and, when a cleanup down wrote anything, the cleanup step): that
+// run's bounded redacted tail (stream.go's tailBound), its lines
+// joined, with every resolved credential value replaced by
+// [redacted]. It is never logged.
 type Step struct {
 	Step   StepName
 	Status StepStatus
@@ -146,7 +150,9 @@ const cleanupTimeout = 3 * time.Minute
 
 // Store deploys pipelines. It is safe for concurrent use; codegen's
 // per-directory lock serializes generation for one pipeline directory,
-// and compose itself serializes a project's up.
+// and compose itself serializes a project's up. One deploy per location
+// runs at a time (stream.go's single flight): a concurrent Deploy for
+// the same location is KindBusy before anything is looked at.
 type Store struct {
 	catalog     *catalog.Catalog
 	guard       *projectfs.Guard
@@ -155,6 +161,22 @@ type Store struct {
 	projectName ProjectNamer
 	environment *connectionenv.Mapping
 	logger      *slog.Logger
+
+	mu        sync.Mutex
+	publisher Publisher
+	states    map[catalog.Location]*runState
+}
+
+// SetPublisher wires where deploy events go (#32, slice 2). httpapi
+// calls it from New with the one channel hub its server serves, so the
+// hub instance delivering subscriptions is the one publishing deploys.
+// Until it is called — a test's store, an embedding that never serves
+// the channel — deploys run unpublished: the status query still answers
+// from the same in-memory state.
+func (s *Store) SetPublisher(publisher Publisher) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.publisher = publisher
 }
 
 // New returns the store over the catalog pipelines are opened through,
@@ -180,7 +202,7 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Store{catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn, projectName: projectName, environment: environment, logger: logger}, nil
+	return &Store{catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn, projectName: projectName, environment: environment, logger: logger, states: map[catalog.Location]*runState{}}, nil
 }
 
 // located is one opened pipeline ready to deploy: its document, the
@@ -261,7 +283,14 @@ func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 // refusal, a generation conflict or failure, and a failed up (with its
 // cleanup attempted) are its steps and problem, never an error.
 func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report, error) {
-	if sentences := unavailablePrerequisites(prereq.Check(ctx)); len(sentences) > 0 {
+	runCtx, state, err := s.acquire(ctx, location)
+	if err != nil {
+		s.logger.Debug("a deploy was refused before it ran", "kind", string(KindOf(err)))
+		return nil, err
+	}
+	defer s.release(location, state)
+
+	if sentences := unavailablePrerequisites(prereq.Check(runCtx)); len(sentences) > 0 {
 		s.logger.Debug("a deploy was refused before it ran", "kind", string(KindPrerequisites))
 		return nil, &Error{Kind: KindPrerequisites, Sentences: sentences}
 	}
@@ -269,6 +298,19 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	state.pipelineID = string(found.document.Pipeline.ID)
+	s.mu.Unlock()
+
+	// Streaming starts once the run will produce a report: prerequisites
+	// and the location are settled (slice 1's order, unchanged), so the
+	// started event can name the pipeline and the prerequisites step
+	// event follows the check it reports. Pre-report failures answer
+	// the POST as errors and publish nothing; a subscriber reconciles
+	// them from the status query, which reads this same state.
+	sess := newSession(s, location, state)
+	defer sess.close()
+	sess.emitStarted()
 
 	report := &Report{Steps: []Step{
 		{Step: StepPrerequisites, Status: StatusOK},
@@ -286,58 +328,94 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 		}
 		return nil
 	}
+	// finish publishes the finished event with the report exactly as
+	// the POST will answer it, and stores it for the status query.
+	finish := func() (*Report, error) {
+		sess.finish(report)
+		return report, nil
+	}
+	skipFrom := func(step StepName) {
+		order := []StepName{StepPrerequisites, StepEnvironment, StepGenerate, StepUp, StepCleanup}
+		for i, later := range order {
+			if later == step {
+				for _, skipped := range order[i:] {
+					sess.emitStep(skipped, string(StatusSkipped))
+				}
+				return
+			}
+		}
+	}
+
+	sess.emitStep(StepPrerequisites, statusRunning)
+	sess.emitStep(StepPrerequisites, string(StatusOK))
 
 	// The environment, before generation: a refused mapping writes no
 	// generated files, and both steps precede any docker invocation
 	// beyond the prerequisites probes.
-	if _, err := s.environment.Apply(ctx, found.document.Dir, found.plan); err != nil {
+	sess.emitStep(StepEnvironment, statusRunning)
+	if _, err := s.environment.Apply(runCtx, found.document.Dir, found.plan); err != nil {
 		setStatus(StepEnvironment, StatusFailed)
 		report.Problem = environmentProblem(err)
 		s.logger.Debug("a deploy stopped at the environment", "kind", string(report.Problem.Kind))
-		return report, nil
+		sess.emitStep(StepEnvironment, string(StatusFailed))
+		skipFrom(StepGenerate)
+		return finish()
 	}
 	setStatus(StepEnvironment, StatusOK)
+	sess.emitStep(StepEnvironment, string(StatusOK))
 
-	generated, err := codegen.Run(ctx, found.dir, found.document.Pipeline, found.generators...)
+	sess.emitStep(StepGenerate, statusRunning)
+	generated, err := codegen.Run(runCtx, found.dir, found.document.Pipeline, found.generators...)
 	if err != nil {
 		setStatus(StepGenerate, StatusFailed)
 		report.Problem = generateProblem(err, generated)
 		s.logger.Debug("a deploy stopped at generation", "kind", string(report.Problem.Kind))
-		return report, nil
+		sess.emitStep(StepGenerate, string(StatusFailed))
+		skipFrom(StepUp)
+		return finish()
 	}
 	setStatus(StepGenerate, StatusOK)
+	sess.emitStep(StepGenerate, string(StatusOK))
 
-	out, err := process.RunCompose(ctx, process.DockerComposeUp, found.project, found.document.Dir)
+	sess.emitStep(StepUp, statusRunning)
+	_, err = process.RunComposeStreaming(runCtx, process.DockerComposeUp, found.project, found.document.Dir, sess.sinkFor(StepUp, found.plan))
 	up := setStatus(StepUp, StatusOK)
-	up.Output = s.environment.Redact(found.plan, combined(out))
+	up.Output = sess.stepOutput(StepUp)
 	if err != nil {
 		up.Status = StatusFailed
 		report.Problem = &Problem{Kind: ProblemUpFailed, ProcessKind: string(process.KindOf(err))}
 		s.logger.Debug("a deploy's up failed", "step", string(StepUp), "kind", string(process.KindOf(err)))
-		s.cleanup(found, setStatus)
-		return report, nil
+		sess.emitStep(StepUp, string(StatusFailed))
+		s.cleanup(found, setStatus, sess)
+		return finish()
 	}
+	sess.emitStep(StepUp, string(StatusOK))
+	sess.emitStep(StepCleanup, string(StatusSkipped))
 	s.logger.Debug("a pipeline was deployed", "step", string(StepUp))
-	return report, nil
+	return finish()
 }
 
 // cleanup runs the best-effort compose down after a failed up, under a
 // fresh bounded context: the request's context may already be canceled
 // (that is one way an up fails), and the cleanup must not inherit it. Its
-// step's output is this run's captured output, redacted like the up's.
-// A cleanup failure is the step's failed status only: the up's problem
-// is already the answer's reason, and a down that cannot run is logged
-// by kind, never by its output.
-func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *Step) {
+// step's output is this run's streamed tail, redacted like the up's. A
+// cleanup failure is the step's failed status only: the up's problem is
+// already the answer's reason, and a down that cannot run is logged by
+// kind, never by its output.
+func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *Step, sess *session) {
 	cleanup := setStatus(StepCleanup, StatusOK)
+	sess.emitStep(StepCleanup, statusRunning)
 	ctx, stop := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer stop()
-	out, err := process.RunCompose(ctx, process.DockerComposeDown, found.project, found.document.Dir)
-	cleanup.Output = s.environment.Redact(found.plan, combined(out))
+	_, err := process.RunComposeStreaming(ctx, process.DockerComposeDown, found.project, found.document.Dir, sess.sinkFor(StepCleanup, found.plan))
+	cleanup.Output = sess.stepOutput(StepCleanup)
 	if err != nil {
 		cleanup.Status = StatusFailed
 		s.logger.Debug("a deploy's cleanup down failed", "step", string(StepCleanup), "kind", string(process.KindOf(err)))
+		sess.emitStep(StepCleanup, string(StatusFailed))
+		return
 	}
+	sess.emitStep(StepCleanup, string(StatusOK))
 }
 
 // unavailablePrerequisites is the sentences of the entries deploy cannot
@@ -415,40 +493,6 @@ func pathsWithStatus(files []codegen.FileReport, statuses map[codegen.Status]boo
 		}
 	}
 	return paths
-}
-
-// combined is one run's captured output in report order: stdout, then
-// the retained stderr (its first process.MaxStderr bytes; more was read
-// and dropped inside process). Redaction happens in the caller, over the
-// whole of it, before it is returned anywhere.
-//
-// When the retained stderr was truncated, its trailing partial line is
-// dropped before redaction: the cut can fall inside a credential value
-// (a build echoing the .env, say), leaving the value's leading bytes at
-// the end of the retained text — a prefix no whole-value replacement can
-// match, and one that would otherwise reach the report (B1). The tail
-// was already cut inside process, so dropping its incomplete last line
-// here loses nothing that was retained whole; connectionenv.Redact
-// additionally strips any trailing credential prefix, for a multi-line
-// value cut mid-text. Stdout needs no such drop: the cap empties its
-// buffer on overflow rather than cutting it.
-func combined(out process.Output) string {
-	text := string(out.Stdout)
-	stderr := string(out.Stderr)
-	if out.StderrTruncated {
-		if i := strings.LastIndexByte(stderr, '\n'); i >= 0 {
-			stderr = stderr[:i+1]
-		} else {
-			stderr = ""
-		}
-	}
-	if stderr != "" {
-		if text != "" && !strings.HasSuffix(text, "\n") {
-			text += "\n"
-		}
-		text += stderr
-	}
-	return text
 }
 
 // fromCatalog is a catalog failure as this package's *Error, the same

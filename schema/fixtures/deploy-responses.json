@@ -276,6 +276,14 @@
         }
       },
       {
+        "name": "busy",
+        "why": "a deploy is already running for this pipeline; the running one is unaffected",
+        "body": {
+          "error": "busy",
+          "message": "a deploy is already running for this pipeline"
+        }
+      },
+      {
         "name": "io",
         "why": "a guard refusal before the deploy could run",
         "body": {
@@ -320,6 +328,69 @@
           "error": "io",
           "message": "the pipeline could not be deployed",
           "path": "/home/user/code/orders/generated"
+        }
+      }
+    ]
+  },
+  "statuses": {
+    "valid": [
+      {
+        "name": "no deploy yet",
+        "why": "before any deploy in this agent's lifetime: not running, an empty tail, nothing else",
+        "body": { "running": false, "tail": [] }
+      },
+      {
+        "name": "a deploy running",
+        "why": "the running deploy's id, its step and its redacted tail so far",
+        "body": {
+          "running": true,
+          "deployId": "deploy-1",
+          "step": "up",
+          "tail": ["Image orders-abc123:latest Built"]
+        }
+      },
+      {
+        "name": "the last finished deploy",
+        "why": "not running any more: its report and its tail are what a late subscriber reconciles from",
+        "body": {
+          "running": false,
+          "deployId": "deploy-1",
+          "tail": ["fake-up-ok"],
+          "report": {
+            "steps": [
+              { "step": "prerequisites", "status": "ok" },
+              { "step": "environment", "status": "ok" },
+              { "step": "generate", "status": "ok" },
+              { "step": "up", "status": "ok", "output": "fake-up-ok\n" },
+              { "step": "cleanup", "status": "skipped" }
+            ]
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no tail",
+        "why": "tail is always present, empty when nothing was written",
+        "body": { "running": false }
+      },
+      {
+        "name": "an unknown step",
+        "why": "the step is one of the deploy's step names",
+        "body": {
+          "running": true,
+          "deployId": "deploy-1",
+          "step": "stream",
+          "tail": []
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "a status carries no path and no underlying text",
+        "body": {
+          "running": false,
+          "tail": [],
+          "path": "/home/user/code/orders"
         }
       }
     ]
@@ -523,6 +594,51 @@
           "message": "the pipeline could not be deployed",
           "sentences": ["Docker is not installed."]
         }
+      },
+      {
+        "name": "a busy error with a reason",
+        "why": "reason is present exactly when error is rootUnavailable; busy carries neither reason nor sentences",
+        "body": {
+          "error": "busy",
+          "message": "a deploy is already running for this pipeline",
+          "reason": "io"
+        }
+      }
+    ],
+    "statuses": [
+      {
+        "name": "running with a report",
+        "why": "a running deploy has no final report yet",
+        "body": {
+          "running": true,
+          "deployId": "deploy-1",
+          "step": "up",
+          "tail": [],
+          "report": {
+            "steps": [
+              { "step": "prerequisites", "status": "ok" },
+              { "step": "environment", "status": "ok" },
+              { "step": "generate", "status": "ok" },
+              { "step": "up", "status": "ok" },
+              { "step": "cleanup", "status": "skipped" }
+            ]
+          }
+        }
+      },
+      {
+        "name": "running with no step",
+        "why": "the step is present exactly while running",
+        "body": { "running": true, "deployId": "deploy-1", "tail": [] }
+      },
+      {
+        "name": "idle with a step",
+        "why": "the step is present exactly while running",
+        "body": { "running": false, "step": "up", "tail": [] }
+      },
+      {
+        "name": "running with no deploy id",
+        "why": "the deployId names the running deploy its channel messages carry",
+        "body": { "running": true, "step": "up", "tail": [] }
       }
     ]
   }

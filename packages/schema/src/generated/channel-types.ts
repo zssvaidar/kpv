@@ -4,7 +4,7 @@
  * What this message is. A client branches on this before it reads the payload.
  */
 export type ChannelMessageKind =
-  'subscribed' | 'unsubscribed' | 'error' | 'log' | 'status';
+  'subscribed' | 'unsubscribed' | 'error' | 'log' | 'status' | 'deploy';
 /**
  * The pipeline the message is about, and the subscription it is delivered on. Every message belongs to exactly one pipeline, so there is no broadcast that reaches a client which asked for nothing.
  */

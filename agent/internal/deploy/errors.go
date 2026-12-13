@@ -33,6 +33,10 @@ const (
 	// prereq.Check finding); Sentences carries each failing entry's
 	// fixed sentence. Nothing is generated or written, .env included.
 	KindPrerequisites ErrorKind = "prerequisites"
+	// KindBusy is a deploy already running for this pipeline (#32,
+	// slice 2): one deploy per location at a time, and the running one
+	// is unaffected. Nothing is generated or written.
+	KindBusy ErrorKind = "busy"
 	// KindIO is a guard refusal resolving the opened directory, a wired
 	// generator that is nil, or anything else before a report exists.
 	KindIO ErrorKind = "io"

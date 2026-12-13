@@ -339,10 +339,11 @@ func TestTheDeployRouteIsBehindTheChecks(t *testing.T) {
 			t.Errorf("%s was not rejected: %s", name, answer)
 		}
 	}
-	// The page's own fetch answers.
-	if answer := server.do(t, server.pageFetch("/api/pipelines/deploy")); answer.Status != http.StatusMethodNotAllowed {
-		t.Errorf("the page's own GET deploy was answered %s, want the mux's 405 (the route is POST)", answer)
-	}
+	// The page's own fetch answers. Since slice 2 GET on this path is
+	// the status route: the page fetch carries the token, so it passes
+	// the guard and reaches the handler, which answers invalid for the
+	// missing root — it is no longer the mux's 405 slice 1 saw.
+	deployFailureOf(t, server.do(t, server.pageFetch("/api/pipelines/deploy")), DeployErrorKindInvalid)
 	// A nil service is the uniform rejection.
 	bare := startServer(t, Options{})
 	want := bare.allowed("/api/pipelines/deploy")

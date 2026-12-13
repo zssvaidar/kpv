@@ -1,0 +1,159 @@
+// The deploy status and cancel routes (#32, slice 2) and the channel
+// adapter behind them, through a real server over the deploy
+// service's real state (the harness in deploy_test.go: fixture
+// generators, fake docker on PATH). The service-level streaming,
+// busy/cancel and hub-burst behaviour is held in internal/deploy.
+
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"testing"
+	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/channel"
+)
+
+func (tree *deployTree) do(t *testing.T, method, path, body string) response {
+	t.Helper()
+	want := tree.server.allowed(path)
+	want.method = method
+	if body != "" {
+		want.body = body
+		want.headers = http.Header{"Content-Type": {"application/json"}}
+	}
+	return tree.server.do(t, want)
+}
+
+func (tree *deployTree) statusPath(directory string) string {
+	query := url.Values{"root": {tree.root}}
+	if directory != "" {
+		query.Set("directory", directory)
+	}
+	return "/api/pipelines/deploy?" + query.Encode()
+}
+
+func deployStatusAnswer(t *testing.T, answer response) DeployStatus {
+	t.Helper()
+	if answer.Status != http.StatusOK {
+		t.Fatalf("want a 200 deploy status, got %s", answer)
+	}
+	if err := deploySchemas(t).status.Validate(decodeDocument(t, []byte(answer.Body))); err != nil {
+		t.Fatalf("the status is not valid against the schema: %v\n%s", err, answer.Body)
+	}
+	var status DeployStatus
+	if err := json.Unmarshal([]byte(answer.Body), &status); err != nil {
+		t.Fatal(err)
+	}
+	if !deployPairingsHold(&status) {
+		t.Fatalf("the status breaks a pairing the schema states: %+v", status)
+	}
+	return status
+}
+
+func TestDeployStatusAndCancelRoutes(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.plantOrders(t)
+
+	// Before any deploy: idle, empty tail, nothing else.
+	status := deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
+	if status.Running || status.Report != nil || status.DeployID != nil || status.Step != nil || len(status.Tail) != 0 {
+		t.Fatalf("status before any deploy is %+v, want idle with an empty tail", status)
+	}
+
+	// Nothing running: cancel answers notFound and does nothing, and a
+	// malformed cancel body is invalid.
+	deployFailureOf(t, tree.do(t, http.MethodPost, "/api/pipelines/deploy/cancel", tree.deployBody("orders")), DeployErrorKindNotFound)
+	deployFailureOf(t, tree.do(t, http.MethodPost, "/api/pipelines/deploy/cancel", `{"directory":"orders"}`), DeployErrorKindInvalid)
+
+	// The location kinds map as the POST's do.
+	deployFailureOf(t, tree.do(t, http.MethodGet, tree.statusPath("nope"), ""), DeployErrorKindNotFound)
+	deployFailureOf(t, tree.do(t, http.MethodGet, "/api/pipelines/deploy?root="+url.QueryEscape(tree.root)+"&bogus=1", ""), DeployErrorKindInvalid)
+
+	// A deploy runs; afterwards the status carries its report.
+	deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	status = deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
+	if status.Running || status.Report == nil || len(status.Report.Steps) != 5 {
+		t.Fatalf("status after a deploy is %+v, want the finished report", status)
+	}
+	if status.DeployID == nil || *status.DeployID == "" {
+		t.Errorf("the finished status carries no deployId: %+v", status)
+	}
+
+	// A nil service is the uniform rejection on both new routes.
+	bare := startServer(t, Options{})
+	want := bare.allowed(tree.statusPath("orders"))
+	want.method = http.MethodGet
+	if answer := bare.do(t, want); answer.Status != rejectionStatus || answer.Body != rejectionBody {
+		t.Errorf("a server with no deploy service answered the status %s", answer)
+	}
+	want = bare.allowed("/api/pipelines/deploy/cancel")
+	want.method = http.MethodPost
+	want.body = tree.deployBody("orders")
+	want.headers = http.Header{"Content-Type": {"application/json"}}
+	if answer := bare.do(t, want); answer.Status != rejectionStatus || answer.Body != rejectionBody {
+		t.Errorf("a server with no deploy service answered the cancel %s", answer)
+	}
+}
+
+func TestDeployStreamsOverTheRealChannel(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.plantOrders(t)
+
+	ws := tree.server.connect(t, http.DefaultClient)
+	subscribeTo(t, ws, "orders")
+
+	done := make(chan []channel.ChannelMessage, 1)
+	go func() {
+		var out []channel.ChannelMessage
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, raw, err := ws.Read(ctx)
+			cancel()
+			if err != nil {
+				done <- out
+				return
+			}
+			var message channel.ChannelMessage
+			if err := json.Unmarshal(raw, &message); err != nil || message.Kind != channel.ChannelMessageKindDeploy {
+				continue
+			}
+			out = append(out, message)
+			if message.Payload["event"] == "finished" {
+				done <- out
+				return
+			}
+		}
+	}()
+
+	deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+
+	messages := <-done
+	if len(messages) == 0 || messages[0].Payload["event"] != "started" {
+		t.Fatalf("first deploy message is %+v, want started", messages)
+	}
+	for i, message := range messages {
+		seq, _ := message.Payload["seq"].(float64)
+		if message.Payload["deployId"] == nil || message.PipelineID != "orders" {
+			t.Errorf("message %d is off-contract: %+v", i, message)
+		}
+		if seq != float64(i+1) {
+			t.Fatalf("message %d has seq %v, want %d: events %v", i, seq, i+1, messages)
+		}
+	}
+	finished := messages[len(messages)-1]
+	if finished.Payload["event"] != "finished" {
+		t.Fatalf("last deploy message is %+v, want finished", finished)
+	}
+	reportRaw, ok := finished.Payload["report"].(map[string]any)
+	if !ok {
+		t.Fatalf("the finished payload's report is %T, want the DeployReport object", finished.Payload["report"])
+	}
+	steps, ok := reportRaw["steps"].([]any)
+	if !ok || len(steps) != 5 {
+		t.Fatalf("the finished report's steps are %v, want five", reportRaw["steps"])
+	}
+}

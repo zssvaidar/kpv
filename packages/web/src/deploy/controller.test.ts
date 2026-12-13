@@ -1,0 +1,353 @@
+// The deploy controller and channel payload (#32, slice 2): the
+// controller through the real typed client against a stand-in agent
+// (fakeAgent) and a fake monitor of its own, so event application,
+// sequence handling, status reconciliation and the busy/cancel flows
+// are held without a DOM or a socket.
+
+import { describe, expect, it } from 'vitest';
+
+import type { ChannelMessage } from '@kpv/schema';
+
+import { fakeAgent, json, type FakeAgent } from '../picker/fake-agent.ts';
+import type {
+  ChannelMessageHandler,
+  ConnectionMonitor,
+  ConnectionState,
+} from '../connection/monitor.ts';
+import { parseDeployEvent } from './channel.ts';
+import { createDeployController, type DeployController } from './controller.ts';
+
+const location = { root: '/home/user/code', directory: 'orders' };
+
+const cleanReport = {
+  steps: [
+    { step: 'prerequisites', status: 'ok' },
+    { step: 'environment', status: 'ok' },
+    { step: 'generate', status: 'ok' },
+    { step: 'up', status: 'ok', output: 'fake-up-ok\n' },
+    { step: 'cleanup', status: 'skipped' },
+  ],
+};
+
+const cancelledReport = {
+  steps: [
+    { step: 'prerequisites', status: 'ok' },
+    { step: 'environment', status: 'ok' },
+    { step: 'generate', status: 'ok' },
+    { step: 'up', status: 'failed', output: 'build started\n' },
+    { step: 'cleanup', status: 'ok' },
+  ],
+  problem: { kind: 'upFailed', processKind: 'canceled' },
+};
+
+class FakeMonitor implements ConnectionMonitor {
+  handlers = new Set<ChannelMessageHandler>();
+  sent: { command: string; pipelineId: string }[] = [];
+  current: () => ConnectionState = () => ({ status: 'connected' });
+  subscribe = () => () => undefined;
+  start = () => undefined;
+  stop = () => undefined;
+  onMessage = (handler: ChannelMessageHandler) => {
+    this.handlers.add(handler);
+    return () => {
+      this.handlers.delete(handler);
+    };
+  };
+  send = (command: {
+    command: 'subscribe' | 'unsubscribe';
+    pipelineId: string;
+  }) => {
+    this.sent.push(command);
+  };
+  emit(message: ChannelMessage) {
+    for (const handler of this.handlers) handler(message);
+  }
+}
+
+const message = (pipelineId: string, payload: unknown): ChannelMessage => ({
+  kind: 'deploy',
+  pipelineId,
+  payload: payload as ChannelMessage['payload'],
+});
+
+function setup(): {
+  agent: FakeAgent;
+  monitor: FakeMonitor;
+  controller: DeployController;
+} {
+  const agent = fakeAgent();
+  const monitor = new FakeMonitor();
+  const controller = createDeployController(
+    agent.client,
+    location,
+    monitor,
+    'orders',
+  );
+  return { agent, monitor, controller };
+}
+
+async function goOnline(
+  agent: FakeAgent,
+  controller: DeployController,
+  statusBody: unknown = { running: false, tail: [] },
+) {
+  controller.setOnline(true);
+  agent.next('GET', '/api/pipelines/deploy').answer(json(200, statusBody));
+  await agent.settle();
+}
+
+const stepStatus = (controller: DeployController, step: string) =>
+  controller.current().steps.find((row) => row.step === step)?.status;
+
+describe('parseDeployEvent', () => {
+  it('accepts each event kind and refuses malformed payloads whole', () => {
+    const ok = (payload: unknown) =>
+      parseDeployEvent(message('orders', payload));
+    expect(ok({ event: 'started', deployId: 'd1', seq: 1 })).toEqual({
+      event: 'started',
+      deployId: 'd1',
+      seq: 1,
+    });
+    expect(
+      ok({ event: 'finished', deployId: 'd1', seq: 2, report: cleanReport }),
+    ).toMatchObject({ event: 'finished', report: cleanReport });
+    expect(
+      ok({
+        event: 'step',
+        deployId: 'd1',
+        seq: 2,
+        step: 'up',
+        status: 'bogus',
+      }),
+    ).toBeNull();
+    expect(
+      ok({
+        event: 'step',
+        deployId: 'd1',
+        seq: 2,
+        step: 'bogus',
+        status: 'ok',
+      }),
+    ).toBeNull();
+    expect(
+      ok({ event: 'output', deployId: 'd1', seq: 2, step: 'up', lines: ['x'] }),
+    ).toBeNull();
+    expect(
+      ok({
+        event: 'output',
+        deployId: 'd1',
+        seq: 2,
+        step: 'up',
+        stream: 'stdout',
+        lines: [],
+      }),
+    ).toBeNull();
+    expect(ok({ event: 'finished', deployId: 'd1', seq: 2 })).toBeNull();
+    expect(
+      ok({ event: 'finished', deployId: 'd1', seq: 2, report: { steps: [] } }),
+    ).not.toBeNull();
+    expect(ok({ event: 'started', deployId: 'd1', seq: 0 })).toBeNull();
+    expect(ok({ event: 'mystery', deployId: 'd1', seq: 1 })).toBeNull();
+    expect(
+      parseDeployEvent({
+        kind: 'log',
+        pipelineId: 'orders',
+        payload: { event: 'started', deployId: 'd1', seq: 1 },
+      }),
+    ).toBeNull();
+  });
+});
+
+describe('the deploy controller', () => {
+  it('subscribes and reconciles a running status on becoming online', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller, {
+      running: true,
+      deployId: 'deploy-9',
+      step: 'up',
+      tail: ['one', 'two'],
+    });
+    expect(monitor.sent).toEqual([
+      { command: 'subscribe', pipelineId: 'orders' },
+    ]);
+    const state = controller.current();
+    expect(state.running).toBe(true);
+    expect(state.deployId).toBe('deploy-9');
+    expect(state.currentStep).toBe('up');
+    expect(state.tail).toEqual(['one', 'two']);
+    expect(stepStatus(controller, 'generate')).toBe('ok');
+    expect(stepStatus(controller, 'up')).toBe('running');
+    expect(stepStatus(controller, 'cleanup')).toBe('skipped');
+  });
+
+  it('applies events in seq order, drops duplicates and other pipelines, tolerates gaps, ignores malformed payloads', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    const emit = (pipelineId: string, payload: unknown) =>
+      monitor.emit(message(pipelineId, payload));
+
+    emit('orders', { event: 'started', deployId: 'd1', seq: 1 });
+    emit('orders', {
+      event: 'step',
+      deployId: 'd1',
+      seq: 2,
+      step: 'up',
+      status: 'running',
+    });
+    emit('orders', {
+      event: 'output',
+      deployId: 'd1',
+      seq: 3,
+      step: 'up',
+      stream: 'stdout',
+      lines: ['x'],
+    });
+    // A duplicate at the same seq, for this deploy, is dropped.
+    emit('orders', {
+      event: 'output',
+      deployId: 'd1',
+      seq: 3,
+      step: 'up',
+      stream: 'stdout',
+      lines: ['dup'],
+    });
+    // A gap is tolerated.
+    emit('orders', {
+      event: 'output',
+      deployId: 'd1',
+      seq: 7,
+      step: 'up',
+      stream: 'stderr',
+      lines: ['after-gap'],
+    });
+    // Malformed (finished without a report) applies nothing.
+    emit('orders', { event: 'finished', deployId: 'd1', seq: 8 });
+    // Another pipeline's deploy is not this controller's.
+    emit('billing', { event: 'started', deployId: 'd2', seq: 1 });
+    expect(controller.current().running).toBe(true);
+    expect(controller.current().tail).toEqual(['x', 'after-gap']);
+    expect(controller.current().seq).toBe(7);
+
+    emit('orders', {
+      event: 'finished',
+      deployId: 'd1',
+      seq: 9,
+      report: cleanReport,
+    });
+    const state = controller.current();
+    expect(state.running).toBe(false);
+    expect(state.report).toEqual(cleanReport);
+    expect(stepStatus(controller, 'up')).toBe('ok');
+    expect(state.currentStep).toBeNull();
+  });
+
+  it('starts a deploy once, ignores a second click while running, and applies the POST report', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    controller.deploy();
+    const post = agent.next('POST', '/api/pipelines/deploy');
+    expect(post.body).toEqual(location);
+    monitor.emit(
+      message('orders', { event: 'started', deployId: 'd1', seq: 1 }),
+    );
+    const sentBefore = agent.sent.length;
+    controller.deploy();
+    expect(agent.sent).toHaveLength(sentBefore);
+    post.answer(json(200, cleanReport));
+    await agent.settle();
+    expect(controller.current().running).toBe(false);
+    expect(controller.current().report).toEqual(cleanReport);
+  });
+
+  it('answers busy by reconciling from the status query', async () => {
+    const { agent, controller } = setup();
+    await goOnline(agent, controller);
+    controller.deploy();
+    agent.next('POST', '/api/pipelines/deploy').answer(
+      json(409, {
+        error: 'busy',
+        message: 'a deploy is already running for this pipeline',
+      }),
+    );
+    await agent.settle();
+    expect(controller.current().failure?.error).toBe('busy');
+    agent.next('GET', '/api/pipelines/deploy').answer(
+      json(200, {
+        running: true,
+        deployId: 'd9',
+        step: 'generate',
+        tail: [],
+      }),
+    );
+    await agent.settle();
+    expect(controller.current().running).toBe(true);
+    expect(controller.current().currentStep).toBe('generate');
+  });
+
+  it('sends nothing while offline', async () => {
+    const { agent, controller } = setup();
+    controller.deploy();
+    controller.cancel();
+    await agent.settle();
+    expect(agent.sent).toEqual([]);
+  });
+
+  it('cancels without claiming anything until the finished event arrives', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    monitor.emit(
+      message('orders', { event: 'started', deployId: 'd1', seq: 1 }),
+    );
+    monitor.emit(
+      message('orders', {
+        event: 'step',
+        deployId: 'd1',
+        seq: 2,
+        step: 'up',
+        status: 'running',
+      }),
+    );
+    controller.cancel();
+    const post = agent.next('POST', '/api/pipelines/deploy/cancel');
+    expect(post.body).toEqual(location);
+    post.answer(
+      json(200, { running: true, deployId: 'd1', step: 'up', tail: [] }),
+    );
+    await agent.settle();
+    // Still running, still no report: the cancel's effect is not shown.
+    expect(controller.current().running).toBe(true);
+    expect(controller.current().cancelling).toBe(true);
+    expect(controller.current().report).toBeNull();
+    const sentBefore = agent.sent.length;
+    controller.cancel();
+    expect(agent.sent).toHaveLength(sentBefore);
+
+    monitor.emit(
+      message('orders', {
+        event: 'finished',
+        deployId: 'd1',
+        seq: 3,
+        report: cancelledReport,
+      }),
+    );
+    expect(controller.current().running).toBe(false);
+    expect(controller.current().cancelling).toBe(false);
+    expect(controller.current().report).toEqual(cancelledReport);
+    expect(stepStatus(controller, 'up')).toBe('failed');
+  });
+
+  it('unsubscribes and unregisters on dispose, and sends nothing after', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    controller.dispose();
+    expect(monitor.sent).toContainEqual({
+      command: 'unsubscribe',
+      pipelineId: 'orders',
+    });
+    expect(monitor.handlers.size).toBe(0);
+    monitor.emit(
+      message('orders', { event: 'started', deployId: 'd1', seq: 1 }),
+    );
+    expect(controller.current().running).toBe(false);
+  });
+});

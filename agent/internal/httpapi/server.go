@@ -225,6 +225,13 @@ func New(options Options) (*Server, error) {
 	hub := channel.New(channelOptions)
 
 	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import}
+	// Deploy progress publishes on this same hub (#32, slice 2): the
+	// instance serving channel subscriptions is the one a deploy emits
+	// on, wired here because the hub is built here. A nil Deploy wires
+	// nothing, as it serves no deploy route.
+	if options.Deploy != nil {
+		options.Deploy.SetPublisher(deployPublisher{hub: hub})
+	}
 	server := &Server{
 		token:    token,
 		listener: listener,

@@ -136,7 +136,14 @@ ways:
   `Variables` rule `Apply` wrote from, and replaces every credential value
   — the SASL username and password, each TLS variable's base64 value, and
   the PEM texts and client key text behind them, longest first — with
-  `[redacted]`, and then strips a trailing fragment that is a proper
+  `[redacted]`. It is line-aware for multi-line values: each line of
+  a PEM text is itself a redactable value, replaced after the whole
+  texts, so a PEM echoed line by line (deploy's streaming sink sees
+  one line at a time, where a body line is neither the whole text
+  nor its prefix) leaks no line; an end-of-line fragment of such a
+  line (8 bytes or more) is stripped from a text's end as below.
+  `TestRedactReplacesEachLineOfAMultiLineValue` holds it. It then
+  strips a trailing fragment that is a proper
   prefix of a resolved value — what a truncated capture (deploy's
   retained stderr cut at `MaxStderr`) leaves when a value straddles
   the cut, which whole-value replacement cannot match (B1);

@@ -59,6 +59,40 @@ func TestRedactReplacesEveryResolvedCredentialValue(t *testing.T) {
 	}
 }
 
+// A multi-line credential (a PEM text) echoed line by line — the
+// shape deploy's streaming sink sees, one line at a time — has every
+// line replaced: header, body and footer alike, alone or riding
+// behind a prefix on the same output line. Whole-value replacement
+// alone cannot see a body line, which is neither the whole PEM nor a
+// prefix of it.
+func TestRedactReplacesEachLineOfAMultiLineValue(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, saslSSL(t, "src-conn", knownPassword))
+	p.create(t, plaintext("dst-conn", "broker-2:9092"))
+	plan := Plan{
+		Source:      Block{ID: "in", Connection: "src-conn"},
+		Destination: Block{ID: "out", Connection: "dst-conn"},
+	}
+	if _, err := p.apply(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	material := testPEMs(t)
+	for _, pemText := range []string{material.certificate, material.key} {
+		for _, line := range strings.Split(pemText, "\n") {
+			if line == "" {
+				continue
+			}
+			if got := p.mapping.Redact(plan, line); got != "[redacted]" {
+				t.Errorf("a lone PEM line was not replaced whole: got %q, want [redacted]", got[:min(len(got), 80)])
+			}
+			if got := p.mapping.Redact(plan, "echoed: "+line); strings.Contains(got, line) {
+				t.Errorf("a PEM line behind a prefix survived: %q", got[:min(len(got), 120)])
+			}
+		}
+	}
+}
+
 // A credential prefix at the very end of the text — what a truncated
 // capture leaves when a value straddles the cut (B1, deploy's retained
 // stderr) — is stripped even though no whole value remains to match:

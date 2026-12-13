@@ -39,14 +39,14 @@ export const channelJsonSchema: Readonly<Record<string, unknown>> = {
     channelMessageKind: {
       title: 'ChannelMessageKind',
       description:
-        "The kinds of message the channel carries. subscribed and unsubscribed acknowledge a client's own command, so a client knows when a subscription is in force rather than having to wait and hope. error reports that a command could not be honoured, and never quotes back what the client sent. log and status are the two streams the channel exists for; what goes in their payloads is #34 and #35.",
+        "The kinds of message the channel carries. subscribed and unsubscribed acknowledge a client's own command, so a client knows when a subscription is in force rather than having to wait and hope. error reports that a command could not be honoured, and never quotes back what the client sent. log and status are the two streams the channel exists for; what goes in their payloads is #34 and #35. deploy carries one deploy run's progress (#32, slice 2): started, step, output and finished events for a single deployId, sequenced monotonically per deploy.",
       type: 'string',
-      enum: ['subscribed', 'unsubscribed', 'error', 'log', 'status'],
+      enum: ['subscribed', 'unsubscribed', 'error', 'log', 'status', 'deploy'],
     },
     channelPayload: {
       title: 'ChannelPayload',
       description:
-        "A message body, as an open object. It is deliberately unconstrained here: the channel's job is delivery, and what a log or a status message contains is defined by #34 and #35. Nothing that authorizes a client ever appears in it: the session token reaches the agent on the handshake and the code that builds a payload cannot see it.",
+        "A message body, as an open object. It is deliberately unconstrained here: the channel's job is delivery, and what a log, a status or a deploy message contains is defined by #34, #35 and #32 respectively. Nothing that authorizes a client ever appears in it: the session token reaches the agent on the handshake and the code that builds a payload cannot see it. A deploy payload is {event, deployId, seq, step?, status?, stream?, lines?, report?}: event is started, step, output or finished; seq is monotonic per deploy from 1; a step event carries step and its status (running, ok, failed or skipped); an output event carries step, stream (stdout or stderr) and redacted coalesced lines; a finished event carries the final DeployReport. The channel has no replay: a late subscriber reconciles through GET /api/pipelines/deploy instead.",
       type: 'object',
       additionalProperties: true,
     },

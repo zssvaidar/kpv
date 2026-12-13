@@ -124,7 +124,11 @@ These rules are tests that read the non-test source, so breaking one fails
   (#21) and the image generator (#20) — and compose's `ProjectName`
   arrives as a `ProjectNamer` func, so no generator package is imported
   here either. It is on `processImporters` for `process.RunCompose`
-  alone
+  alone. Slice 2's streaming publishes through deploy's own `Publisher`
+  seam (`stream.go`): `httpapi.New` backs it with an adapter over the
+  hub it serves, so deploy imports no channel package either and the
+  report conversion stays the one in `httpapi` — the one hub instance
+  serves subscriptions and deploy events alike
 - `internal/importer` (#96, slice B) imports `internal/catalog`,
   `internal/detect`, `internal/mapping`, `internal/parser`,
   `internal/pipeline`, `internal/prereq` and `internal/projectfs` and

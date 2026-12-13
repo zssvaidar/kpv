@@ -16,6 +16,9 @@ import { graphFixtures } from '../graph/fixtures.ts';
 import { App, discardQuestion, leaveQuestion, Shell } from './App.tsx';
 import { createGeneratedController } from '../generated/controller.ts';
 import { generatedWords } from '../generated/words.ts';
+import { createDeployController } from '../deploy/controller.ts';
+import { deployWords } from '../deploy/words.ts';
+import type { ConnectionMonitor } from '../connection/monitor.ts';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
 import { createSourcesController } from './sources.ts';
@@ -639,5 +642,87 @@ describe('the generated files of an opened pipeline (#70)', () => {
     );
     expect(html).not.toContain('generated-summary');
     expect(html).not.toContain('generated/preview');
+  });
+});
+
+describe('the deploy entry of an opened pipeline (#32)', () => {
+  async function openedWithDeploy(running = false) {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    const location = { root: '/home/user/code/app', directory: 'billing' };
+    controller.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: graphFixtures['every-block-type'],
+      }),
+    );
+    await agent.settle();
+    const monitor: ConnectionMonitor = {
+      current: () => ({ status: 'connected' }),
+      subscribe: () => () => undefined,
+      start: () => undefined,
+      stop: () => undefined,
+      onMessage: () => () => undefined,
+      send: () => undefined,
+    };
+    const deploy = createDeployController(
+      agent.client,
+      location,
+      monitor,
+      graphFixtures['every-block-type']?.id ?? 'orders',
+    );
+    deploy.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines/deploy')
+      .answer(
+        json(
+          200,
+          running
+            ? { running: true, deployId: 'd1', step: 'up', tail: [] }
+            : { running: false, tail: [] },
+        ),
+      );
+    await agent.settle();
+    const sources = createSourcesController(agent.client, location);
+    return renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={controller}
+        sources={sources}
+        deploy={deploy}
+        monitor={monitor}
+      />,
+    );
+  }
+
+  it('shows the deploy entry beside the other summaries for an opened pipeline', async () => {
+    const html = await openedWithDeploy();
+    expect(html).toContain('deploy-summary');
+    expect(html).toContain(`>${deployWords.deploy}</button>`);
+  });
+
+  it('names the running step in the entry while a deploy runs', async () => {
+    const html = await openedWithDeploy(true);
+    expect(text(html)).toContain(deployWords.running('up'));
+    expect(html).toContain(`>${deployWords.show}</button>`);
+  });
+
+  it('shows no deploy entry for a fixture pipeline with no opened entry', () => {
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(html).not.toContain('deploy-summary');
   });
 });

@@ -233,6 +233,27 @@ Rules a change can break
   outcomes, `manifestWritten` and the problem sentence, then the preview
   reloads and choices reset; `changed`/`invalid` reload at once. Words are
   exhaustive records over the generated enums (`words.ts`)
+- the deploy view (`src/deploy/`, #32, slice 2): an opened pipeline shows
+  a `deploy-summary` beside the staged and generated summaries — the
+  Deploy button, or while running the step name with "… running" and a
+  Show deploy button — and a `DeployPanel` above the graph in both shell
+  branches, like `reviewPanel`/`generatedPanel`. A fixture pipeline has
+  no deploy entry. `deploy/controller.ts` mirrors the generated
+  controller (per opened entry, `setOnline`, a request-sequence guard):
+  it subscribes through the monitor on becoming online, fetches the
+  status query (`client.ts`'s `deployStatus`) to reconcile because the
+  channel has no replay, starts deploys only when online and idle, and
+  applies `deploy` events (`deploy/channel.ts` narrows the open payload
+  and refuses malformed ones whole) dropping `seq` at or below the last
+  applied for its deploy, gaps tolerated. Cancel is visible only while
+  running, disables once sent, and claims nothing until the `finished`
+  event arrives; neither Deploy nor Cancel asks a confirm question.
+  Words are exhaustive records over the deploy enums (`words.ts`). The
+  monitor stays the channel's only socket owner: `onMessage` registers
+  a handler (a malformed frame or a throwing handler reaches nobody
+  else) and `send` writes subscribe/unsubscribe commands on the open
+  socket; the controller unregisters and unsubscribes on dispose, which
+  the shell calls when the controller is replaced.
 - `src/connection/monitor.ts` holds the connection state the status bar shows.
   The channel WebSocket is the liveness signal; on a drop one request says why,
   and it reconnects with backoff (`backoff.ts`: 250ms doubling to 10s) unless

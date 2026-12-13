@@ -39,6 +39,10 @@ import type {
   ConnectionUpdate,
   ConnectionsError,
   CreatePipelineRequest,
+  DeployError,
+  DeployReport,
+  DeployRequest,
+  DeployStatus,
   DirectoryError,
   DirectoryListing,
   GeneratedError,
@@ -75,6 +79,9 @@ import {
   connectionNameListSchema,
   connectionSummarySchema,
   connectionsErrorSchema,
+  deployErrorSchema,
+  deployReportSchema,
+  deployStatusSchema,
   directoryErrorSchema,
   directoryListingSchema,
   generatedErrorSchema,
@@ -372,6 +379,34 @@ export interface AgentClient {
   resolveGenerated(
     request: GeneratedResolveRequest,
   ): Promise<AgentResult<GeneratedReport, GeneratedError>>;
+  /**
+   * Deploys one listed pipeline: `POST /api/pipelines/deploy` (#32).
+   * Answered with the final report at 200 whenever the deploy ran —
+   * the run meanwhile streams on the channel — or a typed `DeployError`
+   * (`busy` when one is already running for this pipeline).
+   */
+  deployPipeline(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployReport, DeployError>>;
+  /**
+   * The state of one listed pipeline's deploy: `GET
+   * /api/pipelines/deploy` (#32, slice 2). The channel has no replay,
+   * so this is how a late subscriber reconciles: the running tail, or
+   * the last finished report.
+   */
+  deployStatus(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployStatus, DeployError>>;
+  /**
+   * Cancels the deploy running for one listed pipeline: `POST
+   * /api/pipelines/deploy/cancel` (#32, slice 2). Answered with the
+   * status as it stood; the finished channel event carrying the
+   * cancelled report is the confirmation. Nothing running answers
+   * `notFound`.
+   */
+  cancelDeploy(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployStatus, DeployError>>;
   /** Removes one snapshot: `DELETE /api/workcopies/snapshot` (#43). */
   removeSnapshot(
     request: WorkcopySnapshot,
@@ -746,6 +781,38 @@ export function createAgentClient(
       );
     },
 
+    deployPipeline(location) {
+      return call(
+        '/api/pipelines/deploy',
+        deployReportParser,
+        deployErrorParser,
+        'POST',
+        deployLocationBody(location),
+      );
+    },
+
+    deployStatus(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/pipelines/deploy?${params.toString()}`,
+        deployStatusParser,
+        deployErrorParser,
+      );
+    },
+
+    cancelDeploy(location) {
+      return call(
+        '/api/pipelines/deploy/cancel',
+        deployStatusParser,
+        deployErrorParser,
+        'POST',
+        deployLocationBody(location),
+      );
+    },
+
     openChannel() {
       const url = new URL('/api/channel', environment.origin);
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -835,6 +902,20 @@ const generatedReportParser =
 const generatedErrorParser =
   generatedErrorSchema as unknown as Parser<GeneratedError>;
 
+// The deploy answers likewise, from schema/deploy.schema.json (#32): a
+// step's output, a report's problem, a status's id/step/report and an
+// error's reason/sentences are optional.
+const deployReportParser =
+  deployReportSchema as unknown as Parser<DeployReport>;
+const deployStatusParser =
+  deployStatusSchema as unknown as Parser<DeployStatus>;
+const deployErrorParser = deployErrorSchema as unknown as Parser<DeployError>;
+
+const deployLocationBody = (location: PipelineLocation): PipelineLocation =>
+  location.directory === undefined
+    ? { root: location.root }
+    : { root: location.root, directory: location.directory };
+
 const revisionBody = (request: WorkcopyRevision): WorkcopyRevisionRequest =>
   request.directory === undefined
     ? { root: request.root, revision: request.revision }
@@ -865,6 +946,7 @@ type RequestBody =
   | WorkcopyRevisionRequest
   | WorkcopySnapshotRequest
   | GeneratedResolveRequest
+  | DeployRequest
   | Connection
   | ConnectionUpdate
   | ConnectionDelete;

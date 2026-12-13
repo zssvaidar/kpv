@@ -35,9 +35,10 @@ Areas
   choices, and the `pipelineSha256` re-check (#70)
 - `agent/internal/deploy/CLAUDE.md` - the deploy operation: the step order
   (prerequisites, environment, generate, up, cleanup), the compose
-  process extension it runs through, what its synchronous report does
-  and does not promise (capture bounds, redaction), and its docker and
-  broker test commands (#32)
+  process extension it runs through, what its report promises (the
+  bounded redacted tail, redaction), its streaming bounds (coalescing,
+  single flight, cancel, status query), and its docker and broker test
+  commands (#32)
 - `agent/internal/importer/CLAUDE.md` - the import service: the
   importable listing and detection, candidate choice, parsing and
   mapping an existing project read-only, and keeping its model nowhere

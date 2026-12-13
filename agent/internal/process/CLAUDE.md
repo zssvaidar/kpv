@@ -165,6 +165,27 @@ them:
   the project is the only substitution, validated here. `Run`'s own
   contract is unchanged; `internal/deploy` is on `processImporters`
   for this entry point alone
+- `RunComposeStreaming(ctx, name, project, dir, sink)` (compose.go +
+  stream.go, #32 slice 2) is `RunCompose` with a line sink: the same
+  two entries, the same `composeArgs` validation (a nil sink is
+  `invalidArgument` before anything starts), and the same shared
+  `execute` core — still the one `exec.CommandContext` in the package,
+  so no boundary allowlist gained an entry. What streaming adds is
+  only delivery: `execute` wraps its two existing writers (the capped
+  stdout buffer, the retained stderr buffer) in `lineWriter`s that
+  forward every byte to them unchanged and additionally hand each
+  completed line to `sink(stream, line)` — no newline, a trailing
+  carriage return dropped with it, a partial final line flushed when
+  the run ends, one line's held bytes capped at 1 MiB inside the
+  writer (the rest is counted by the underlying writers and dropped).
+  The stdout byte cap is counted in the underlying `cappedBuffer`
+  before the sink sees anything, and its overflow stops delivery with
+  the partial line dropped, exactly as the capture is discarded;
+  timeouts, group kill and error kinds are the core's, shared. The
+  sink contract is on `LineSink`: concurrent across streams, never
+  blocking — a blocked sink is pipe backpressure on the child.
+  `RunCompose` passing a nil sink takes the pre-existing path
+  untouched, and `Run` byte for byte is unchanged
 - `Run` takes nothing else from its caller. Input reaches the child only as
   `stdin`, written and then closed; a child that exits 0 without reading it
   succeeds

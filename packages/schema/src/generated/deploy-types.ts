@@ -35,7 +35,12 @@ export type DeployProblemKind =
  */
 export type DeployGeneratedPath = string;
 /**
- * Why a deploy never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. io: a guard refusal resolving the opened directory, or anything else before the deploy could run.
+ * The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).
+ */
+export type DeployStepName1 =
+  'prerequisites' | 'environment' | 'generate' | 'up' | 'cleanup';
+/**
+ * Why a deploy never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no deploy running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. busy: a deploy is already running for this pipeline; one deploy per pipeline at a time, and the running one is unaffected. io: a guard refusal resolving the opened directory, or anything else before the deploy could run.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployErrorKind".
@@ -48,6 +53,7 @@ export type DeployErrorKind =
   | 'unreadable'
   | 'unavailable'
   | 'prerequisites'
+  | 'busy'
   | 'io';
 /**
  * Why the root is unavailable, present exactly when error is rootUnavailable. The same values, with the same meaning, as pipelines.schema.json's PipelineRootReason, which GET /api/pipelines/open answers.
@@ -66,7 +72,7 @@ export type DeployRootReason =
   | 'io';
 
 /**
- * Deploy one pipeline (#32, slice 1): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one synchronous docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead. There is no live streaming in this slice: the up step's output is the bounded captured stdout and retained stderr of the finished run, redacted. This file is the single source of truth for that route; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface DeployRequest {
   /**
@@ -92,7 +98,7 @@ export interface DeployReport {
   problem?: DeployProblem;
 }
 /**
- * One step of a deploy. output is present only on the up step, and on the cleanup step when its down run wrote anything: the captured stdout and retained stderr of that one run (stdout bounded by the process cap, stderr the first 64 KiB retained), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.
+ * One step of a deploy. output is present only on the up step, and on the cleanup step when its down run wrote anything: that run's bounded redacted tail (its last lines, stdout and stderr interleaved as they arrived; the same bound the status query's tail shares), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStep".
@@ -137,6 +143,28 @@ export interface DeployProblem {
    * How the compose up run ended, in process's kind words: exited, signaled, timedOut, canceled, outputTooLarge, notFound, unsupported or startFailed. Present exactly when kind is upFailed.
    */
   processKind?: string;
+}
+/**
+ * Where a pipeline's deploy stands, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running.
+ *
+ * This interface was referenced by `DeployRequest`'s JSON-Schema
+ * via the `definition` "deployStatus".
+ */
+export interface DeployStatus {
+  /**
+   * Whether a deploy is running for this pipeline right now.
+   */
+  running: boolean;
+  /**
+   * The running deploy's id, matching its channel deploy messages. Present while running, and with the last finished report.
+   */
+  deployId?: string;
+  step?: DeployStepName1;
+  /**
+   * The bounded redacted tail: the last lines the run wrote, in arrival order, each already redacted and length-capped by the service. Always present, empty when nothing was written.
+   */
+  tail: string[];
+  report?: DeployReport;
 }
 /**
  * The answer to a deploy request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root and directory the request named. reason is present exactly when error is rootUnavailable; sentences (each unavailable prerequisite's own fixed sentence, Docker before Compose) exactly when error is prerequisites. Requests that ran — including an environment refusal, a generation conflict, a generator failure and a failed build — are answered with a DeployReport at 200 instead, never with this shape.

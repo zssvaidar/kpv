@@ -11,6 +11,14 @@ import {
 // A WebSocket that does what the test tells it to.
 class FakeSocket extends EventTarget {
   closed = false;
+  readyState = 1;
+  sent: string[] = [];
+  receive(data: string) {
+    this.dispatchEvent(new MessageEvent('message', { data }));
+  }
+  send(data: string) {
+    this.sent.push(data);
+  }
   open() {
     this.dispatchEvent(new Event('open'));
   }
@@ -82,6 +90,9 @@ function setup(probes: AgentResult<null>[]) {
     removeSnapshot: () => Promise.reject(new Error('not used')),
     previewGenerated: () => Promise.reject(new Error('not used')),
     resolveGenerated: () => Promise.reject(new Error('not used')),
+    deployPipeline: () => Promise.reject(new Error('not used')),
+    deployStatus: () => Promise.reject(new Error('not used')),
+    cancelDeploy: () => Promise.reject(new Error('not used')),
     openChannel: () => {
       const socket = new FakeSocket();
       sockets.push(socket);
@@ -236,5 +247,59 @@ describe('createConnectionMonitor', () => {
     await settle();
     expect(second.probes()).toBe(0);
     expect(probes()).toBe(1);
+  });
+
+  it('delivers channel messages to registered handlers, and send writes commands on the open socket', () => {
+    const { monitor, sockets } = setup([]);
+    const seen: unknown[] = [];
+    const off = monitor.onMessage((message) => seen.push(message));
+    monitor.start();
+    sockets[0]?.open();
+    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    expect(sockets[0]?.sent).toEqual([
+      JSON.stringify({ command: 'subscribe', pipelineId: 'orders' }),
+    ]);
+    const frame = JSON.stringify({
+      kind: 'deploy',
+      pipelineId: 'orders',
+      payload: { event: 'started', deployId: 'd1', seq: 1 },
+    });
+    sockets[0]?.receive(frame);
+    expect(seen).toEqual([JSON.parse(frame) as unknown]);
+    off();
+    sockets[0]?.receive(frame);
+    expect(seen).toHaveLength(1);
+  });
+
+  it('ignores a frame that is not JSON and a handler that throws, without touching liveness', () => {
+    const { monitor, sockets } = setup([]);
+    const seen: unknown[] = [];
+    monitor.onMessage(() => {
+      throw new Error('a broken handler');
+    });
+    monitor.onMessage((message) => seen.push(message));
+    monitor.start();
+    sockets[0]?.open();
+    sockets[0]?.receive('not json at all');
+    const frame = JSON.stringify({
+      kind: 'subscribed',
+      pipelineId: 'orders',
+      payload: {},
+    });
+    sockets[0]?.receive(frame);
+    expect(seen).toEqual([JSON.parse(frame) as unknown]);
+    expect(monitor.current()).toEqual({ status: 'connected' });
+  });
+
+  it('drops a send with no open socket', () => {
+    const { monitor, sockets } = setup([]);
+    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    monitor.start();
+    // The socket exists but has not opened: readyState is not OPEN yet
+    // in a real socket; the fake reports open, so close it again.
+    sockets[0]?.close();
+    if (sockets[0] !== undefined) sockets[0].readyState = 3;
+    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    expect(sockets[0]?.sent).toEqual([]);
   });
 });
