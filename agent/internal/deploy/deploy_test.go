@@ -216,6 +216,8 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"  if [ \"$mode\" = fail ] || [ \"$mode\" = faildownup ] || [ \"$mode\" = straddledown ]; then echo 'build failed: planted-boom' >&2; exit 1; fi\n" +
 		"  if [ \"$mode\" = straddle ]; then head -c 65526 /dev/zero | tr '\\0' 'x' >&2; cat \"$HOME/straddle-canary\" >&2; exit 1; fi\n" +
 		"  if [ \"$mode\" = echoenv ]; then cat .env; fi\n" +
+		"  if [ \"$mode\" = burst ]; then i=0; while [ $i -lt 500 ]; do echo \"burst-$i\"; i=$((i+1)); done; echo fake-up-ok; exit 0; fi\n" +
+		"  if [ \"$mode\" = longline ]; then printf '%s' \"$(cat \"$HOME/straddle-canary\")\"; head -c 3000 /dev/zero | tr '\\0' 'x'; printf '\\nlongline-ok\\n'; exit 0; fi\n" +
 		"  if [ \"$mode\" = sleep ]; then sleep 30; fi\n" +
 		"  echo fake-up-ok; exit 0\n" +
 		"fi\n" +

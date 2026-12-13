@@ -49,6 +49,16 @@ func fakeChild(args []string) int {
 		_, _ = os.Stderr.WriteString("about to die")
 		_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
 		time.Sleep(time.Hour)
+	case "lines":
+		// Streaming's fixture (#32, slice 2): whole lines on both streams,
+		// then a partial final line on each with no newline.
+		_, _ = os.Stdout.WriteString("out-1\nout-2\n")
+		_, _ = os.Stderr.WriteString("err-1\nerr-2\n")
+		_, _ = os.Stdout.WriteString("out-tail")
+		_, _ = os.Stderr.WriteString("err-tail")
+	case "line-then-sleep":
+		_, _ = os.Stdout.WriteString("before-cancel\n")
+		time.Sleep(time.Hour)
 	case "hang", "sleep":
 		time.Sleep(time.Hour)
 	case "flood":

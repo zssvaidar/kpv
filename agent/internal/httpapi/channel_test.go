@@ -751,6 +751,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"connectionsUpdatePattern": true, "connectionsDeletePattern": true,
 		"sourceReadPattern": true, "sourceWritePattern": true, "sourceFilesPattern": true,
 		"generatedPreviewPattern": true, "generatedResolvePattern": true, "deployPattern": true,
+		"deployStatusPattern": true, "deployCancelPattern": true,
 		"importsListPattern": true, "importsDetectPattern": true, "importsPattern": true,
 		"workcopiesListPattern": true, "workcopyReviewPattern": true, "workcopyApplyPattern": true,
 		"workcopyRestorePattern": true, "workcopyDiscardPattern": true, "workcopySnapshotPattern": true,

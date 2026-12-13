@@ -18,6 +18,19 @@
 // A page with no token at all -- the reload after the token was stripped from
 // the URL -- is `unauthenticated` from the start and makes no request.
 
+import type { ChannelMessage } from '@kpv/schema';
+
+/**
+ * The one thing a client may send on the channel, spelled here because
+ * @kpv/schema's generated types carry only reachable definitions and
+ * the command is one of the unreachable ones: subscribe or unsubscribe
+ * one pipeline, nothing that reads, writes or starts anything.
+ */
+export interface ChannelCommand {
+  command: 'subscribe' | 'unsubscribe';
+  pipelineId: string;
+}
+
 import type { AgentClient } from '../api/client.ts';
 import { createBackoff, type Backoff } from './backoff.ts';
 
@@ -38,6 +51,9 @@ export interface Timers {
   clearTimeout(handle: unknown): void;
 }
 
+/** A handler for one message the agent pushes on the channel (#32, slice 2). */
+export type ChannelMessageHandler = (message: ChannelMessage) => void;
+
 // `current` and `subscribe` are properties rather than methods because React's
 // useSyncExternalStore is handed them detached from the monitor.
 export interface ConnectionMonitor {
@@ -49,6 +65,22 @@ export interface ConnectionMonitor {
   start(): void;
   /** Closes the channel and stops reconnecting. */
   stop(): void;
+  /**
+   * Registers a handler for messages the agent pushes, and returns its
+   * removal. The monitor stays the channel's only socket owner (#32,
+   * slice 2): a deploy controller registers here instead of opening a
+   * second socket, and a frame that is not JSON, or a handler that
+   * throws, reaches nobody else — liveness is decided by the socket and
+   * the probe, never by a payload.
+   */
+  onMessage: (handler: ChannelMessageHandler) => () => void;
+  /**
+   * Sends one channel command (subscribe/unsubscribe) on the open
+   * socket, if there is one. Sent while disconnected it is dropped:
+   * the caller re-sends on becoming connected, which is also how a
+   * reconnect re-subscribes.
+   */
+  send: (command: ChannelCommand) => void;
 }
 
 const browserTimers: Timers = {
@@ -68,6 +100,7 @@ export function createConnectionMonitor(
   const timers = options.timers ?? browserTimers;
   const backoff = options.backoff ?? createBackoff();
   const listeners = new Set<() => void>();
+  const messageHandlers = new Set<ChannelMessageHandler>();
   let state: ConnectionState =
     client === null
       ? { status: 'unauthenticated', reason: 'missing-token' }
@@ -100,6 +133,28 @@ export function createConnectionMonitor(
       }
       backoff.reset();
       set({ status: 'connected' });
+    });
+    // Inbound messages go to whoever registered, this socket being the
+    // only one. A frame that does not parse, or a handler that throws,
+    // is dropped for that handler alone: the socket's own liveness
+    // (open/close above) is untouched by payloads.
+    ws.addEventListener('message', (event) => {
+      if (socket !== ws || stopped) {
+        return;
+      }
+      let message: ChannelMessage;
+      try {
+        message = JSON.parse(String(event.data)) as ChannelMessage;
+      } catch {
+        return;
+      }
+      for (const handler of messageHandlers) {
+        try {
+          handler(message);
+        } catch {
+          // One handler's failure reaches no other handler.
+        }
+      }
     });
     // An error is always followed by a close, so the close is the one place
     // a drop is handled.
@@ -158,6 +213,25 @@ export function createConnectionMonitor(
       }
       socket?.close();
       socket = null;
+    },
+    onMessage: (handler) => {
+      messageHandlers.add(handler);
+      return () => {
+        messageHandlers.delete(handler);
+      };
+    },
+    send: (command) => {
+      // readyState 1 is OPEN, spelled as the number because naming the
+      // WebSocket global is what the lint rule reserves for client.ts's
+      // one constructor.
+      if (socket === null || socket.readyState !== 1) {
+        return;
+      }
+      try {
+        socket.send(JSON.stringify(command));
+      } catch {
+        // The close that follows a failed send is handled above.
+      }
     },
   };
 }

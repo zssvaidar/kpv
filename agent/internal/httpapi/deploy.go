@@ -6,12 +6,14 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/channel"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 )
 
-// The deploy endpoint (#32, slice 1): POST /api/pipelines/deploy runs
-// the whole operation synchronously — prerequisites, environment,
-// generation, one compose up — and answers the report. It is registered
+// The deploy endpoints (#32): POST /api/pipelines/deploy runs the
+// whole operation synchronously — prerequisites, environment,
+// generation, one compose up — and answers the report, while the run
+// streams over the channel (deployPublisher below, slice 2). Registered
 // by newHandler beside the pipeline endpoints, inside the same wrap, and
 // goes through the *deploy.Store in Options.Deploy; this package imports
 // only that service, never internal/codegen, internal/pipeline or
@@ -21,6 +23,14 @@ import (
 // POST changes state, so #58's relaxation does not reach it, as for
 // rootsAuthorizePattern.
 const deployPattern = "POST /api/pipelines/deploy"
+
+// The status query and cancel (#32, slice 2): GET answers the running
+// or last deploy's state (the channel has no replay, so this is how a
+// late subscriber reconciles), POST /cancel cancels the running
+// deploy's context. Both patterns are method+path on the same path as
+// the deploy POST, beside it in newHandler.
+const deployStatusPattern = "GET /api/pipelines/deploy"
+const deployCancelPattern = "POST /api/pipelines/deploy/cancel"
 
 // maxDeployRequestBytes caps a deploy body: a root path and a directory
 // name, nothing else. 8192 bytes is the workcopy bodies' cap
@@ -65,6 +75,8 @@ var deployFailures = map[DeployErrorKind]deployFailure{
 		"no generator is wired for this pipeline's language yet"},
 	DeployErrorKindPrerequisites: {http.StatusServiceUnavailable,
 		"Docker and Compose v2 are needed to deploy, and they are not both available"},
+	DeployErrorKindBusy: {http.StatusConflict,
+		"a deploy is already running for this pipeline"},
 	DeployErrorKindIo: {http.StatusInternalServerError,
 		"the pipeline could not be deployed"},
 }
@@ -90,6 +102,120 @@ func (g *guard) deployRoute() http.HandlerFunc {
 		}
 		writeJSONStatus(w, http.StatusOK, deployReportOf(report))
 	}
+}
+
+// deployStatusRoute answers GET /api/pipelines/deploy?root=&directory=
+// (#32, slice 2): the pipeline's running deploy (id, step, tail) or its
+// last finished report, from the service's in-memory state. Failures
+// are the deploy kinds the location settles, as for the POST.
+func (g *guard) deployStatusRoute() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g.deploy == nil {
+			reject(w)
+			return
+		}
+		location, ok := readOpenQuery(r)
+		if !ok {
+			writeDeployError(w, &deploy.Error{Kind: deploy.KindInvalid})
+			return
+		}
+		status, err := g.deploy.Status(location)
+		if err != nil {
+			g.logger.Debug("a deploy status was not answered", "kind", string(deploy.KindOf(err)))
+			writeDeployError(w, err)
+			return
+		}
+		writeJSONStatus(w, http.StatusOK, deployStatusOf(status))
+	}
+}
+
+// deployCancelRoute answers POST /api/pipelines/deploy/cancel (#32,
+// slice 2): it cancels the running deploy's context and answers that
+// deploy's status as it stood. The finished channel event and report
+// are the confirmation; with nothing running the answer is notFound.
+func (g *guard) deployCancelRoute() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g.deploy == nil {
+			reject(w)
+			return
+		}
+		location, ok := readDeployRequest(w, r)
+		if !ok {
+			writeDeployError(w, &deploy.Error{Kind: deploy.KindInvalid})
+			return
+		}
+		status, err := g.deploy.Cancel(location)
+		if err != nil {
+			g.logger.Debug("a deploy cancel was not answered", "kind", string(deploy.KindOf(err)))
+			writeDeployError(w, err)
+			return
+		}
+		writeJSONStatus(w, http.StatusOK, deployStatusOf(status))
+	}
+}
+
+// deployStatusOf turns the service's status into the wire shape. The
+// tail is never nil (it marshals as []), the step rides exactly with
+// running, and the report goes through the one conversion the POST
+// uses, so the status a late subscriber reconciles from is the report
+// the finished event carried.
+func deployStatusOf(status *deploy.Status) DeployStatus {
+	out := DeployStatus{
+		Running: status.Running,
+		Tail:    append([]string{}, status.Tail...),
+	}
+	if status.DeployID != "" {
+		deployID := status.DeployID
+		out.DeployID = &deployID
+	}
+	if status.Running && status.Step != "" {
+		step := DeployStepName(status.Step)
+		out.Step = &step
+	}
+	if !status.Running && status.Report != nil {
+		report := deployReportOf(status.Report)
+		out.Report = &report
+	}
+	return out
+}
+
+// deployPublisher backs deploy's Publisher seam with the channel hub
+// this server serves (#32, slice 2): every event becomes one deploy
+// message for its pipeline only, payload {event, deployId, seq, step?,
+// status?, stream?, lines?, report?} per channel.schema.json, the
+// report converted by deployReportOf so the finished payload and the
+// POST answer are one shape. Publish never blocks (the hub's
+// contract), which is what keeps the deploy sink non-blocking.
+type deployPublisher struct {
+	hub *channel.Hub
+}
+
+func (p deployPublisher) PublishDeploy(pipelineID string, event deploy.Event) {
+	payload := channel.ChannelPayload{
+		"event":    event.Event,
+		"deployId": event.DeployID,
+		"seq":      event.Seq,
+	}
+	if event.Step != "" {
+		payload["step"] = string(event.Step)
+	}
+	if event.Status != "" {
+		payload["status"] = event.Status
+	}
+	if event.Stream != "" {
+		payload["stream"] = event.Stream
+	}
+	if len(event.Lines) > 0 {
+		payload["lines"] = event.Lines
+	}
+	if event.Report != nil {
+		payload["report"] = deployReportOf(event.Report)
+	}
+	p.hub.Publish(channel.ChannelMessage{
+		Kind:       channel.ChannelMessageKindDeploy,
+		PipelineID: channel.PipelineID(pipelineID),
+		Payload:    payload,
+	})
 }
 
 // deployFields are the deploy request's fields, each given at most once

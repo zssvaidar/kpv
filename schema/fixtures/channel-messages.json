@@ -44,6 +44,68 @@
       }
     },
     {
+      "name": "a-deploy-started-message",
+      "why": "A deploy run begins (#32, slice 2): seq 1 names the run, and carries no step or lines.",
+      "message": {
+        "kind": "deploy",
+        "pipelineId": "orders-to-billing",
+        "payload": { "event": "started", "deployId": "deploy-1", "seq": 1 }
+      }
+    },
+    {
+      "name": "a-deploy-step-message",
+      "why": "A step event carries the step name and the state it entered, running here.",
+      "message": {
+        "kind": "deploy",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "step",
+          "deployId": "deploy-1",
+          "seq": 4,
+          "step": "up",
+          "status": "running"
+        }
+      }
+    },
+    {
+      "name": "a-deploy-output-message",
+      "why": "Output lines are redacted and coalesced by the service, and say which stream they came from.",
+      "message": {
+        "kind": "deploy",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "output",
+          "deployId": "deploy-1",
+          "seq": 5,
+          "step": "up",
+          "stream": "stderr",
+          "lines": ["build failed: planted-boom"]
+        }
+      }
+    },
+    {
+      "name": "a-deploy-finished-message",
+      "why": "The finished event carries the final report, the same shape the deploy POST answers.",
+      "message": {
+        "kind": "deploy",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "finished",
+          "deployId": "deploy-1",
+          "seq": 9,
+          "report": {
+            "steps": [
+              { "step": "prerequisites", "status": "ok" },
+              { "step": "environment", "status": "ok" },
+              { "step": "generate", "status": "ok" },
+              { "step": "up", "status": "ok", "output": "fake-up-ok\n" },
+              { "step": "cleanup", "status": "skipped" }
+            ]
+          }
+        }
+      }
+    },
+    {
       "name": "a-nested-payload",
       "why": "A payload may be any JSON object, nesting included, because what goes in one belongs to the issue that publishes it.",
       "message": {

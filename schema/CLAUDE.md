@@ -179,10 +179,17 @@ What a schema change can break without the change looking wrong
   `paths` only with conflicts/generateFailed and always with conflicts,
   `variable`/`blockId`/`connection` only with environmentRefused; an
   error's `reason` exactly when `rootUnavailable` and `sentences`
-  exactly when `prerequisites`) are held by `deploy-fixtures.test.ts` and
-  `httpapi/deploy_fixtures_test.go` with `pairingViolations`. A report
-  never holds a credential value: the up output is redacted by the
-  service before it is returned (deploy/CLAUDE.md)
+  exactly when `prerequisites`, neither with `busy`; a status's `step`
+  exactly when running, no `report` while running, a `deployId` while
+  running and with a finished report) are held by
+  `deploy-fixtures.test.ts` and `httpapi/deploy_fixtures_test.go` with
+  `pairingViolations`. A report never holds a credential value: the up
+  output is the bounded redacted tail, redacted by the service before
+  it is returned (deploy/CLAUDE.md). The channel's `deploy` kind
+  (#32, slice 2) joins `channel.schema.json`'s enum; its payload stays
+  the open object the channel design keeps, narrowed and validated in
+  web's `deploy/channel.ts` and held by `channel-messages.json` in both
+  toolchains
 - `import.schema.json` (#96, slice B) copies `pipelines.schema.json`'s
   `pipelineRootReason` as `importRootReason`; generation fails when they
   differ. Its pairings (a list root's `reason` exactly when unavailable,

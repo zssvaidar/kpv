@@ -206,6 +206,18 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
         ],
       }),
   ],
+  [
+    'deployPipeline',
+    (api) => api.deployPipeline({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'deployStatus',
+    (api) => api.deployStatus({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'cancelDeploy',
+    (api) => api.cancelDeploy({ root: '/home/user/code', directory: 'a' }),
+  ],
 ];
 
 describe('createAgentClient', () => {
@@ -231,9 +243,12 @@ describe('createAgentClient', () => {
     expect(Object.keys(api).sort()).toEqual([
       'applyWorkcopy',
       'authorizeRoot',
+      'cancelDeploy',
       'createConnection',
       'createPipeline',
       'deleteConnection',
+      'deployPipeline',
+      'deployStatus',
       'discardWorkcopy',
       'listConnectionNames',
       'listConnections',
@@ -1119,5 +1134,88 @@ describe('the generated-files methods (#70)', () => {
         json(200, { ...preview, files: [{ path: 'x', status: 'written' }] }),
       ).api.previewGenerated({ root: '/x' }),
     ).toEqual({ kind: 'failed', status: 200 });
+  });
+});
+
+describe('the deploy methods (#32)', () => {
+  const report = {
+    steps: [
+      { step: 'prerequisites', status: 'ok' },
+      { step: 'environment', status: 'ok' },
+      { step: 'generate', status: 'ok' },
+      { step: 'up', status: 'ok', output: 'fake-up-ok\n' },
+      { step: 'cleanup', status: 'skipped' },
+    ],
+  };
+  const status = { running: false, tail: [] as string[] };
+
+  it('deploys and cancels with POST and exactly the location fields, directory omitted when absent', async () => {
+    const { api, sent } = client(() => json(200, report));
+    expect(
+      await api.deployPipeline({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: report });
+    await api.deployPipeline({ root: '/home/user/single' });
+    const shapes = sent.map((request) => [
+      new URL(request.url).pathname,
+      request.init?.method,
+      JSON.parse(request.init?.body as string) as unknown,
+    ]);
+    expect(shapes).toEqual([
+      [
+        '/api/pipelines/deploy',
+        'POST',
+        { root: '/home/user/code', directory: 'orders' },
+      ],
+      ['/api/pipelines/deploy', 'POST', { root: '/home/user/single' }],
+    ]);
+
+    const cancelling = client(() => json(200, status));
+    expect(
+      await cancelling.api.cancelDeploy({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: status });
+    const request = cancelling.sent[0];
+    expect(new URL(request?.url ?? '').pathname).toBe(
+      '/api/pipelines/deploy/cancel',
+    );
+    expect(request?.init?.method).toBe('POST');
+    expect(JSON.parse(request?.init?.body as string) as unknown).toEqual({
+      root: '/home/user/code',
+      directory: 'orders',
+    });
+  });
+
+  it('reads the status with GET and the location as the open route takes it', async () => {
+    const { api, sent } = client(() => json(200, status));
+    expect(
+      await api.deployStatus({ root: '/home/user/code', directory: 'orders' }),
+    ).toEqual({ kind: 'ok', value: status });
+    await api.deployStatus({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/pipelines/deploy');
+    expect([...first.searchParams.keys()]).toEqual(['root', 'directory']);
+    expect(sent[0]?.init?.method).toBe('GET');
+    expect([...new URL(sent[1]?.url ?? '').searchParams.keys()]).toEqual([
+      'root',
+    ]);
+  });
+
+  it('carries the typed busy error, not a failure', async () => {
+    const failure = {
+      error: 'busy',
+      message: 'a deploy is already running for this pipeline',
+    };
+    const { api } = client(() => json(409, failure));
+    expect(
+      await api.deployPipeline({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: failure });
   });
 });

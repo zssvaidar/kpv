@@ -28,15 +28,17 @@ type deployFixtureFile struct {
 	Requests          directoryFixtureSet `json:"requests"`
 	Reports           directoryFixtureSet `json:"reports"`
 	Errors            directoryFixtureSet `json:"errors"`
+	Statuses          directoryFixtureSet `json:"statuses"`
 	PairingViolations struct {
-		Reports []directoryFixtureCase `json:"reports"`
-		Errors  []directoryFixtureCase `json:"errors"`
+		Reports  []directoryFixtureCase `json:"reports"`
+		Errors   []directoryFixtureCase `json:"errors"`
+		Statuses []directoryFixtureCase `json:"statuses"`
 	} `json:"pairingViolations"`
 }
 
 // deploySchemaSet is every shape in the deploy schema, compiled.
 type deploySchemaSet struct {
-	request, report, failure *jsonschema.Schema
+	request, report, failure, status *jsonschema.Schema
 }
 
 func deploySchemas(t *testing.T) deploySchemaSet {
@@ -64,6 +66,7 @@ func deploySchemas(t *testing.T) deploySchemaSet {
 		request: compile(""),
 		report:  compile("#/$defs/deployReport"),
 		failure: compile("#/$defs/deployError"),
+		status:  compile("#/$defs/deployStatus"),
 	}
 }
 
@@ -78,13 +81,13 @@ func loadDeployFixtures(t *testing.T) deployFixtureFile {
 		t.Fatalf("decode the shared deploy fixtures: %v", err)
 	}
 	for name, set := range map[string]directoryFixtureSet{
-		"requests": loaded.Requests, "reports": loaded.Reports, "errors": loaded.Errors,
+		"requests": loaded.Requests, "reports": loaded.Reports, "errors": loaded.Errors, "statuses": loaded.Statuses,
 	} {
 		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
 		}
 	}
-	if len(loaded.PairingViolations.Reports) == 0 || len(loaded.PairingViolations.Errors) == 0 {
+	if len(loaded.PairingViolations.Reports) == 0 || len(loaded.PairingViolations.Errors) == 0 || len(loaded.PairingViolations.Statuses) == 0 {
 		t.Fatal("there are no pairing violations, so the pairings are not tested")
 	}
 	return loaded
@@ -126,6 +129,19 @@ func deployPairingsHold(value any) bool {
 	case *DeployError:
 		return (typed.Error == DeployErrorKindRootUnavailable) == (typed.Reason != nil) &&
 			(typed.Error == DeployErrorKindPrerequisites) == (typed.Sentences != nil)
+	case *DeployStatus:
+		// The step is present exactly while running, a running deploy
+		// has an id and no report, and a finished report carries its id.
+		if typed.Running != (typed.Step != nil) {
+			return false
+		}
+		if typed.Running && (typed.DeployID == nil || typed.Report != nil) {
+			return false
+		}
+		if typed.Report != nil && typed.DeployID == nil {
+			return false
+		}
+		return true
 	}
 	return true
 }
@@ -163,6 +179,7 @@ func TestTheDeployFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{"request", fixtures.Requests, schemas.request, func() any { return &DeployRequest{} }},
 		{"report", fixtures.Reports, schemas.report, func() any { return &DeployReport{} }},
 		{"error", fixtures.Errors, schemas.failure, func() any { return &DeployError{} }},
+		{"status", fixtures.Statuses, schemas.status, func() any { return &DeployStatus{} }},
 	} {
 		for _, fixture := range group.set.Valid {
 			t.Run(group.name+"/"+fixture.Name, func(t *testing.T) {
@@ -201,6 +218,7 @@ func TestTheDeployFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 	}{
 		{fixtures.PairingViolations.Reports, schemas.report, func() any { return &DeployReport{} }},
 		{fixtures.PairingViolations.Errors, schemas.failure, func() any { return &DeployError{} }},
+		{fixtures.PairingViolations.Statuses, schemas.status, func() any { return &DeployStatus{} }},
 	} {
 		for _, fixture := range group.cases {
 			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {

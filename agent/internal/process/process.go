@@ -167,7 +167,7 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 			return Output{}, &Error{Kind: KindInvalidProgram, Program: program.executable}
 		}
 	}
-	out, err := execute(ctx, program, program.args, "/", stdin)
+	out, err := execute(ctx, program, program.args, "/", stdin, nil)
 	if err != nil {
 		return Output{}, err
 	}
@@ -183,8 +183,12 @@ func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 // ("/" for Run, the validated pipeline directory for RunCompose); and it
 // answers the captured stdout and retained stderr even when the run fails,
 // which Run discards. RunCompose needs that captured output for its caller
-// (#32's deploy report); Run's answers are unchanged.
-func execute(ctx context.Context, program Program, args []string, dir string, stdin []byte) (Output, error) {
+// (#32's deploy report); Run's answers are unchanged. A non-nil sink
+// (RunComposeStreaming, #32 slice 2) additionally delivers each completed
+// line to the sink as it arrives, through lineWriters over the same
+// buffers; it changes nothing else, and RunCompose/Run answers are
+// byte-for-byte what they were.
+func execute(ctx context.Context, program Program, args []string, dir string, stdin []byte, sink LineSink) (Output, error) {
 	if program.executable == "" || program.limits.Timeout <= 0 || program.limits.MaxStdout <= 0 {
 		return Output{}, &Error{Kind: KindInvalidProgram}
 	}
@@ -209,8 +213,20 @@ func execute(ctx context.Context, program Program, args []string, dir string, st
 	command.Env = environment(program.env)
 	command.Dir = dir
 	command.Stdin = bytes.NewReader(stdin)
-	command.Stdout = stdout
-	command.Stderr = stderr
+	// A streaming run (#32, slice 2) wraps the same two writers in line
+	// splitters: every byte still reaches the capped/retained buffers
+	// below, so the caps, the kill and the retained answer are unchanged;
+	// the sink additionally sees each line as it completes.
+	var outLines, errLines *lineWriter
+	if sink != nil {
+		outLines = &lineWriter{next: stdout, sink: sink, stream: StreamStdout, stopped: stdout.overflowed}
+		errLines = &lineWriter{next: stderr, sink: sink, stream: StreamStderr}
+		command.Stdout = outLines
+		command.Stderr = errLines
+	} else {
+		command.Stdout = stdout
+		command.Stderr = stderr
+	}
 	command.WaitDelay = waitDelay
 	// The child leads a process group of its own, and a context that ends
 	// kills that whole group rather than the child alone.
@@ -228,6 +244,13 @@ func execute(ctx context.Context, program Program, args []string, dir string, st
 	}
 	waited := command.Wait()
 	killGroup(command.Process.Pid)
+	if sink != nil {
+		// The copying goroutines have finished (Wait waited for them, or
+		// WaitDelay closed the pipes): deliver each stream's partial
+		// final line before the outcome is classified.
+		outLines.flush()
+		errLines.flush()
+	}
 
 	if stdout.overflowed() {
 		return outputOf(stdout, stderr), failure(KindOutputTooLarge, program, stderr, nil)

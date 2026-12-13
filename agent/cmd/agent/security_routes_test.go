@@ -318,16 +318,17 @@ type routeRow struct {
 
 // The error kinds each schema documents.
 var (
-	directoryKinds   = []string{"invalid", "forbidden", "notFound", "unreadable", "notDirectory", "io"}
-	rootsKinds       = []string{"invalid", "forbidden", "tooBroad", "notFound", "notDirectory", "unreadable", "overlaps", "io", "agentSettings"}
-	pipelinesKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "rootIsPipeline", "changed", "tooLarge", "noFreeID", "io"}
-	sourceKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
-	sourceFilesKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
-	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
-	generatedKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
-	deployKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "io"}
-	importKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
-	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
+	directoryKinds    = []string{"invalid", "forbidden", "notFound", "unreadable", "notDirectory", "io"}
+	rootsKinds        = []string{"invalid", "forbidden", "tooBroad", "notFound", "notDirectory", "unreadable", "overlaps", "io", "agentSettings"}
+	pipelinesKinds    = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "rootIsPipeline", "changed", "tooLarge", "noFreeID", "io"}
+	sourceKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
+	sourceFilesKinds  = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
+	connectionsKinds  = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
+	generatedKinds    = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
+	deployKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "busy", "io"}
+	deployStatusKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "io"}
+	importKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
+	workcopyKinds     = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
 
@@ -453,6 +454,18 @@ var routeTable = map[string]routeRow{
 	"POST /api/pipelines/deploy": {
 		body: []string{"root", "directory"}, cap: deployCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployKinds, text: "directory",
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The deploy status query and cancel (#32, slice 2). The valid
+	// status answers running:false for the fixture pipeline; the valid
+	// cancel answers notFound, nothing running.
+	"GET /api/pipelines/deploy": {
+		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	"POST /api/pipelines/deploy/cancel": {
+		body: []string{"root", "directory"}, cap: deployCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds, text: "directory",
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
 	},
 	// The import endpoints (#96, slice B). Their valid requests run

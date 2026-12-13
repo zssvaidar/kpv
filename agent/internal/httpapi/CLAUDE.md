@@ -169,17 +169,34 @@ The generated-files endpoints (`generated.go`, #70, slice 2)
   `generated_test.go` has the rejection matrix and the end-to-end route
   tests; `generated_fixtures_test.go` holds the shared fixtures
 
-The deploy endpoint (`deploy.go`, #32, slice 1)
+The deploy endpoints (`deploy.go`, #32)
 
 - `POST /api/pipelines/deploy` takes `{root, directory?}` (the strict
   reader, at most 8192 bytes) and answers a `DeployReport` at 200
-  whenever the operation ran, or a `DeployError` for one that never ran.
-  It goes through the `*deploy.Store` in `Options.Deploy`
+  whenever the operation ran, or a `DeployError` for one that never ran
+  — `busy` (409) when a deploy is already running for the pipeline. It
+  goes through the `*deploy.Store` in `Options.Deploy`
   (`internal/deploy`); this package imports only that service, never
   `internal/codegen`, `internal/pipeline` or `internal/process`
-  (`source_test.go` bans all three), and the report's captured output
+  (`source_test.go` bans all three), and the report's streamed tail
   arrives already redacted by the service. A nil service is the uniform
   rejection, like every other
+- slice 2 adds `GET /api/pipelines/deploy?root=&directory=` (the open
+  route's query reader) answering `DeployStatus` — the running deploy,
+  the last finished report, or idle — and `POST
+/api/pipelines/deploy/cancel` (the deploy body reader) cancelling
+  the running deploy's context and answering its status as it stood;
+  with nothing running it answers `notFound`. Both are answered with
+  the same `DeployError` kinds and sentences; the status a late
+  subscriber reconciles from goes through the one `deployReportOf`
+  conversion, so it is the finished event's report by construction
+- deploy progress publishes on the channel hub this server serves:
+  `New`, which builds the hub, calls `Deploy.SetPublisher` with an
+  adapter over it (`deployPublisher` in `deploy.go`), so the one hub
+  instance delivers subscriptions and publishes deploy events. The
+  adapter spells the payload `{event, deployId, seq, step?, status?,
+stream?, lines?, report?}` and converts the report once. A nil
+  `Deploy` wires nothing, as it serves no deploy route
 - a build takes minutes, so the handler extends the connection's write
   deadline for this route alone (`deployWriteTimeout`, 15 minutes: the
   process up bound plus its cleanup bound plus margin); the server's
@@ -190,7 +207,8 @@ The deploy endpoint (`deploy.go`, #32, slice 1)
   failing prerequisites' sentences exactly when `prerequisites`; no
   path or underlying text, and refusals are logged by kind only.
   `deploy_test.go` has the rejection matrix, the location kinds and the
-  end-to-end route over a fake docker;
+  end-to-end route over a fake docker, `deploy_streaming_test.go` the
+  status/cancel routes and the adapter over the real channel;
   `deploy_fixtures_test.go` holds the shared fixtures
 
 The import endpoints (`importer.go`, #96, slice B)

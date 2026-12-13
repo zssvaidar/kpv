@@ -3,7 +3,16 @@
 One WebSocket per client (`github.com/coder/websocket`), the envelope
 generated from `schema/channel.schema.json` on it, and a subscription per
 pipeline. The package comment in `channel.go` gives the reasons for each rule
-below. What goes in the `log` and `status` payloads is #34 and #35.
+below. What goes in the `log` and `status` payloads is #34 and #35;
+the `deploy` kind (#32, slice 2) carries one deploy run's events:
+`{event, deployId, seq, step?, status?, stream?, lines?, report?}` with
+`event` in started/step/output/finished, `seq` monotonic per deploy
+from 1, output lines redacted and coalesced by the publisher
+(`internal/deploy`). The channel has no replay: a client that
+subscribes late or reconnects reconciles from
+`GET /api/pipelines/deploy` (the deploy status query), never from a
+backlog here. Deploy messages publish per pipeline only, like every
+kind; no command a client sends can start or cancel anything.
 
 - no authorization here: the token and origin are checked by `httpapi` before
   the upgrade. This package is never given a credential, cannot import

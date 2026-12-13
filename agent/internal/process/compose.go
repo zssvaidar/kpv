@@ -44,21 +44,60 @@ const maxProjectLength = 64
 // was captured (stdout is empty when the cap killed the run), and the
 // error is the same *Error Run answers.
 func RunCompose(ctx context.Context, name Name, project, dir string) (Output, error) {
+	args, err := composeArgs(name, project, dir)
+	if err != nil {
+		return Output{}, err
+	}
+	program, _ := Lookup(name)
+	return execute(ctx, program, args, dir, nil, nil)
+}
+
+// composeArgs is the validation both entry points share: only the two
+// compose entries, a project matching the pattern and a directory that is
+// absolute, present and a directory, all refused as KindInvalidArgument
+// before anything starts, and the template's one slot substituted. It
+// answers the argument list only; the caller re-looks-up its entry, found
+// whenever this answers nil error, so no Program is built here.
+func composeArgs(name Name, project, dir string) ([]string, error) {
 	if name != DockerComposeUp && name != DockerComposeDown {
-		return Output{}, &Error{Kind: KindInvalidArgument}
+		return nil, &Error{Kind: KindInvalidArgument}
 	}
 	program, found := Lookup(name)
 	if !found {
-		return Output{}, &Error{Kind: KindInvalidArgument}
+		return nil, &Error{Kind: KindInvalidArgument}
 	}
 	if !validProject(project) || !validDir(dir) {
-		return Output{}, &Error{Kind: KindInvalidArgument, Program: program.executable}
+		return nil, &Error{Kind: KindInvalidArgument, Program: program.executable}
 	}
 	args, ok := substitute(program.args, project)
 	if !ok {
-		return Output{}, &Error{Kind: KindInvalidArgument, Program: program.executable}
+		return nil, &Error{Kind: KindInvalidArgument, Program: program.executable}
 	}
-	return execute(ctx, program, args, dir, nil)
+	return args, nil
+}
+
+// RunComposeStreaming is RunCompose with its output delivered linewise to
+// sink as the child writes it (#32, slice 2): the same two entries, the
+// same project and directory validation inside this package, the same
+// timeout, stdout cap (counted here, before any redaction the caller
+// does), retained stderr in the returned Output, group kill and error
+// kinds — only the delivery differs. Lines arrive without their newline,
+// a partial final line is flushed at the end of the run, and a line longer
+// than this package's internal bound is delivered truncated to that bound
+// (the caller truncates again, shorter, for display). sink must not block
+// and must be safe for concurrent use across the two streams (LineSink's
+// contract). A nil sink is KindInvalidArgument before anything starts:
+// streaming with nowhere to stream to is a caller mistake, not a run.
+func RunComposeStreaming(ctx context.Context, name Name, project, dir string, sink LineSink) (Output, error) {
+	if sink == nil {
+		return Output{}, &Error{Kind: KindInvalidArgument}
+	}
+	args, err := composeArgs(name, project, dir)
+	if err != nil {
+		return Output{}, err
+	}
+	program, _ := Lookup(name)
+	return execute(ctx, program, args, dir, nil, sink)
 }
 
 // validProject is ^[a-z0-9][a-z0-9_-]*$ with the length cap, written out

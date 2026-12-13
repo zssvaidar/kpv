@@ -119,6 +119,12 @@ import {
 import { generatedEntry } from '../generated/choices.ts';
 import { GeneratedPanel } from '../generated/GeneratedPanel.tsx';
 import { generatedErrorSentence, generatedWords } from '../generated/words.ts';
+import {
+  createDeployController,
+  type DeployController,
+} from '../deploy/controller.ts';
+import { DeployPanel } from '../deploy/DeployPanel.tsx';
+import { deployWords } from '../deploy/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
 import { reviewWords } from '../review/words.ts';
@@ -177,7 +183,7 @@ export function App(props: {
     monitor.current,
     monitor.current,
   );
-  return <Shell state={state} client={client} />;
+  return <Shell state={state} client={client} monitor={monitor} />;
 }
 
 /**
@@ -204,6 +210,12 @@ export function Shell(props: {
   codeTree?: CodeTreeController;
   /** The generated-files view (#70); by default one per opened pipeline. */
   generated?: GeneratedController;
+  /** The channel's socket owner; the deploy controller registers on it
+   * (#32, slice 2). By default the deploy controller is one per opened
+   * pipeline over it, and none without it. */
+  monitor?: ConnectionMonitor | null;
+  /** The deploy view (#32); by default one per opened pipeline. */
+  deploy?: DeployController;
 }) {
   const { state, client } = props;
   const [screen, setScreen] = useState(props.screen ?? 'pipelines');
@@ -389,6 +401,38 @@ export function Shell(props: {
     generated?.subscribe ?? noSubscription,
     () => generated?.current() ?? null,
     () => generated?.current() ?? null,
+  );
+  // The deploy of the opened pipeline (#32, slice 2): one controller
+  // per opened entry, like review/generated, registered on the monitor
+  // (the channel's only socket owner) for that pipeline's id, and
+  // disposed — unregistered and unsubscribed — when it is replaced.
+  const monitor = props.monitor ?? null;
+  const deploy = useMemo(
+    () =>
+      props.deploy ??
+      (openedEntry === null || monitor === null
+        ? null
+        : createDeployController(
+            client,
+            openedEntry.location,
+            monitor,
+            openedEntry.pipeline.id,
+          )),
+    [props.deploy, openedEntry, monitor, client],
+  );
+  useEffect(() => {
+    deploy?.setOnline(connectedNow);
+  }, [deploy, connectedNow]);
+  useEffect(
+    () => () => {
+      deploy?.dispose();
+    },
+    [deploy],
+  );
+  const deployState = useSyncExternalStore(
+    deploy?.subscribe ?? noSubscription,
+    () => deploy?.current() ?? null,
+    () => deploy?.current() ?? null,
   );
   const stagedFiles = reviewState?.review?.files;
   const stagedPaths = useMemo(
@@ -710,6 +754,42 @@ export function Shell(props: {
         confirm={ask}
       />
     );
+  // The deploy entry (#32, slice 2), beside the staged and generated
+  // summaries: shown for an opened pipeline (never a fixture, which has
+  // no deploy controller). While a deploy runs it says which step and
+  // its button opens the panel; otherwise its button is Deploy itself.
+  const deploySummary =
+    deploy === null || deployState === null ? null : (
+      <div className="deploy-summary" role="status">
+        {deployState.running && deployState.currentStep !== null ? (
+          <span>{deployWords.running(deployState.currentStep)}</span>
+        ) : null}{' '}
+        {deployState.running ? (
+          <button
+            type="button"
+            onClick={() => {
+              deploy.show();
+            }}
+          >
+            {deployWords.show}
+          </button>
+        ) : (
+          <button
+            type="button"
+            disabled={offline !== null}
+            onClick={() => {
+              deploy.deploy();
+            }}
+          >
+            {deployWords.deploy}
+          </button>
+        )}
+      </div>
+    );
+  const deployPanel =
+    deploy === null || deployState === null || !deployState.open ? null : (
+      <DeployPanel state={deployState} actions={deploy} offline={offline} />
+    );
   // The graph/code switch (#15): only for a pipeline opened from disk, never
   // for a fixture, which has neither an entry nor a sources controller here.
   // The code view, once opened, stays mounted in its own wrapper below and
@@ -825,8 +905,10 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {generatedSummary}
+            {deploySummary}
             {reviewPanel}
             {generatedPanel}
+            {deployPanel}
             {viewSwitch}
             {graphOrCode}
           </>
@@ -841,8 +923,10 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {generatedSummary}
+            {deploySummary}
             {reviewPanel}
             {generatedPanel}
+            {deployPanel}
             {viewSwitch}
             {graphOrCode}
           </>

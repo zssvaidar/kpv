@@ -92,6 +92,7 @@ type ChannelMessage struct {
 
 type ChannelMessageKind string
 
+const ChannelMessageKindDeploy ChannelMessageKind = "deploy"
 const ChannelMessageKindError ChannelMessageKind = "error"
 const ChannelMessageKindLog ChannelMessageKind = "log"
 const ChannelMessageKindStatus ChannelMessageKind = "status"
@@ -104,6 +105,7 @@ var enumValues_ChannelMessageKind = []interface{}{
 	"error",
 	"log",
 	"status",
+	"deploy",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -151,10 +153,16 @@ func (j *ChannelMessage) UnmarshalJSON(value []byte) error {
 }
 
 // A message body, as an open object. It is deliberately unconstrained here: the
-// channel's job is delivery, and what a log or a status message contains is
-// defined by #34 and #35. Nothing that authorizes a client ever appears in it: the
-// session token reaches the agent on the handshake and the code that builds a
-// payload cannot see it.
+// channel's job is delivery, and what a log, a status or a deploy message contains
+// is defined by #34, #35 and #32 respectively. Nothing that authorizes a client
+// ever appears in it: the session token reaches the agent on the handshake and the
+// code that builds a payload cannot see it. A deploy payload is {event, deployId,
+// seq, step?, status?, stream?, lines?, report?}: event is started, step, output
+// or finished; seq is monotonic per deploy from 1; a step event carries step and
+// its status (running, ok, failed or skipped); an output event carries step,
+// stream (stdout or stderr) and redacted coalesced lines; a finished event carries
+// the final DeployReport. The channel has no replay: a late subscriber reconciles
+// through GET /api/pipelines/deploy instead.
 type ChannelPayload map[string]interface{}
 
 // The id of the pipeline a message is about. The pattern is the one
