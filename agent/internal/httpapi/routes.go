@@ -72,6 +72,9 @@ func newHandler(g *guard, routes []route) http.Handler {
 	// sourceReadPattern in sources.go.
 	mux.Handle(sourceReadPattern, g.sourceReadRoute())
 	mux.Handle(sourceWritePattern, g.sourceWriteRoute())
+	// The pipeline files endpoint (#91), for the same reason again; see
+	// sourceFilesPattern in sourcefiles.go.
+	mux.Handle(sourceFilesPattern, g.sourceFilesRoute())
 	// The connection endpoints (#24), for the same reason again; see
 	// connectionsListPattern in connections.go.
 	mux.Handle(connectionsListPattern, g.connectionsListRoute())

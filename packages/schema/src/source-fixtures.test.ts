@@ -9,12 +9,19 @@ import { Validator } from '@cfworker/json-schema';
 import { describe, expect, it } from 'vitest';
 import type { ZodType } from 'zod';
 
-import type { SourceError, SourceWriteRequest } from './index.js';
+import type {
+  SourceError,
+  SourceFiles,
+  SourceFilesError,
+  SourceWriteRequest,
+} from './index.js';
 import {
   pipelineJsonSchema,
   pipelinesJsonSchema,
   sourceErrorSchema,
   sourceFileSchema,
+  sourceFilesErrorSchema,
+  sourceFilesSchema,
   sourceJsonSchema,
   sourceWriteRequestSchema,
   sourceWrittenSchema,
@@ -36,7 +43,14 @@ interface Fixtures {
   requests: CaseSet;
   written: CaseSet;
   errors: CaseSet;
-  pairingViolations: { requests: Case[]; errors: Case[] };
+  listings: CaseSet;
+  listingErrors: CaseSet;
+  pairingViolations: {
+    requests: Case[];
+    errors: Case[];
+    listings: Case[];
+    listingErrors: Case[];
+  };
 }
 
 const fixtures = JSON.parse(
@@ -79,6 +93,18 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     sourceWrittenSchema,
   ],
   ['error', fixtures.errors, validatorFor('sourceError'), sourceErrorSchema],
+  [
+    'listing',
+    fixtures.listings,
+    validatorFor('sourceFiles'),
+    sourceFilesSchema,
+  ],
+  [
+    'listingError',
+    fixtures.listingErrors,
+    validatorFor('sourceFilesError'),
+    sourceFilesErrorSchema,
+  ],
 ];
 
 /** Whether a request keeps exactly one of its two expectations. */
@@ -91,6 +117,16 @@ const errorPaired = (failure: SourceError): boolean =>
   (failure.error === 'rootUnavailable') === (failure.reason !== undefined) &&
   (failure.sha256 === undefined || failure.error === 'changed');
 
+/** Whether every entry carries a size exactly when it is a file. */
+const listingPaired = (listing: SourceFiles): boolean =>
+  listing.entries.every(
+    (entry) => (entry.size !== undefined) === (entry.kind === 'file'),
+  );
+
+/** Whether a listing error keeps the pairing its description states. */
+const listingErrorPaired = (failure: SourceFilesError): boolean =>
+  (failure.error === 'rootUnavailable') === (failure.reason !== undefined);
+
 describe('the source file endpoint shapes in @kpv/schema', () => {
   it('has fixtures of every kind, or it is asserting nothing', () => {
     for (const [, set] of groups) {
@@ -99,6 +135,8 @@ describe('the source file endpoint shapes in @kpv/schema', () => {
     }
     expect(fixtures.pairingViolations.requests.length).toBeGreaterThan(0);
     expect(fixtures.pairingViolations.errors.length).toBeGreaterThan(0);
+    expect(fixtures.pairingViolations.listings.length).toBeGreaterThan(0);
+    expect(fixtures.pairingViolations.listingErrors.length).toBeGreaterThan(0);
   });
 
   for (const [name, set, validator, zod] of groups) {
@@ -138,6 +176,26 @@ describe('the source file endpoint shapes in @kpv/schema', () => {
       const parsed = sourceErrorSchema.safeParse(body);
       expect(parsed.success, why).toBe(true);
       expect(errorPaired(parsed.data as SourceError), why).toBe(false);
+    }
+    for (const { body, why } of fixtures.listings.valid) {
+      const listing = sourceFilesSchema.parse(body) as SourceFiles;
+      expect(listingPaired(listing), why).toBe(true);
+    }
+    for (const { body, why } of fixtures.listingErrors.valid) {
+      const failure = sourceFilesErrorSchema.parse(body) as SourceFilesError;
+      expect(listingErrorPaired(failure), why).toBe(true);
+    }
+    for (const { body, why } of fixtures.pairingViolations.listings) {
+      const parsed = sourceFilesSchema.safeParse(body);
+      expect(parsed.success, why).toBe(true);
+      expect(listingPaired(parsed.data as SourceFiles), why).toBe(false);
+    }
+    for (const { body, why } of fixtures.pairingViolations.listingErrors) {
+      const parsed = sourceFilesErrorSchema.safeParse(body);
+      expect(parsed.success, why).toBe(true);
+      expect(listingErrorPaired(parsed.data as SourceFilesError), why).toBe(
+        false,
+      );
     }
   });
 

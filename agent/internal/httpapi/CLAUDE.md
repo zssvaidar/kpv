@@ -10,7 +10,8 @@ Adding a route
   it wrapped in the one `guard`. Request-and-answer routes that read nothing
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
-  `/api/pipelines/source`, `/api/connections` and `/api/workcopies` are
+  `/api/pipelines/source`, `/api/pipelines/files`, `/api/connections` and
+  `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
   `mux.Handle` statement directly in `newHandler` with a pattern constant or
@@ -31,7 +32,8 @@ Adding a route
   registered any other way; `channel_test.go` fails when something is
   registered that no test covers. A new endpoint gets its own rejection matrix
   test, as `directories_test.go`, `roots_test.go`, `pipelines_test.go`,
-  `connections_test.go`, `sources_test.go` and `workcopies_test.go` have
+  `connections_test.go`, `sources_test.go`, `sourcefiles_test.go` and
+  `workcopies_test.go` have
 - an error answers a kind and a fixed sentence from the table in its handler
   file (`directories.go`, `roots.go`, `pipelines.go`, `connections.go`,
   `sources.go`, which also hold the status per kind), never text from the
@@ -115,6 +117,23 @@ The source file endpoints (`sources.go`, #87)
   a 1 MiB text, plus 16384); over that is `invalid`, and a decoded text over
   1 MiB is `tooLarge`. `changed` carries the current hash, never the text; no
   answer or log line carries a path or the text (`sources_test.go`)
+
+The pipeline files endpoint (`sourcefiles.go`, #91)
+
+- `GET /api/pipelines/files?root=&directory=&path=` lists one directory
+  inside a listed pipeline (`root` and `directory` as the open route takes
+  them, `path` absent for the pipeline directory itself) through
+  `ListSourceFiles` on `Options.Pipelines`, beside the source endpoints;
+  `internal/catalog/CLAUDE.md` has the rules. It answers the entries sorted
+  by name with each one's kind and a file's size, how many dot-led names
+  were left out, and whether the directory was truncated at
+  `projectfs.MaxListing` examined entries. `path` present and empty, given
+  twice, or beside any parameter but `root`, `directory` and the token is
+  `invalid` here; the path's own rules are the catalog's
+- failures answer `SourceFilesError` kinds (`notDirectory` is this route's
+  own) with fixed sentences from `sourceFilesFailures`, `reason` exactly
+  when `rootUnavailable`, and no path; refusals are logged by kind only.
+  `sourcefiles_test.go` has the rejection matrix
 
 The working-copy endpoints (`workcopies.go`, #43)
 
