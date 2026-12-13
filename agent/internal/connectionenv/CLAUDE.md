@@ -123,6 +123,27 @@ ways, because #23's `Env` does not say which entries are inside the block:
   that goes through, renders every error and report, and also checks that the
   pipeline directory gained nothing but `.env` and `.gitignore`
 
+## How it is tested
+
+`apply_test.go` drives `Apply` through the real surface a caller has today:
+real records in a `connections.Store`, a real pipeline directory inside a
+real `projectfs` root, the merged `.env` write actually performed, and the
+file's own bytes asserted. Each side on its own connection, both on one, a
+side with no `connection` keeping a hand-set value, a dangling name refusing
+before anything is written, switching and removing a connection, the
+reserved-name collision, a value with `$`, `#`, `=`, quotes, spaces or a
+backslash surviving into the line, and the fail-closed refusal of a stored
+password holding a line feed are all held there, not below it.
+
+What stays at unit level, and why: the rest of the fail-closed table
+(`Variables` directly), because the connection store refuses those records on
+the way in -- an empty value, a protocol or mechanism outside its enum, a
+SASL field under `PLAINTEXT`, a bootstrap entry that is not `host:port` or
+named twice, an over-long value, a half of a client certificate pair -- so a
+caller cannot reach them through the store. A fake store (`oneConnection`)
+stands in for exactly that: a record the real store would never hold, which
+the mapping must still refuse rather than trust.
+
 ## Deferred, with what unblocks each
 
 Slice 1 is the package and its tests. These criteria of #68 are not met here

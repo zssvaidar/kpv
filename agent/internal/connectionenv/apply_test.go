@@ -320,7 +320,42 @@ func TestAValueWithSpecialCharactersSurvivesByteForByte(t *testing.T) {
 			if got := p.env(t)[sourceNames(t).saslPassword]; got != password {
 				t.Errorf("the value read back as %q, want %q", got, password)
 			}
+			// The file's own bytes, not only the read back: the line is
+			// #23's one form, with a backslash, a quote and a dollar sign
+			// escaped and every other byte as it was.
+			escaped := password
+			for _, special := range []string{`\`, `"`, `$`} {
+				escaped = strings.ReplaceAll(escaped, special, `\`+special)
+			}
+			line := sourceNames(t).saslPassword + `="` + escaped + `"`
+			if !strings.Contains(p.envText(t), line+"\n") {
+				t.Errorf("the .env does not hold the line %s:\n%s", line, p.envText(t))
+			}
 		})
+	}
+}
+
+// The fail-closed rule through the real store and the real write: the
+// connection schema allows a line feed in a password, so this is the one
+// refusal of that rule a caller can reach end to end today. The deploy stops,
+// the variable is named, the value is not, and nothing is written.
+func TestAStoredPasswordWithALineFeedStopsBeforeAnythingIsWritten(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, saslSSL(t, "cluster", knownPassword+"\n"+otherPassword))
+	_, err := p.apply(t, Plan{
+		Source:      Block{ID: "orders", Connection: "cluster"},
+		Destination: Block{ID: "billing", Connection: "cluster"},
+	})
+	own := ownError(t, err)
+	if own.Kind != KindInvalidValue || own.Variable != sourceNames(t).saslPassword {
+		t.Fatalf("kind %q variable %q", own.Kind, own.Variable)
+	}
+	if mentions(own.Error(), knownPassword) || mentions(own.Error(), otherPassword) {
+		t.Errorf("the message quotes the value: %s", own)
+	}
+	if p.envText(t) != "" {
+		t.Errorf("something was written:\n%s", p.envText(t))
 	}
 }
 
