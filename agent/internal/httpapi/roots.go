@@ -184,47 +184,24 @@ func rootListOf(roots []projectfs.RootStatus) RootList {
 }
 
 // readRootRequest reads a RootRequest body and returns its path, or false for
-// anything that is not exactly one: a Content-Type other than
-// application/json (with at most a UTF-8 charset), a body over the cap or not
-// UTF-8, anything but one JSON object, an unknown field, path missing, given
-// twice, empty or not a string. Whether the path is absolute is projectfs's
-// to say, and it says invalid too.
-//
-// The object is read token by token rather than unmarshalled, because
-// encoding/json keeps the last of two duplicate keys and matches a key
-// case-insensitively, and neither is a request to work out the intent of.
+// anything that is not exactly one: the shared prologue and object rules
+// (readJSONBody, readObjectFields), path missing, empty or not a string.
+// Whether the path is absolute is projectfs's to say, and it says invalid too.
 func readRootRequest(w http.ResponseWriter, r *http.Request) (string, bool) {
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return "", false
-	}
-	body, ok := readRequestBody(w, r, maxRootRequestBytes)
+	body, ok := readJSONBody(w, r, maxRootRequestBytes)
 	if !ok {
 		return "", false
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+	fields, ok := readObjectFields(body, map[string]bool{"path": true})
+	if !ok {
 		return "", false
 	}
-	path, seen := "", false
-	for decoder.More() {
-		key, err := decoder.Token()
-		if err != nil || key != "path" || seen {
-			return "", false
-		}
-		value, err := decoder.Token()
-		text, isString := value.(string)
-		if err != nil || !isString {
-			return "", false
-		}
-		path, seen = text, true
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
+	raw, seen := fieldsByName(fields)["path"]
+	if !seen {
 		return "", false
 	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return "", false
-	}
-	if !seen || path == "" {
+	path, isString := stringValue(raw)
+	if !isString || path == "" {
 		return "", false
 	}
 	return path, true
@@ -282,4 +259,90 @@ func isJSONContentType(values []string) bool {
 		}
 	}
 	return true
+}
+
+// readJSONBody is the prologue every body-taking route shares: an
+// application/json Content-Type (with at most a UTF-8 charset) and the capped
+// UTF-8 read of readRequestBody, whose #104 behaviour it inherits. False
+// refuses the request without a byte of the body being reasoned about; the
+// route answers its own invalid.
+func readJSONBody(w http.ResponseWriter, r *http.Request, limit int) ([]byte, bool) {
+	if !isJSONContentType(r.Header.Values("Content-Type")) {
+		return nil, false
+	}
+	return readRequestBody(w, r, limit)
+}
+
+// objectField is one field of a request object as it was sent: its name and
+// the exact bytes of its value. Values stay on the wire until the route that
+// owns the field reads them (stringValue, readFlatValue), so a credential's
+// bytes are never turned into a string anywhere but the moment
+// connections.Credential wraps them.
+type objectField struct {
+	name string
+	raw  json.RawMessage
+}
+
+// readObjectFields reads body as exactly one JSON object and returns its
+// fields in the order they were sent, or false for anything that is not one:
+// a body that is not one object, a key that is not in allowed exactly (a key
+// that matches one only ignoring case is refused), a key given twice, or
+// anything after the closing brace.
+//
+// The object is read token by token rather than unmarshalled, because
+// encoding/json keeps the last of two duplicate keys and matches a key
+// case-insensitively, and neither is a request to work out the intent of.
+// Each value is taken as the raw JSON it was sent as (decoder.Decode into a
+// json.RawMessage) rather than decoded here, because what a value may be is
+// each route's to say: a string on most routes, a flat value or a credential
+// on connections, the pipeline document itself on save.
+func readObjectFields(body []byte, allowed map[string]bool) ([]objectField, bool) {
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+		return nil, false
+	}
+	fields := []objectField{}
+	seen := map[string]bool{}
+	for decoder.More() {
+		token, err := decoder.Token()
+		name, isString := token.(string)
+		if err != nil || !isString || !allowed[name] || seen[name] {
+			return nil, false
+		}
+		seen[name] = true
+		var raw json.RawMessage
+		if err := decoder.Decode(&raw); err != nil {
+			return nil, false
+		}
+		fields = append(fields, objectField{name: name, raw: raw})
+	}
+	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
+		return nil, false
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return nil, false
+	}
+	return fields, true
+}
+
+// fieldsByName indexes fields by name, for a route that reads its fields by
+// name rather than in the order they were sent. readObjectFields has already
+// refused a name twice, so no field is lost.
+func fieldsByName(fields []objectField) map[string]json.RawMessage {
+	byName := make(map[string]json.RawMessage, len(fields))
+	for _, field := range fields {
+		byName[field.name] = field.raw
+	}
+	return byName
+}
+
+// stringValue is a field's value as a string: its one token, read exactly as
+// the token-by-token readers read it, or false for any other JSON value.
+func stringValue(raw json.RawMessage) (string, bool) {
+	value, err := json.NewDecoder(bytes.NewReader(raw)).Token()
+	text, isString := value.(string)
+	if err != nil || !isString {
+		return "", false
+	}
+	return text, true
 }

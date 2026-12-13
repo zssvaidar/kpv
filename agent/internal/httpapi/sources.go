@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 
@@ -156,54 +155,38 @@ func readSourceQuery(r *http.Request) (catalog.Location, string, bool) {
 // exactly, a key given twice, root, path or text missing, a field of the
 // wrong type, an empty root or directory, an expectedSha256 that is not a
 // lowercase hex SHA-256, an expectedAbsent that is not true, or neither or
-// both of those two. It is read token by token, for the reason
-// readRootRequest gives.
+// both of those two. The object is read by readObjectFields, for the reason
+// it gives; expectedAbsent's boolean is this route's own to read.
 func readSourceWriteRequest(w http.ResponseWriter, r *http.Request) (catalog.SourceWrite, bool) {
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return catalog.SourceWrite{}, false
-	}
-	body, ok := readRequestBody(w, r, maxSourceRequestBytes)
+	body, ok := readJSONBody(w, r, maxSourceRequestBytes)
 	if !ok {
 		return catalog.SourceWrite{}, false
 	}
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+	sent, ok := readObjectFields(body, map[string]bool{
+		"root": true, "directory": true, "path": true, "text": true,
+		"expectedSha256": true, "expectedAbsent": true,
+	})
+	if !ok {
 		return catalog.SourceWrite{}, false
 	}
 	fields := map[string]string{}
-	absent, sawAbsent := false, false
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, isString := key.(string)
-		if err != nil || !isString {
-			return catalog.SourceWrite{}, false
-		}
-		value, err := decoder.Token()
-		if err != nil {
-			return catalog.SourceWrite{}, false
-		}
-		switch name {
+	absent := false
+	for _, field := range sent {
+		switch field.name {
 		case "root", "directory", "path", "text", "expectedSha256":
-			text, isString := value.(string)
-			if _, seen := fields[name]; seen || !isString {
+			text, isString := stringValue(field.raw)
+			if !isString {
 				return catalog.SourceWrite{}, false
 			}
-			fields[name] = text
+			fields[field.name] = text
 		case "expectedAbsent":
+			value, err := json.NewDecoder(bytes.NewReader(field.raw)).Token()
 			flag, isBool := value.(bool)
-			if sawAbsent || !isBool || !flag {
+			if err != nil || !isBool || !flag {
 				return catalog.SourceWrite{}, false
 			}
-			absent, sawAbsent = true, true
-		default:
-			return catalog.SourceWrite{}, false
+			absent = true
 		}
-	}
-	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
-		return catalog.SourceWrite{}, false
-	}
-	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
-		return catalog.SourceWrite{}, false
 	}
 	root, hasRoot := fields["root"]
 	path, hasPath := fields["path"]
