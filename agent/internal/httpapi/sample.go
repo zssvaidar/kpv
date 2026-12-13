@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-	"unicode/utf8"
 
 	"github.com/zssvaidar/kpv/agent/internal/sample"
 )
@@ -67,7 +66,7 @@ func (g *guard) connectionsSampleRoute() http.HandlerFunc {
 			reject(w)
 			return
 		}
-		request, ok := readSampleRequest(r)
+		request, ok := readSampleRequest(w, r)
 		if !ok {
 			writeSampleError(w, &sample.Error{Kind: sample.KindInvalid})
 			return
@@ -160,13 +159,10 @@ func timestampOf(text string) time.Time {
 // name or topic that is not a string, a count that is not an integer, or
 // anything after the object. Whether the values are valid — the topic's
 // spelling, the count's bounds — is the sampler's to say, with problems.
-func readSampleRequest(r *http.Request) (sample.Request, bool) {
+func readSampleRequest(w http.ResponseWriter, r *http.Request) (sample.Request, bool) {
 	var request sample.Request
-	if !isJSONContentType(r.Header.Values("Content-Type")) {
-		return request, false
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxSampleRequestBytes+1))
-	if err != nil || len(body) > maxSampleRequestBytes || !utf8.Valid(body) {
+	body, ok := readJSONBody(w, r, maxSampleRequestBytes)
+	if !ok {
 		return request, false
 	}
 	decoder := json.NewDecoder(bytes.NewReader(body))
