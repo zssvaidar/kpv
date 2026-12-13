@@ -83,6 +83,10 @@ Areas
   embedded script and generated `acorn` copy, the
   `@confluentinc/kafka-javascript` patterns it recognizes, the regions and
   ranges it answers (#39)
+- `agent/internal/goparser/CLAUDE.md` - the in-process Go parser: the
+  franz-go consumer-loop and produce patterns it recognizes, the Go Kafka
+  clients it covers and names unsupported, its build-constraint and panic
+  answers (#40)
 - `agent/internal/mapping/CLAUDE.md` - mapping a parse result onto graph
   blocks: the stage configuration parsers emit, opaque blocks, ids and ranges
 - `agent/internal/prereq/CLAUDE.md` - the prerequisite check: Docker, Compose,

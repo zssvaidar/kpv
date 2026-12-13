@@ -1,0 +1,752 @@
+{
+  "fixtures": [
+    {
+      "name": "a consumer loop and a produce in its callback",
+      "pattern": "source, destination, nesting, coverage",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tctx := context.Background()\n\tclient, err := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"), kgo.ConsumeTopics(\"orders\"), kgo.ConsumerGroup(\"kpv\"))\n\tif err != nil {\n\t\tpanic(err)\n\t}\n\tdefer client.Close()\n\tfor {\n\t\tfetches := client.PollFetches(ctx)\n\t\tfetches.EachRecord(func(record *kgo.Record) {\n\t\t\tclient.Produce(ctx, &kgo.Record{Topic: \"paid\", Value: record.Value}, nil)\n\t\t})\n\t}\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "orders",
+          "text": "client, err := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"), kgo.ConsumeTopics(\"orders\"), kgo.ConsumerGroup(\"kpv\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "paid",
+          "text": "client.Produce(ctx, &kgo.Record{Topic: \"paid\", Value: record.Value}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tctx := context.Background()",
+        "if err != nil {\n\t\tpanic(err)\n\t}\n\tdefer client.Close()\n\tfor {\n\t\tfetches := client.PollFetches(ctx)\n\t\tfetches.EachRecord(func(record *kgo.Record) {",
+        "})\n\t}\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "the client package under an alias",
+      "pattern": "import, source, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\tfranz \"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tc, err := franz.NewClient(franz.ConsumeTopics(\"in\"))\n\t_ = err\n\tc.Produce(context.TODO(), &franz.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "c, err := franz.NewClient(franz.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "c.Produce(context.TODO(), &franz.Record{Topic: \"out\"}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\tfranz \"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "_ = err",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a package-level client used in a function",
+      "pattern": "binding, source, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nvar client, err = kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\nfunc main() {\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "var client, err = kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)",
+        "func main() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a produce in a block of the same function",
+      "pattern": "nesting, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, err := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tif err == nil {\n\t\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n\t}\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, err := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "if err == nil {",
+        "}\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "ProduceSync as its own statement",
+      "pattern": "destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.ProduceSync(context.TODO(), &kgo.Record{Topic: \"out\"})\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.ProduceSync(context.TODO(), &kgo.Record{Topic: \"out\"})"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a raw string topic",
+      "pattern": "source",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(`in`))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(`in`))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "_ = client\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a consumer and a producer client",
+      "pattern": "binding, source, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tconsumer, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tproducer, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\t_ = consumer\n\tproducer.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "consumer, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "producer.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "producer, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\t_ = consumer",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a produce over several lines",
+      "pattern": "destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(\n\t\tcontext.TODO(),\n\t\t&kgo.Record{\n\t\t\tTopic: \"out\",\n\t\t\tKey:   []byte(\"k\"),\n\t\t},\n\t\tnil,\n\t)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(\n\t\tcontext.TODO(),\n\t\t&kgo.Record{\n\t\t\tTopic: \"out\",\n\t\t\tKey:   []byte(\"k\"),\n\t\t},\n\t\tnil,\n\t)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "the client among other imports",
+      "pattern": "import, source",
+      "source": "package main\n\nimport (\n\t\"context\"\n\t\"log\"\n\n\t\"github.com/twmb/franz-go/pkg/kadm\"\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tlog.Println(kadm.NewClient(client), context.TODO())\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\t\"log\"\n\n\t\"github.com/twmb/franz-go/pkg/kadm\"\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "log.Println(kadm.NewClient(client), context.TODO())\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a method's client",
+      "pattern": "nesting, source, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\ntype pipeline struct{}\n\nfunc (p pipeline) run() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\ntype pipeline struct{}\n\nfunc (p pipeline) run() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a produce inside the client's own construction",
+      "pattern": "coverage, source",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nvar other, _ = kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"), kgo.WithHooks(func() {\n\t\tother.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n\t}))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"), kgo.WithHooks(func() {\n\t\tother.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n\t}))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nvar other, _ = kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\nfunc main() {",
+        "_ = client\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII before a stage",
+      "pattern": "ranges",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t// la cadène d'entrée\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t// la cadène d'entrée",
+        "_ = client\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII on the stage's line",
+      "pattern": "ranges",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\")) // entrée\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "// entrée\n\t_ = client\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "non-ASCII inside a stage",
+      "pattern": "ranges, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\", Value: []byte(\"cadène\")}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(context.TODO(), &kgo.Record{Topic: \"out\", Value: []byte(\"cadène\")}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "an emoji before and inside a stage",
+      "pattern": "ranges, destination",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t// 🚚\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\", Value: []byte(\"🚚\")}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        },
+        {
+          "type": "kafkaDestination",
+          "topic": "out",
+          "text": "client.Produce(context.TODO(), &kgo.Record{Topic: \"out\", Value: []byte(\"🚚\")}, nil)"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t// 🚚",
+        "}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "CRLF line endings",
+      "pattern": "ranges",
+      "source": "package main\r\n\r\nimport (\r\n\t\"context\"\r\n\r\n\t\"github.com/twmb/franz-go/pkg/kgo\"\r\n)\r\n\r\nfunc main() {\r\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\r\n\t_ = client\r\n}\r\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\r\n\r\nimport (\r\n\t\"context\"\r\n\r\n\t\"github.com/twmb/franz-go/pkg/kgo\"\r\n)\r\n\r\nfunc main() {",
+        "_ = client\r\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "a form feed outside a comment",
+      "pattern": "unparseable",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t\f\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "unparseable",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["illegal character U+000C (line 10)"]
+    },
+    {
+      "name": "tabs and blank lines",
+      "pattern": "ranges",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "_ = client\n}"
+      ],
+      "warnings": []
+    },
+    {
+      "name": "no client",
+      "pattern": "no stage",
+      "source": "package main\n\nimport \"fmt\"\n\nfunc main() {\n\tfmt.Println(\"hello\")\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "an empty file",
+      "pattern": "unparseable",
+      "source": "",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [],
+      "warnings": ["expected 'package', found 'EOF' (line 1)"]
+    },
+    {
+      "name": "a whitespace-only file",
+      "pattern": "unparseable",
+      "source": "\n\t\n",
+      "status": "unparseable",
+      "stages": [],
+      "regions": [],
+      "warnings": ["expected 'package', found 'EOF' (line 2)"]
+    },
+    {
+      "name": "a syntax error",
+      "pattern": "unparseable",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\")\n}\n",
+      "status": "unparseable",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["missing ',' before newline in argument list (line 10)"]
+    },
+    {
+      "name": "a file with no package clause",
+      "pattern": "unparseable",
+      "source": "import \"github.com/twmb/franz-go/pkg/kgo\"\n",
+      "status": "unparseable",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["expected 'package', found 'import' (line 1)"]
+    },
+    {
+      "name": "a blank import of the client",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t_ \"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t_ = context.TODO()\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a dot import of the client",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t. \"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := NewClient(ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "the client imported twice",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n\tfranz \"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &franz.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a topic held in a variable",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\ttopic := \"in\"\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(topic))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a concatenated topic",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\" + \"put\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "two topics in one ConsumeTopics",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\", \"other\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "two ConsumeTopics options",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"), kgo.ConsumeTopics(\"other\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a topic pattern",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in.*\"), kgo.ConsumeRegex())\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "options in a slice",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\toptions := []kgo.Opt{kgo.ConsumeTopics(\"in\")}\n\tclient, _ := kgo.NewClient(options...)\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "an empty topic",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a client reassigned",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, err := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\tclient, err = kgo.NewClient(kgo.ConsumeTopics(\"other\"))\n\t_ = err\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a client declared in a var group",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nvar (\n\tclient, err = kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n)\n\nfunc main() {\n\t_ = err\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a produce on a client from another function",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc consume() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\t_ = client\n}\n\nfunc produce() {\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a produce on a field",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\ntype pipeline struct {\n\tclient *kgo.Client\n}\n\nfunc (p pipeline) run() {\n\tp.client.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a record held in a variable",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\trecord := &kgo.Record{Topic: \"out\"}\n\tclient.Produce(context.TODO(), record, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a positional record literal",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\tclient.Produce(context.TODO(), &kgo.Record{\"out\", nil, nil}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "two records in one produce",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\tclient.ProduceSync(context.TODO(), &kgo.Record{Topic: \"out\"}, &kgo.Record{Topic: \"other\"})\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a produce that is not its own statement",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\tif err := client.ProduceSync(context.TODO(), &kgo.Record{Topic: \"out\"}).FirstErr(); err != nil {\n\t\tpanic(err)\n\t}\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a topic held in a record field variable",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\ttopic := \"out\"\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: topic}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "the package name shadowed",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tkgo := \"not the package\"\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a client shadowed where it is used",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nvar client, _ = kgo.NewClient(kgo.SeedBrokers(\"localhost:9092\"))\n\nfunc send(client *kgo.Record) {\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a produce on something that is not a client",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\twriter := newWriter()\n\twriter.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "a client from a call that is not NewClient",
+      "pattern": "near miss",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewTxnClient(kgo.ConsumeTopics(\"in\"))\n\tclient.Produce(context.TODO(), &kgo.Record{Topic: \"out\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": ["No franz-go consumer or producer was recognized."]
+    },
+    {
+      "name": "sarama",
+      "pattern": "unsupported client",
+      "source": "package main\n\nimport \"github.com/IBM/sarama\"\n\nfunc main() {\n\tconsumer, _ := sarama.NewConsumer([]string{\"localhost:9092\"}, nil)\n\tconsumer.ConsumePartition(\"orders\", 0, sarama.OffsetNewest)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "This file uses sarama (github.com/IBM/sarama), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "Shopify's sarama",
+      "pattern": "unsupported client",
+      "source": "package main\n\nimport \"github.com/Shopify/sarama\"\n\nfunc main() {\n\t_, _ = sarama.NewConsumer([]string{\"localhost:9092\"}, nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "This file uses sarama (github.com/Shopify/sarama), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "confluent-kafka-go",
+      "pattern": "unsupported client",
+      "source": "package main\n\nimport \"github.com/confluentinc/confluent-kafka-go/v2/kafka\"\n\nfunc main() {\n\tconsumer, _ := kafka.NewConsumer(&kafka.ConfigMap{})\n\tconsumer.Subscribe(\"orders\", nil)\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "This file uses confluent-kafka-go (github.com/confluentinc/confluent-kafka-go/v2/kafka), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "segmentio's kafka-go",
+      "pattern": "unsupported client",
+      "source": "package main\n\nimport \"github.com/segmentio/kafka-go\"\n\nfunc main() {\n\treader := kafka.NewReader(kafka.ReaderConfig{Topic: \"orders\"})\n\t_ = reader\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "This file uses kafka-go (github.com/segmentio/kafka-go), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "goka",
+      "pattern": "unsupported client",
+      "source": "package main\n\nimport \"github.com/lovoo/goka\"\n\nfunc main() {\n\t_ = goka.DefineGroup(\"g\")\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "This file uses goka (github.com/lovoo/goka), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "an unsupported client beside franz-go",
+      "pattern": "unsupported client, source",
+      "source": "package main\n\nimport (\n\t\"github.com/IBM/sarama\"\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_, _ = client, sarama.V3_6_0_0\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"github.com/IBM/sarama\"\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {",
+        "_, _ = client, sarama.V3_6_0_0\n}"
+      ],
+      "warnings": [
+        "This file uses sarama (github.com/IBM/sarama), which the Go parser does not recognize. It recognizes franz-go (github.com/twmb/franz-go/pkg/kgo)."
+      ]
+    },
+    {
+      "name": "a build-tag-excluded file",
+      "pattern": "build constraint",
+      "source": "//go:build ignore\n\npackage main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "A build constraint (//go:build ignore) may exclude this file, so it was not read as active code."
+      ]
+    },
+    {
+      "name": "an old-style build tag",
+      "pattern": "build constraint",
+      "source": "// +build linux\n\npackage main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "A build constraint (// +build linux) may exclude this file, so it was not read as active code."
+      ]
+    },
+    {
+      "name": "a build constraint after a doc comment",
+      "pattern": "build constraint",
+      "source": "// Package main reads orders.\n//\n//go:build linux\n\npackage main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [],
+      "wholeFileRegion": true,
+      "warnings": [
+        "A build constraint (//go:build linux) may exclude this file, so it was not read as active code."
+      ]
+    },
+    {
+      "name": "a go:build line below the package clause",
+      "pattern": "build constraint, source",
+      "source": "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t//go:build ignore\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))\n\t_ = client\n}\n",
+      "status": "parsed",
+      "stages": [
+        {
+          "type": "kafkaSource",
+          "topic": "in",
+          "text": "client, _ := kgo.NewClient(kgo.ConsumeTopics(\"in\"))"
+        }
+      ],
+      "regions": [
+        "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n\nfunc main() {\n\t//go:build ignore",
+        "_ = client\n}"
+      ],
+      "warnings": []
+    }
+  ]
+}
