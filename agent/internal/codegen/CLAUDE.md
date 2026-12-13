@@ -67,7 +67,11 @@ model; nothing in the running agent calls it yet (the first caller is deploy,
   delete through the pinned directories, so a file changed since it was
   shown, or a verb that no longer applies to it, is re-reported with
   `ReasonStaleChoice` and not acted on, while the sound choices still apply;
-  a not-regular file can be neither discarded nor deleted. A choice naming
+  a file deleted before its discard's second look is `notWritten` with
+  `ReasonStaleChoice` (its previous manifest entry, if any, is carried), and
+  an orphan deleted before its delete's second look is dropped and not
+  reported, like one already gone when examined; a not-regular file can be
+  neither discarded nor deleted. A choice naming
   a path neither emitted nor in the manifest (the user's own file under
   `generated/` included), a malformed or duplicated choice, refuses the
   whole operation (`ProblemInvalidChoice`, offending paths `refused`)
