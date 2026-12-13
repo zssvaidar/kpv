@@ -21,13 +21,13 @@ package channel
 import (
 	"fmt"
 	"go/ast"
-	"go/parser"
 	"go/printer"
 	"go/token"
-	"os"
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // The one function allowed to write a frame, and the methods that write one.
@@ -46,25 +46,11 @@ var writing = map[string]string{
 func TestTheWriteLoopIsTheOnlyThingThatWritesToASocket(t *testing.T) {
 	t.Parallel()
 
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read this package's directory: %v", err)
-	}
-	fileSet := token.NewFileSet()
+	fileSet, files := sourcetest.Files(t, ".")
 	found := 0
-	parsed := 0
+	parsed := len(files)
 
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, parseErr := parser.ParseFile(fileSet, name, nil, parser.ParseComments)
-		if parseErr != nil {
-			t.Fatalf("parse %s: %v", name, parseErr)
-		}
-		parsed++
-
+	for name, file := range files {
 		functions := map[*ast.FuncDecl]bool{}
 		for _, declaration := range file.Decls {
 			if function, ok := declaration.(*ast.FuncDecl); ok {

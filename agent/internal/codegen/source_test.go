@@ -5,54 +5,18 @@
 package codegen
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
 
-// imports is every import of the non-test Go files in directory.
-func imports(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]bool{}
-	parsed := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parsed++
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	if parsed == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return out
-}
-
 func TestThisPackageImportsOnlyProjectfsAndPipelineFromTheAgent(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{module + "/internal/projectfs": true, module + "/internal/pipeline": true}
-	found := imports(t, ".")
+	found := sourcetest.Imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) && !allowed[path] {
 			t.Errorf("internal/codegen imports %s", path)
@@ -76,7 +40,7 @@ func TestThisPackageImportsOnlyProjectfsAndPipelineFromTheAgent(t *testing.T) {
 func TestTheHTTPAPIAndTheChannelDoNotImportThisPackage(t *testing.T) {
 	t.Parallel()
 	for _, directory := range []string{"../httpapi", "../channel", "../projectfs", "../pipeline"} {
-		if imports(t, directory)[module+"/internal/codegen"] {
+		if sourcetest.Imports(t, directory)[module+"/internal/codegen"] {
 			t.Errorf("%s imports internal/codegen", directory)
 		}
 	}

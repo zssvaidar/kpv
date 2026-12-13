@@ -9,31 +9,15 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func parseThisPackage(t *testing.T) map[string]*ast.File {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read this package's directory: %v", err)
-	}
-	set := token.NewFileSet()
-	files := map[string]*ast.File{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		parsed, err := parser.ParseFile(set, name, nil, 0)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		files[name] = parsed
-	}
+	_, files := sourcetest.Files(t, ".")
 	for _, expected := range []string{"process.go", "programs.go", "fortest.go", "group_unix.go", "group_other.go"} {
 		if files[expected] == nil {
 			t.Fatalf("%s was not parsed, so this test is looking at the wrong thing (%d files)", expected, len(files))
@@ -48,8 +32,7 @@ func parseThisPackage(t *testing.T) map[string]*ast.File {
 func TestThisPackageImportsNoOtherAgentPackage(t *testing.T) {
 	t.Parallel()
 	for name, file := range parseThisPackage(t) {
-		for _, spec := range file.Imports {
-			path, _ := strconv.Unquote(spec.Path.Value)
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			if strings.HasPrefix(path, "github.com/zssvaidar/kpv/") {
 				t.Errorf("%s imports %s; internal/process imports no other agent package", name, path)
 			}

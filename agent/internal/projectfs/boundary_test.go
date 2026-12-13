@@ -1473,10 +1473,14 @@ var plantOnce = sync.OnceValue(func() int { return 1 })`, "instantiates"},
 	}
 }
 
-// Every filesystem call in the module is in the one package allowed to make
-// one. This is what "all later filesystem code routes through this
-// package rather than calling os directly" means in a form that fails when it
-// stops being true.
+// Every production filesystem call in the module is in the one package
+// allowed to make one. This is what "all later filesystem code routes through
+// this package rather than calling os directly" means in a form that fails
+// when it stops being true. The one exception is internal/sourcetest, a
+// test-only package the source tests read directories through: the go
+// command will not let one package's tests import a package that has only
+// _test.go files, so it cannot live in test files, and its own test holds
+// that only _test.go files import it.
 func TestTheFilesystemIsOnlyReachedFromThePackagesAllowedToReachIt(t *testing.T) {
 	t.Parallel()
 
@@ -1497,7 +1501,8 @@ func TestTheFilesystemIsOnlyReachedFromThePackagesAllowedToReachIt(t *testing.T)
 		filesystemCalls[name] = true
 	}
 	allowed := map[string]string{
-		"internal/projectfs": "is the package every filesystem call is supposed to go through",
+		"internal/projectfs":  "is the package every filesystem call is supposed to go through",
+		"internal/sourcetest": "reads directories for the source tests; its source_test.go holds that only _test.go files import it, so nothing production reaches a file through it",
 	}
 
 	files := parseModule(t)

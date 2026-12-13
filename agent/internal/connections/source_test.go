@@ -6,55 +6,13 @@ package connections
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
-
-func sourceFiles(t *testing.T, directory string) map[string]*ast.File {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]*ast.File{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out[name] = file
-	}
-	if len(out) == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return out
-}
-
-func imports(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	out := map[string]bool{}
-	for _, file := range sourceFiles(t, directory) {
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	return out
-}
 
 func TestThisPackageImportsOnlyProjectfsSecretsAndCatalogFromTheAgent(t *testing.T) {
 	t.Parallel()
@@ -63,7 +21,7 @@ func TestThisPackageImportsOnlyProjectfsSecretsAndCatalogFromTheAgent(t *testing
 	}
 	// The schema validator and its message printer, as internal/pipeline uses.
 	external := []string{"github.com/santhosh-tekuri/jsonschema/v6", "golang.org/x/text/"}
-	found := imports(t, ".")
+	found := sourcetest.Imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) {
 			if !allowed[path] {
@@ -94,7 +52,7 @@ func TestThisPackageImportsOnlyProjectfsSecretsAndCatalogFromTheAgent(t *testing
 func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	t.Parallel()
 	for _, directory := range []string{"../projectfs", "../pipeline", "../catalog", "../codegen", "../secrets", "../channel"} {
-		if imports(t, directory)[module+"/internal/connections"] {
+		if sourcetest.Imports(t, directory)[module+"/internal/connections"] {
 			t.Errorf("%s imports internal/connections", directory)
 		}
 	}
@@ -104,7 +62,8 @@ func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 func TestOnlyTheStoreFileWriteRevealsACredential(t *testing.T) {
 	t.Parallel()
 	callers := map[string]int{}
-	for _, file := range sourceFiles(t, ".") {
+	_, files := sourcetest.Files(t, ".")
+	for _, file := range files {
 		for _, decl := range file.Decls {
 			function, ok := decl.(*ast.FuncDecl)
 			if !ok || function.Body == nil {

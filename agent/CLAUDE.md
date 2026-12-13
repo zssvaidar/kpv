@@ -117,11 +117,18 @@ These rules are tests that read the non-test source, so breaking one fails
   agent, nor `os` or `path/filepath`, and `internal/httpapi` and
   `internal/channel` do not import it (`internal/prereq/source_test.go`): no
   route serves its report until #111
+- `internal/sourcetest` is test-only: it holds the directory and file readers
+  the `source_test.go` files above share (`Imports`, `Files`,
+  `FilesIncludingTests`, `File`, `ImportPaths`), and only `_test.go` files
+  import it (`internal/sourcetest/source_test.go`), so no package's allowed
+  list above names it and no production file reaches a file through it;
+  `internal/projectfs`'s boundary test allows it the directory reads alone.
+  Its `CLAUDE.md` says why it cannot live in `_test.go` files
 
 Module-wide, in `internal/projectfs/boundary_test.go`:
 
 - no filesystem call (`os.Open`, `os.Stat`, `filepath.Abs`, ...) outside
-  `internal/projectfs`
+  `internal/projectfs`, the test-only `internal/sourcetest` excepted
 - one package may start a process, `internal/process` (#37), and only a
   program from its fixed table (`internal/process/programs.go`), with no
   shell and nothing taken from a request but stdin bytes. Every other package
