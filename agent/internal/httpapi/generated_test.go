@@ -26,15 +26,18 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
+	imagepkg "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	pythonpkg "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // generatedTree is a scratch home with one authorized root, code/, served
 // by a server whose generated service previews and resolves through the
-// Python generator pair and the compose always-on factory cmd/agent wires.
+// Python generator pair beside the always-on factory cmd/agent wires:
+// compose for the location, then image.
 type generatedTree struct {
 	home, root string
 	roots      *projectfs.Roots
@@ -75,7 +78,7 @@ func newGeneratedTree(t *testing.T) *generatedTree {
 	store, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: pythonpkg.New()},
 	}, func(location catalog.Location) []codegen.Generator {
-		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory)}
+		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory), imagepkg.New()}
 	}, discardLogger())
 	if err != nil {
 		t.Fatal(err)
@@ -199,45 +202,6 @@ func (tree *generatedTree) plantGenerated(t *testing.T) map[string]string {
 		{Path: "runtime.py", SHA256: shaOf(outputs["runtime.py"])},
 	})
 	return outputs
-}
-
-// snapshotUnder is every entry under dir (skipping skip when given) by its
-// description: type, content or link target, byte for byte.
-func snapshotUnder(t *testing.T, dir, skip string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if path == skip {
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		description := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			description += " -> " + target
-		case info.Mode().IsRegular():
-			description += " " + readText(t, path)
-		}
-		out[path] = description
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 func sameTreeText(t *testing.T, what string, before, after map[string]string) {
@@ -400,9 +364,10 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	t.Parallel()
 	tree := newGeneratedTree(t)
 	outputs := tree.plantGenerated(t)
-	generatedDir := filepath.Join(tree.pipeDir("orders"), "generated")
-	outsideBefore := snapshotUnder(t, tree.root, generatedDir)
-	wholeTreeBefore := snapshotUnder(t, tree.root, "")
+	// generatedRel is orders/generated relative to the root, the skip sourcetest.Snapshot takes.
+	generatedRel := filepath.Join("orders", "generated")
+	outsideBefore := sourcetest.Snapshot(t, tree.root, generatedRel)
+	wholeTreeBefore := sourcetest.Snapshot(t, tree.root)
 
 	preview := previewAnswer(t, tree.preview(t, "orders"))
 	if preview.Root != tree.root || preview.Directory == nil || *preview.Directory != "orders" {
@@ -412,7 +377,7 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 		t.Fatalf("pipelineSha256 is %s, want the test's own hash of pipeline.yaml %s",
 			preview.PipelineSha256, shaOf(minimalPipeline))
 	}
-	sameTreeText(t, "the whole tree after a preview", wholeTreeBefore, snapshotUnder(t, tree.root, ""))
+	sameTreeText(t, "the whole tree after a preview", wholeTreeBefore, sourcetest.Snapshot(t, tree.root))
 
 	wantOrder := []string{"__init__.py", "__main__.py", "kafka_adapter.py", "old.py", "pipeline.py"}
 	if len(preview.Files) != len(wantOrder) {
@@ -461,13 +426,15 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 		t.Fatalf("the report's problem is %+v, want conflicts for the two not-regular files left", report.Problem)
 	}
 	for path, want := range map[string]GeneratedStatus{
-		"__init__.py":      GeneratedStatusDiscarded,
-		"__main__.py":      GeneratedStatusNotRegularFile,
-		"kafka_adapter.py": GeneratedStatusNotRegularFile,
-		"old.py":           GeneratedStatusDeleted,
-		"pipeline.py":      GeneratedStatusDiscarded,
-		"requirements.txt": GeneratedStatusUnchanged,
-		"runtime.py":       GeneratedStatusRegenerated,
+		"Dockerfile":              GeneratedStatusWritten,
+		"Dockerfile.dockerignore": GeneratedStatusWritten,
+		"__init__.py":             GeneratedStatusDiscarded,
+		"__main__.py":             GeneratedStatusNotRegularFile,
+		"kafka_adapter.py":        GeneratedStatusNotRegularFile,
+		"old.py":                  GeneratedStatusDeleted,
+		"pipeline.py":             GeneratedStatusDiscarded,
+		"requirements.txt":        GeneratedStatusUnchanged,
+		"runtime.py":              GeneratedStatusRegenerated,
 	} {
 		if got := reportByPath(t, report, path); got.Status != want {
 			t.Errorf("%s is %s in %+v, want %s", path, got.Status, report.Files, want)
@@ -511,7 +478,22 @@ func TestGeneratedPreviewAndResolveEndToEnd(t *testing.T) {
 	if _, listed := byPath["kafka_adapter.py"]; listed {
 		t.Errorf("the manifest lists the directory: %+v", manifest.Files)
 	}
-	sameTreeText(t, "everything outside generated/", outsideBefore, snapshotUnder(t, tree.root, generatedDir))
+	// The image generator cmd/agent wires beside compose wrote its two
+	// files through the route: the manifest hashes are its real output's.
+	opened, err := tree.catalog.Open(catalog.Location{Root: tree.root, Directory: "orders"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	imageFiles, err := imagepkg.New().Generate(opened.Pipeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range imageFiles {
+		if byPath[file.Path] != shaOf(string(file.Content)) {
+			t.Errorf("the manifest's %s hash is %s, want the image generator's %s", file.Path, byPath[file.Path], shaOf(string(file.Content)))
+		}
+	}
+	sameTreeText(t, "everything outside generated/", outsideBefore, sourcetest.Snapshot(t, tree.root, generatedRel))
 
 	// The plain regenerate: empty choices with the current hash still
 	// runs, and the two not-regular files are reported again untouched.
@@ -624,13 +606,13 @@ func TestGeneratedUnknownAndDuplicateChoicesRefuseTheWholeResolve(t *testing.T) 
 		t.Helper()
 		tree := newGeneratedTree(t)
 		tree.plantGenerated(t)
-		before := snapshotUnder(t, tree.root, "")
+		before := sourcetest.Snapshot(t, tree.root)
 		preview := previewAnswer(t, tree.preview(t, "orders"))
 		report := reportAnswer(t, tree.resolve(t, tree.resolveBody(t, "orders", string(preview.PipelineSha256), pick(preview))))
 		if report.Problem == nil || report.Problem.Kind != GeneratedProblemKindInvalidChoice {
 			t.Fatalf("the report's problem is %+v, want invalidChoice", report.Problem)
 		}
-		sameTreeText(t, "the tree after a refused choice set", before, snapshotUnder(t, tree.root, ""))
+		sameTreeText(t, "the tree after a refused choice set", before, sourcetest.Snapshot(t, tree.root))
 	}
 	zeros := strings.Repeat("0", 64)
 	t.Run("an unknown path", func(t *testing.T) {
@@ -656,12 +638,12 @@ func TestGeneratedPipelineHashMismatchWritesNothing(t *testing.T) {
 	if err := os.WriteFile(tree.pipelinePath("orders"), []byte(minimalPipeline+"\n# a comment\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshotUnder(t, tree.root, "")
+	before := sourcetest.Snapshot(t, tree.root)
 	answer := tree.resolve(t, tree.resolveBody(t, "orders", string(preview.PipelineSha256), []any{
 		choice("pipeline.py", "discard", string(*previewByPath(t, preview, "pipeline.py").ExpectedSha256)),
 	}))
 	generatedFailureOf(t, answer, GeneratedErrorKindChanged)
-	sameTreeText(t, "the tree after a changed pipelineSha256", before, snapshotUnder(t, tree.root, ""))
+	sameTreeText(t, "the tree after a changed pipelineSha256", before, sourcetest.Snapshot(t, tree.root))
 }
 
 func TestGeneratedUnavailableLanguageAnswersOnBothRoutes(t *testing.T) {

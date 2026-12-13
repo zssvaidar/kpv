@@ -24,6 +24,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const (
@@ -34,7 +35,7 @@ const (
 type connectionsTree struct {
 	home, root, storeFile string
 	server                *testServer
-	storeLogs             *safeBuffer
+	storeLogs             *sourcetest.LockedBuffer
 }
 
 func newConnectionsTree(t *testing.T) *connectionsTree {
@@ -73,7 +74,7 @@ func newConnectionsTree(t *testing.T) *connectionsTree {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.storeLogs = &safeBuffer{}
+	tree.storeLogs = &sourcetest.LockedBuffer{}
 	store := connections.Open(private, pipelines, slog.New(slog.NewTextHandler(tree.storeLogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	tree.server = startServer(t, Options{Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store})
 	return tree

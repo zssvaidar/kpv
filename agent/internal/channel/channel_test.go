@@ -11,18 +11,17 @@
 package channel
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // patience is the ceiling on anything a test waits for. It is long because it
@@ -34,25 +33,6 @@ const patience = 15 * time.Second
 // the timeout it is about happens immediately rather than after the real one.
 const brief = 20 * time.Millisecond
 
-// safeBuffer is a log sink several goroutines write to, because a connection
-// logs from its own.
-type safeBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *safeBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *safeBuffer) String() string {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.String()
-}
-
 // testChannel is a hub serving on a real loopback socket, with its log
 // captured.
 //
@@ -63,12 +43,12 @@ func (b *safeBuffer) String() string {
 type testChannel struct {
 	*Hub
 	url  string
-	logs *safeBuffer
+	logs *sourcetest.LockedBuffer
 }
 
 func startChannel(t *testing.T, options Options) *testChannel {
 	t.Helper()
-	logs := &safeBuffer{}
+	logs := &sourcetest.LockedBuffer{}
 	options.Logger = slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	hub := New(options)
 

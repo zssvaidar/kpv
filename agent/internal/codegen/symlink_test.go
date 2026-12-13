@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func symlink(t *testing.T, target, link string) {
@@ -56,7 +57,7 @@ func TestNothingIsWrittenThroughALinkedDirectoryUnderGenerated(t *testing.T) {
 			runOK(t, p, model("orders"), fake)
 			symlink(t, target, p.generated("pkg", "inner"))
 			before := p.whole(t)
-			beforeOutside := snapshot(t, outside)
+			beforeOutside := sourcetest.Snapshot(t, outside)
 
 			report, err := Run(context.Background(), p.dir, model("orders"), fake, emitting(map[string]string{"pkg/inner/handler.go": "overwritten", "pkg/ok.go": "ok"}))
 
@@ -68,7 +69,7 @@ func TestNothingIsWrittenThroughALinkedDirectoryUnderGenerated(t *testing.T) {
 				t.Fatalf("blocked %+v", blocked)
 			}
 			sameSnapshot(t, "the whole tree", before, p.whole(t))
-			sameSnapshot(t, "the directory outside the root", beforeOutside, snapshot(t, outside))
+			sameSnapshot(t, "the directory outside the root", beforeOutside, sourcetest.Snapshot(t, outside))
 		})
 	}
 }
@@ -163,7 +164,7 @@ func TestAPipelineDirectoryWithALinkOnItsPathIsTheGuardsChanged(t *testing.T) {
 		}
 		symlink(t, outside, p.pipe)
 		before := p.whole(t)
-		beforeOutside := snapshot(t, outside)
+		beforeOutside := sourcetest.Snapshot(t, outside)
 
 		report, err := Run(context.Background(), p.dir, model("payments"), fake)
 
@@ -172,7 +173,7 @@ func TestAPipelineDirectoryWithALinkOnItsPathIsTheGuardsChanged(t *testing.T) {
 			t.Fatalf("problem %+v, err %v", problem, err)
 		}
 		sameSnapshot(t, "the whole tree", before, p.whole(t))
-		sameSnapshot(t, "the directory outside the root", beforeOutside, snapshot(t, outside))
+		sameSnapshot(t, "the directory outside the root", beforeOutside, sourcetest.Snapshot(t, outside))
 		if _, err := Inspect(context.Background(), p.dir); projectfs.KindOf(err) != projectfs.KindChanged {
 			t.Fatalf("inspect: %v", err)
 		}

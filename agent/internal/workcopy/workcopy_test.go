@@ -11,18 +11,19 @@ import (
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func TestAWorkingCopyHoldsOnlyTheStagedFilesOutsideTheProject(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	root, location := w.pipeline()
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	revision := w.stage(location, Change{Path: "src/main.py", Text: []byte("print('staged')\n")})
 	if !revisionPattern.MatchString(revision) {
 		t.Fatalf("revision %q", revision)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	files := w.treeFiles()
 	if len(files) != 1 || !strings.HasPrefix(files[0], copyPrefix) {
 		t.Fatalf("the store holds %v", files)
@@ -64,7 +65,7 @@ func TestStagedPathsAndBytesKeepTheSourceRules(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	root, location := w.pipeline()
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	refusals := map[ErrorKind][]Change{
 		KindInvalid: {
 			{Path: "../x", Text: []byte("x")}, {Path: "src/../x", Text: []byte("x")}, {Path: ".env", Text: []byte("x")},
@@ -101,7 +102,7 @@ func TestStagedPathsAndBytesKeepTheSourceRules(t *testing.T) {
 	if review := w.review(location); len(review.Files) != 1 {
 		t.Fatalf("after tooMany: %+v", review.Files)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }
 
 func TestAChangeIsBasedOnTheFileItWasFirstStagedFromAndCanBeUnstaged(t *testing.T) {
@@ -187,7 +188,7 @@ func TestWithNoConfigDirectoryEverythingIsUnavailableAndNothingIsWritten(t *test
 	}
 	write(t, filepath.Join(root, "app", "pipeline.yaml"), "id: app\n")
 	location := catalog.Location{Root: root, Directory: "app"}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.store.Stage(location, Change{Path: "a", Text: []byte("x")})
 	_ = kindIs(t, err, KindUnavailable)
 	_, err = w.store.Review(location)
@@ -201,7 +202,7 @@ func TestWithNoConfigDirectoryEverythingIsUnavailableAndNothingIsWritten(t *test
 	_, err = w.store.Discard(location, strings.Repeat("0", 32))
 	_ = kindIs(t, err, KindUnavailable)
 	_ = kindIs(t, w.store.RemoveSnapshot(location, "20260101T000000Z-00000000"), KindUnavailable)
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	if _, err := os.Stat(w.config); !os.IsNotExist(err) {
 		t.Fatalf("something was written to the config directory: %v", err)
 	}
@@ -284,7 +285,7 @@ func TestATamperedEntryIsRefusedWhenItIsReadAndNeverFollowed(t *testing.T) {
 			}
 			outside := filepath.Join(w.home, "outside.txt")
 			write(t, outside, "outside\n")
-			before := snapshot(t, w.home)
+			before := sourcetest.Snapshot(t, w.home)
 			delete(before, filepath.Join(".config", "kpv", TreeName, copyName(location)))
 			_, err = w.store.Apply(location, revision)
 			_ = kindIs(t, err, KindChanged)
@@ -292,7 +293,7 @@ func TestATamperedEntryIsRefusedWhenItIsReadAndNeverFollowed(t *testing.T) {
 			if !review.Unreadable || len(review.Files) != 0 {
 				t.Fatalf("review %+v", review)
 			}
-			after := snapshot(t, w.home)
+			after := sourcetest.Snapshot(t, w.home)
 			for rel := range after {
 				if strings.Contains(rel, ".corrupt-") || strings.Contains(rel, lostPrefix) {
 					delete(after, rel)
@@ -323,7 +324,7 @@ func TestAWorkingCopyWhosePipelineIsGoneIsListedAndCanBeDiscardedButNotApplied(t
 	if entry.Root != root || entry.Directory != "app" || entry.Available || entry.Reason != KindNotFound || entry.Files != 1 || entry.Revision != revision {
 		t.Fatalf("an orphaned working copy: %+v", entry)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err = w.store.Apply(location, revision)
 	_ = kindIs(t, err, KindNotFound)
 	if _, err := w.roots.Revoke(root); err != nil {
@@ -340,7 +341,7 @@ func TestAWorkingCopyWhosePipelineIsGoneIsListedAndCanBeDiscardedButNotApplied(t
 	if list, _ := w.store.List(); len(list.Copies) != 0 {
 		t.Fatalf("after discard: %+v", list)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }
 
 func TestApplyWithAnOlderRevisionWritesNothingAndAnswersChanged(t *testing.T) {
@@ -349,10 +350,10 @@ func TestApplyWithAnOlderRevisionWritesNothingAndAnswersChanged(t *testing.T) {
 	root, location := w.pipeline()
 	drawn := w.stage(location, Change{Path: "src/main.py", Text: []byte("x")})
 	w.stage(location, Change{Path: "src/other.py", Text: []byte("y")})
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.store.Apply(location, drawn)
 	_ = kindIs(t, err, KindChanged)
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	// Discarded and staged again, an old revision is still not the new one.
 	current := w.review(location).Revision
 	if _, err := w.store.Discard(location, drawn); KindOf(err) != KindChanged {
@@ -364,14 +365,14 @@ func TestApplyWithAnOlderRevisionWritesNothingAndAnswersChanged(t *testing.T) {
 	w.stage(location, Change{Path: "src/main.py", Text: []byte("x")})
 	_, err = w.store.Apply(location, current)
 	_ = kindIs(t, err, KindChanged)
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }
 
 func TestDiscardRemovesTheWorkingCopyAndLeavesTheRootByteForByte(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	root, location := w.pipeline()
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	revision := w.stage(location,
 		Change{Path: "src/main.py", Text: []byte("x")},
 		Change{Path: "pipeline.yaml", Text: []byte("id: app\nname: x\n")},
@@ -381,7 +382,7 @@ func TestDiscardRemovesTheWorkingCopyAndLeavesTheRootByteForByte(t *testing.T) {
 	if err != nil || count != 3 {
 		t.Fatalf("Discard = %d, %v", count, err)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	if review := w.review(location); len(review.Files) != 0 || review.Revision != "" {
 		t.Fatalf("after discard: %+v", review)
 	}
@@ -402,13 +403,13 @@ func TestADirectSaveOfAStagedFileIsAllowedAndShowsAsDriftAtApply(t *testing.T) {
 	if _, err := w.catalog.WriteSource(catalog.SourceWrite{Location: location, Path: "src/main.py", Text: "typed\n", ExpectedSHA256: read.SHA256}); err != nil {
 		t.Fatalf("a direct save of a staged file: %v", err)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err = w.store.Apply(location, revision)
 	fault := kindIs(t, err, KindDrift)
 	if len(fault.Drift) != 1 || fault.Drift[0] != (Drift{Path: "src/main.py", Now: Changed}) {
 		t.Fatalf("drift %+v", fault.Drift)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 	if got, _ := os.ReadFile(filepath.Join(root, "app", "src", "main.py")); string(got) != "typed\n" {
 		t.Fatalf("the saved file was overwritten: %q", got)
 	}
@@ -444,11 +445,11 @@ func TestAStoreDirectoryThatIsALinkIntoAProjectIsNeverWrittenThrough(t *testing.
 	if err := os.Symlink(filepath.Join(root, "app"), filepath.Join(w.config, TreeName)); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	_, err := w.store.Stage(location, Change{Path: "src/main.py", Text: []byte("x")})
 	_ = kindIs(t, err, KindIO)
 	if _, err := w.store.List(); KindOf(err) != KindIO {
 		t.Fatalf("List through the link = %v", err)
 	}
-	sameTree(t, before, snapshot(t, root))
+	sameTree(t, before, sourcetest.Snapshot(t, root))
 }

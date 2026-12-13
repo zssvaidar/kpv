@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func skipIfRoot(t *testing.T) {
@@ -35,14 +36,14 @@ func TestALinkAtEitherNameIsReportedAndNeitherReadWrittenThroughNorReplaced(t *t
 				if err := os.Symlink(link, p.path(file)); err != nil {
 					t.Fatal(err)
 				}
-				before := snapshot(t, p.pipe)
+				before := sourcetest.Snapshot(t, p.pipe)
 				outsideBefore := read(t, outside)
 				_, err := p.write(t, map[string]string{"K": canary})
 				refusal := refusedWith(t, err, KindLink)
 				if refusal[0].File != file {
 					t.Fatalf("%+v", refusal)
 				}
-				sameSnapshot(t, before, snapshot(t, p.pipe))
+				sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 				if read(t, outside) != outsideBefore {
 					t.Fatal("written through the link")
 				}
@@ -53,7 +54,7 @@ func TestALinkAtEitherNameIsReportedAndNeitherReadWrittenThroughNorReplaced(t *t
 					_, err := p.files.WriteGitignore(context.Background(), p.pipe)
 					refusedWith(t, err, KindLink)
 				}
-				sameSnapshot(t, before, snapshot(t, p.pipe))
+				sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 			})
 		}
 	}
@@ -66,10 +67,10 @@ func TestADirectoryAtEitherNameIsReported(t *testing.T) {
 		if err := os.Mkdir(p.path(file), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		before := snapshot(t, p.pipe)
+		before := sourcetest.Snapshot(t, p.pipe)
 		_, err := p.write(t, map[string]string{"K": canary})
 		refusedWith(t, err, KindNotRegularFile)
-		sameSnapshot(t, before, snapshot(t, p.pipe))
+		sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 	}
 }
 
@@ -82,13 +83,13 @@ func TestAnUnreadableFileIsReportedAndNothingWritten(t *testing.T) {
 		if err := os.Chmod(p.path(file), 0o000); err != nil {
 			t.Fatal(err)
 		}
-		before := snapshot(t, p.pipe)
+		before := sourcetest.Snapshot(t, p.pipe)
 		_, err := p.write(t, map[string]string{"K": canary})
 		refusal := refusedWith(t, err, KindRefused)
 		if refusal[0].Guard != projectfs.KindUnreadable || refusal[0].File != file {
 			t.Fatalf("%+v", refusal)
 		}
-		sameSnapshot(t, before, snapshot(t, p.pipe))
+		sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 	}
 }
 
@@ -102,13 +103,13 @@ func TestAnUnwritableDirectoryStopsTheGitignoreAndSoTheEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(p.pipe, 0o755) })
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	report, err := p.write(t, map[string]string{"K": canary})
 	refusal := refusedWith(t, err, KindRefused)
 	if refusal[0].File != GitignoreFile || report.Gitignore != NotWritten || report.Env != NotWritten {
 		t.Fatalf("%+v %+v", report, refusal)
 	}
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }
 
 func TestARefusedGitignoreMeansNoEnv(t *testing.T) {
@@ -149,12 +150,12 @@ func TestATooLargeEnvIsReportedAndNotRead(t *testing.T) {
 	t.Parallel()
 	p := newProject(t)
 	write(t, p.path(EnvFile), strings.Repeat("A=1234567\n", MaxFileSize/10+1))
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	_, err := p.write(t, map[string]string{"K": canary})
 	refusedWith(t, err, KindTooLarge)
 	_, err = p.files.ReadEnv(p.pipe)
 	refusedWith(t, err, KindTooLarge)
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }
 
 func TestAPipelineDirectoryOutsideTheRootIsTheGuardsForbidden(t *testing.T) {
@@ -235,7 +236,7 @@ func TestAnInterruptedWriteLeavesThePreviousFileAndANarrowTemporaryFile(t *testi
 				}
 				return errors.New("interrupted")
 			}
-			before := snapshot(t, p.pipe, GitignoreFile)
+			before := sourcetest.Snapshot(t, p.pipe, GitignoreFile)
 			report, err := p.write(t, map[string]string{"K": canary})
 			if refusedWith(t, err, KindRefused)[0].Guard != projectfs.KindIO || report.Env != NotWritten {
 				t.Fatalf("%+v %v", report, err)
@@ -243,7 +244,7 @@ func TestAnInterruptedWriteLeavesThePreviousFileAndANarrowTemporaryFile(t *testi
 			if len(seen) != 1 || seen[0] != want {
 				t.Fatalf("temporary file modes %v, want [%v]", seen, want)
 			}
-			sameSnapshot(t, before, snapshot(t, p.pipe, GitignoreFile))
+			sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe, GitignoreFile))
 		})
 	}
 }
@@ -379,9 +380,9 @@ func TestACancelledWaitWritesNothing(t *testing.T) {
 	p := newProject(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	before := snapshot(t, p.pipe)
+	before := sourcetest.Snapshot(t, p.pipe)
 	if _, err := p.files.WriteEnv(ctx, p.pipe, nil, nil); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
-	sameSnapshot(t, before, snapshot(t, p.pipe))
+	sameSnapshot(t, before, sourcetest.Snapshot(t, p.pipe))
 }

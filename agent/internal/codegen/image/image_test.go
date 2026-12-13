@@ -18,6 +18,7 @@ import (
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	rc "github.com/zssvaidar/kpv/agent/internal/runtimecontract"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // One pipeline document per language, through pipeline.Parse below. They
@@ -246,7 +247,7 @@ func TestRunWithUnknownLanguageWritesNothing(t *testing.T) {
 	t.Parallel()
 	document := languageDocuments["python"]
 	p := newProject(t, []byte(document), languageUserFiles["python"])
-	before := snapshot(t, p.root)
+	before := sourcetest.Snapshot(t, p.root)
 	model := parse(t, []byte(document))
 	model.Language = "rust"
 	report, err := p.runGenerators(t, model, New())
@@ -257,7 +258,7 @@ func TestRunWithUnknownLanguageWritesNothing(t *testing.T) {
 	if !errors.As(err, &problem) || problem.Problem.Kind != codegen.ProblemGeneratorFailed || problem.Problem.Generator != "image" {
 		t.Errorf("run: err %v, want generatorFailed from image", err)
 	}
-	sameSnapshot(t, "the whole project", before, snapshot(t, p.root))
+	sameSnapshot(t, "the whole project", before, sourcetest.Snapshot(t, p.root))
 }
 
 // A fake second generator emitting Dockerfile is refused as a duplicate
@@ -266,7 +267,7 @@ func TestDuplicateDockerfileEmitterIsRefusedThroughRun(t *testing.T) {
 	t.Parallel()
 	document := languageDocuments["python"]
 	p := newProject(t, []byte(document), languageUserFiles["python"])
-	before := snapshot(t, p.root)
+	before := sourcetest.Snapshot(t, p.root)
 	fake := codegen.GeneratorFunc("fake-second", func(*pipeline.Pipeline) ([]codegen.File, error) {
 		return []codegen.File{{Path: "Dockerfile", Content: []byte("# mine\n")}}, nil
 	})
@@ -283,7 +284,7 @@ func TestDuplicateDockerfileEmitterIsRefusedThroughRun(t *testing.T) {
 	if !sameProblem {
 		t.Errorf("report holds no duplicate refusal for Dockerfile: %+v (err %v)", report.Files, err)
 	}
-	sameSnapshot(t, "the whole project", before, snapshot(t, p.root))
+	sameSnapshot(t, "the whole project", before, sourcetest.Snapshot(t, p.root))
 }
 
 // --- Text-level proofs, no Docker needed ---

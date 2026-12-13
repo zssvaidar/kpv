@@ -3,7 +3,6 @@ package compose
 import (
 	"context"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
@@ -13,6 +12,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // project is one authorized root in a scratch directory holding a pipeline
@@ -119,56 +119,15 @@ func (p *project) generatorFor() codegen.Generator {
 	return NewFor(p.root, p.directory)
 }
 
-// snapshot is everything under dir, byte for byte, skipping the subtrees
-// named in skip; the same as internal/codegen's helpers_test.go.
-func snapshot(t *testing.T, dir string, skip ...string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		for _, skipped := range skip {
-			if path == skipped {
-				if entry.IsDir() {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		description := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			description += " -> " + target
-		case info.Mode().IsRegular():
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			description += " " + string(data)
-		}
-		out[path] = description
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
-}
-
 // outside is a snapshot of the whole authorized root except this pipeline's
 // generated/.
 func (p *project) outside(t *testing.T) map[string]string {
 	t.Helper()
-	return snapshot(t, p.root, filepath.Join(p.pipe, codegen.GeneratedDir))
+	skip, err := filepath.Rel(p.root, filepath.Join(p.pipe, codegen.GeneratedDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sourcetest.Snapshot(t, p.root, skip)
 }
 
 func sameSnapshot(t *testing.T, what string, before, after map[string]string) {

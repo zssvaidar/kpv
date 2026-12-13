@@ -9,6 +9,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 var three = map[string]string{"a/x.txt": "x1", "b/y.txt": "y1", "c/z.txt": "z1"}
@@ -195,7 +196,7 @@ func TestATemporaryFileLeftByAnInterruptedWriteIsNeverListedAndIsRemoved(t *test
 
 func assertNoTemporaries(t *testing.T, p *project) {
 	t.Helper()
-	for path := range snapshot(t, p.generated()) {
+	for path := range sourcetest.Snapshot(t, p.generated()) {
 		if _, temporary := temporaryBase(path[strings.LastIndexByte(path, '/')+1:]); temporary {
 			t.Fatalf("a temporary file was left: %s", path)
 		}

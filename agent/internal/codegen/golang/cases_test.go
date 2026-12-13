@@ -26,6 +26,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	"github.com/zssvaidar/kpv/agent/internal/codegen/casetest"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func suite(t *testing.T) *casetest.Suite {
@@ -306,7 +307,7 @@ func refusals(t *testing.T, s *casetest.Suite) {
 		t.Run(r.Name, func(t *testing.T) {
 			t.Parallel()
 			p := newProject(t, r.Pipeline, nil)
-			before := snapshot(t, p.root)
+			before := sourcetest.Snapshot(t, p.root)
 			report, err := p.generate(parse(t, r.Pipeline))
 			if err := s.JudgeRefusal(r, err); err != nil {
 				t.Error(err)
@@ -314,7 +315,7 @@ func refusals(t *testing.T, s *casetest.Suite) {
 			if report.Problem == nil || report.Problem.Kind != codegen.ProblemGeneratorFailed {
 				t.Errorf("the report's problem is %+v, want generatorFailed", report.Problem)
 			}
-			sameSnapshot(t, "the project", before, snapshot(t, p.root))
+			sameSnapshot(t, "the project", before, sourcetest.Snapshot(t, p.root))
 		})
 	}
 }

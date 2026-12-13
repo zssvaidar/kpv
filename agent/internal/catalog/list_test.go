@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func TestAPipelineIsADirectoryDirectlyInsideARootHoldingPipelineYAML(t *testing.T) {
@@ -303,9 +304,9 @@ func TestTheListChangesNothingOnDisk(t *testing.T) {
 	write(t, filepath.Join(root, "a", ".pipeline.yaml.tmp-deadbeef"), "partial")
 	write(t, filepath.Join(root, "b", ".pipeline.yaml.tmp-cafe"), valid("b"))
 	write(t, filepath.Join(root, "c", FileName), "id: [")
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	list := w.catalog.List()
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("the list changed the disk\nbefore %v\nafter  %v", before, after)
 	}
 	if want := []string{"a", "c"}; !reflect.DeepEqual(directories(listed(t, list, root)), want) {

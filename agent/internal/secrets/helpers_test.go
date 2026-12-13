@@ -1,7 +1,6 @@
 package secrets
 
 import (
-	"bytes"
 	"context"
 	"io/fs"
 	"log/slog"
@@ -10,10 +9,10 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // project is one authorized root in a scratch directory, holding a pipeline
@@ -25,34 +24,7 @@ type project struct {
 	pipe  string
 	guard *projectfs.Guard
 	files *Files
-	logs  *logBuffer
-}
-
-// logBuffer collects every log line, as text and as JSON.
-type logBuffer struct {
-	mutex sync.Mutex
-	text  bytes.Buffer
-	json  bytes.Buffer
-}
-
-func (b *logBuffer) Write(p []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.text.Write(p)
-}
-
-type jsonSink struct{ b *logBuffer }
-
-func (s jsonSink) Write(p []byte) (int, error) {
-	s.b.mutex.Lock()
-	defer s.b.mutex.Unlock()
-	return s.b.json.Write(p)
-}
-
-func (b *logBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.text.String() + b.json.String()
+	logs  *sourcetest.LockedBuffer
 }
 
 // fanout sends every record to two handlers.
@@ -105,10 +77,12 @@ func newProjectAt(t *testing.T, relative string) *project {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = guard.Close() })
-	logs := &logBuffer{}
+	// logs collects every log line as text (through Write) and as JSON
+	// (through Second), searched together through String.
+	logs := &sourcetest.LockedBuffer{}
 	options := &slog.HandlerOptions{Level: slog.LevelDebug}
 	logger := slog.New(fanout{handlers: []slog.Handler{
-		slog.NewTextHandler(logs, options), slog.NewJSONHandler(jsonSink{logs}, options),
+		slog.NewTextHandler(logs, options), slog.NewJSONHandler(logs.Second(), options),
 	}})
 	return &project{t: t, root: root, pipe: pipe, guard: guard, files: New(guard, logger), logs: logs}
 }
@@ -167,45 +141,6 @@ func mode(t *testing.T, path string) fs.FileMode {
 		t.Fatal(err)
 	}
 	return info.Mode().Perm()
-}
-
-// snapshot is every entry under directory except the names given, with its
-// mode and, for a file or link, its content or target.
-func snapshot(t *testing.T, directory string, except ...string) map[string]string {
-	t.Helper()
-	skip := map[string]bool{}
-	for _, name := range except {
-		skip[name] = true
-	}
-	out := map[string]string{}
-	err := filepath.WalkDir(directory, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		relative, _ := filepath.Rel(directory, path)
-		if skip[relative] {
-			return nil
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		value := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, _ := os.Readlink(path)
-			value += " -> " + target
-		case info.Mode().IsRegular():
-			data, _ := os.ReadFile(path)
-			value += " " + string(data)
-		}
-		out[relative] = value
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 func sameSnapshot(t *testing.T, before, after map[string]string) {

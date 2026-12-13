@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 var identifier = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
@@ -126,7 +127,7 @@ func TestACreateWhoseFieldsFailTheSchemaWritesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	root := w.root("code")
-	before := snapshot(t, root)
+	before := sourcetest.Snapshot(t, root)
 	for name, broken := range map[string]func(*CreateRequest){
 		"blank name":       func(r *CreateRequest) { r.Name = "   " },
 		"no language":      func(r *CreateRequest) { r.Language = "" },
@@ -143,7 +144,7 @@ func TestACreateWhoseFieldsFailTheSchemaWritesNothing(t *testing.T) {
 			t.Errorf("%s answered %v", name, err)
 		}
 	}
-	if after := snapshot(t, root); !reflect.DeepEqual(before, after) {
+	if after := sourcetest.Snapshot(t, root); !reflect.DeepEqual(before, after) {
 		t.Errorf("a refused create changed the root: %v", after)
 	}
 }
@@ -175,7 +176,7 @@ func TestCreateNeverWritesIntoSomethingThatIsAlreadyThere(t *testing.T) {
 	if err := os.Symlink(filepath.Join(w.home, "target"), filepath.Join(root, "orders-3")); err != nil {
 		t.Fatal(err)
 	}
-	before := snapshot(t, w.home)
+	before := sourcetest.Snapshot(t, w.home)
 	document, err := w.catalog.Create(request(root, "Orders"))
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +184,7 @@ func TestCreateNeverWritesIntoSomethingThatIsAlreadyThere(t *testing.T) {
 	if document.Directory != "orders-4" {
 		t.Errorf("created in %s, want orders-4", document.Directory)
 	}
-	after := snapshot(t, w.home)
+	after := sourcetest.Snapshot(t, w.home)
 	for path, was := range before {
 		if after[path] != was {
 			t.Errorf("%s changed from %q to %q", path, was, after[path])

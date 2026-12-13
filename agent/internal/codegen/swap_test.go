@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // layered is what the swap tests generate: a file in generated/, one in
@@ -18,17 +20,6 @@ func layered(id string) Generator {
 		"sub/x.txt":      "x " + id,
 		"sub/deep/y.txt": "y " + id,
 	})
-}
-
-// relative is a snapshot of dir keyed by the path inside it, so a directory
-// that has moved can be compared with what it held before.
-func relative(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	for path, description := range snapshot(t, dir) {
-		out[strings.TrimPrefix(path, dir)] = description
-	}
-	return out
 }
 
 // Each directory a run writes into, renamed away and replaced by a link to
@@ -76,7 +67,7 @@ func TestADirectorySwappedForALinkDuringARunIsNeverWrittenThrough(t *testing.T) 
 			t.Parallel()
 			p := newProject(t)
 			runOK(t, p, model("a"), layered("a"))
-			src := relative(t, filepath.Join(p.pipe, SourceDir))
+			src := sourcetest.Snapshot(t, filepath.Join(p.pipe, SourceDir))
 			swapped := false
 			swap := hooks{beforeWrite: func(string) {
 				if swapped {
@@ -98,7 +89,7 @@ func TestADirectorySwappedForALinkDuringARunIsNeverWrittenThrough(t *testing.T) 
 			if err != nil || !swapped {
 				t.Fatalf("run: %v (swapped %v); report %+v", err, swapped, report)
 			}
-			sameSnapshot(t, "src/", src, relative(t, c.src(p)))
+			sameSnapshot(t, "src/", src, sourcetest.Snapshot(t, c.src(p)))
 			if target, err := os.Readlink(c.swapped(p)); err != nil || target != c.link(p) {
 				t.Fatalf("the link is %q, %v", target, err)
 			}
@@ -173,7 +164,7 @@ func TestRunsRacingALinkFlipperNeverWriteIntoSrc(t *testing.T) {
 	p := newProject(t)
 	runOK(t, p, model("a"), layered("a"))
 	srcDir := filepath.Join(p.pipe, SourceDir)
-	src := relative(t, srcDir)
+	src := sourcetest.Snapshot(t, srcDir)
 
 	done := make(chan struct{})
 	var flipper sync.WaitGroup
@@ -210,7 +201,7 @@ func TestRunsRacingALinkFlipperNeverWriteIntoSrc(t *testing.T) {
 	close(done)
 	flipper.Wait()
 
-	sameSnapshot(t, "src/", src, relative(t, srcDir))
+	sameSnapshot(t, "src/", src, sourcetest.Snapshot(t, srcDir))
 }
 
 // A run that fails part-way carries over the previous entry for a listed file

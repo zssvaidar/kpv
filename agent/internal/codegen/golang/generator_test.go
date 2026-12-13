@@ -18,6 +18,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	rc "github.com/zssvaidar/kpv/agent/internal/runtimecontract"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // fullPipeline has every step type and custom code, so every template is
@@ -117,11 +118,11 @@ func TestAnotherLanguageIsAnErrorAndNothingIsWritten(t *testing.T) {
 	document := strings.Replace(fullPipeline, `"language": "go"`, `"language": "python"`, 1)
 	document = strings.Replace(document, "src/steps.go", "src/steps.py", 1)
 	p := newProject(t, []byte(document), nil)
-	before := snapshot(t, p.root)
+	before := sourcetest.Snapshot(t, p.root)
 	if _, err := p.generate(parse(t, []byte(document))); err == nil || !strings.Contains(err.Error(), "not go") {
 		t.Errorf("a python pipeline: %v", err)
 	}
-	sameSnapshot(t, "the project", before, snapshot(t, p.root))
+	sameSnapshot(t, "the project", before, sourcetest.Snapshot(t, p.root))
 	if New().Name() != "go" {
 		t.Errorf("Name is %q", New().Name())
 	}

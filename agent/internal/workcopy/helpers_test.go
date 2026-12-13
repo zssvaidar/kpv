@@ -1,7 +1,6 @@
 package workcopy
 
 import (
-	"bytes"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -9,11 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // world is a scratch home with a roots store under home/.config/kpv, a
@@ -28,24 +27,7 @@ type world struct {
 	roots   *projectfs.Roots
 	catalog *catalog.Catalog
 	store   *Store
-	logs    *lockedBuffer
-}
-
-type lockedBuffer struct {
-	mutex sync.Mutex
-	buf   bytes.Buffer
-}
-
-func (b *lockedBuffer) Write(p []byte) (int, error) {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lockedBuffer) String() string {
-	b.mutex.Lock()
-	defer b.mutex.Unlock()
-	return b.buf.String()
+	logs    *sourcetest.LockedBuffer
 }
 
 func newWorld(t *testing.T) *world {
@@ -56,7 +38,7 @@ func newWorld(t *testing.T) *world {
 	}
 	home := filepath.Join(base, "home")
 	mkdir(t, home)
-	w := &world{t: t, home: home, config: filepath.Join(home, ".config", "kpv"), logs: &lockedBuffer{}}
+	w := &world{t: t, home: home, config: filepath.Join(home, ".config", "kpv"), logs: &sourcetest.LockedBuffer{}}
 	w.open(true)
 	return w
 }
@@ -163,45 +145,6 @@ func write(t *testing.T, path, content string) {
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
 	}
-}
-
-// snapshot describes every entry under dir, its mode, a link's target and a
-// file's bytes, as internal/codegen's helpers_test.go does, so a test can
-// compare a whole root byte for byte.
-func snapshot(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	out := map[string]string{}
-	err := filepath.WalkDir(dir, func(path string, _ fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		info, err := os.Lstat(path)
-		if err != nil {
-			return err
-		}
-		description := info.Mode().String()
-		switch {
-		case info.Mode()&fs.ModeSymlink != 0:
-			target, err := os.Readlink(path)
-			if err != nil {
-				return err
-			}
-			description += " -> " + target
-		case info.Mode().IsRegular():
-			data, err := os.ReadFile(path)
-			if err != nil {
-				return err
-			}
-			description += " " + string(data)
-		}
-		rel, _ := filepath.Rel(dir, path)
-		out[rel] = description
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return out
 }
 
 // sameTree fails when after differs from before anywhere but the paths in
