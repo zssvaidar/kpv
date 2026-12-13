@@ -571,9 +571,72 @@ describe("a step's code reference (#88)", () => {
     }
   });
 
+  it('refuses the reserved pipeline.yaml with the reserved sentence, saving nothing (#130)', () => {
+    const pipeline = everyType();
+    for (const path of ['pipeline.yaml', 'Pipeline.YAML']) {
+      for (const id of ['only-paid', 'apply-discounts']) {
+        const step = stepFor(pipeline, id);
+        if (step === null) throw new Error('fixture changed');
+        const draft: StepDraft = {
+          ...draftFor(step),
+          customCode: { path, symbol: '' },
+        };
+        const check = checkStepDraft(pipeline, draft);
+        expect(check.fields).toEqual({
+          'customCode.path': sourceRefusalWords.reserved,
+        });
+        expect(check.valid).toBe(false);
+        // The schema pattern accepts it, so only the form stops it.
+        expect(
+          pipelineZodSchema.safeParse({
+            ...pipeline,
+            processingSteps: (pipeline.processingSteps ?? []).map((step) =>
+              step.id === draft.id ? stepFromDraft(pipeline, draft) : step,
+            ),
+          }).success,
+        ).toBe(true);
+        const result = saveStepDraft(pipeline, draft);
+        expect(result.ok).toBe(false);
+        expect(result.pipeline).toBe(pipeline);
+        if (!result.ok) expect(result.reason).toBe(sourceRefusalWords.reserved);
+      }
+    }
+  });
+
+  it('refuses a backslash path in the pre-check itself, with the invalid sentence (#130)', () => {
+    const pipeline = everyType();
+    const draft = typed(pipeline, 'apply-discounts', {
+      customCode: { path: 'src\\discounts.go', symbol: '' },
+    });
+    const result = saveStepDraft(pipeline, draft);
+    expect(result.ok).toBe(false);
+    expect(result.pipeline).toBe(pipeline);
+    if (!result.ok) expect(result.reason).toBe(sourceRefusalWords.invalid);
+  });
+
+  it('allows a generated/ reference in the form, which is a read check (#130)', () => {
+    const pipeline = everyType();
+    for (const path of ['generated/main.py', 'Generated/other.py']) {
+      const draft = typed(pipeline, 'apply-discounts', {
+        customCode: { path, symbol: '' },
+      });
+      expect(checkStepDraft(pipeline, draft).valid).toBe(true);
+      const result = saveStepDraft(pipeline, draft);
+      expect(result.ok).toBe(true);
+      expect(result.pipeline.processingSteps?.[3]?.customCode).toEqual({
+        path,
+      });
+    }
+  });
+
   it('a path with a dot that is not a segment of its own is fine', () => {
     const pipeline = everyType();
-    for (const path of ['src/discounts.go', 'a.b/c.d/e.f', 'x']) {
+    for (const path of [
+      'src/discounts.go',
+      'a.b/c.d/e.f',
+      'x',
+      'src/pipeline.yaml',
+    ]) {
       expect(
         checkStepDraft(
           pipeline,

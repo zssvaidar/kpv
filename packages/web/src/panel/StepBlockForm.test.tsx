@@ -329,6 +329,31 @@ describe('the code reference on every step form (#88)', () => {
     );
     expect(html).toMatch(/<button type="submit" disabled="">Save/);
   });
+
+  it('refuses pipeline.yaml with the reserved sentence at the path field (#130)', () => {
+    const html = render(
+      'only-paid',
+      typed('only-paid', {
+        customCode: { path: 'pipeline.yaml', symbol: '' },
+      }),
+    );
+    expect(text(field(html, 'customCode.path'))).toContain(
+      sourceRefusalWords.reserved,
+    );
+    expect(html).toMatch(/<button type="submit" disabled="">Save/);
+  });
+
+  it('names a typed code reference in a filter summary before it is saved (#132)', () => {
+    const html = render(
+      'only-paid',
+      typed('only-paid', {
+        customCode: { path: 'src/handle.py', symbol: 'Handle' },
+      }),
+    );
+    expect(text(summaryOf(html))).toContain(
+      'The code is “Handle” in “src/handle.py”.',
+    );
+  });
 });
 
 describe('every step form', () => {
