@@ -6,10 +6,14 @@ import { createConnectionMonitor } from '../connection/monitor.ts';
 import { fakeAgent, json } from '../picker/fake-agent.ts';
 import { createPipelinesController } from '../pipelines/controller.ts';
 import { fixtureList, pipelinesFixtures } from '../pipelines/fixtures.ts';
-import { pipelinesErrorTitles, unreadableWords } from '../pipelines/words.ts';
+import {
+  pipelinesErrorTitles,
+  saveWords,
+  unreadableWords,
+} from '../pipelines/words.ts';
 import { codeWords } from '../blocks/source-buffer.ts';
 import { graphFixtures } from '../graph/fixtures.ts';
-import { App, discardQuestion, Shell } from './App.tsx';
+import { App, discardQuestion, leaveQuestion, Shell } from './App.tsx';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
 import { createSourcesController } from './sources.ts';
@@ -329,6 +333,69 @@ describe('the custom-code files (#14)', () => {
     expect(discardQuestion(['src/a.py', 'src/b.py'])).toContain(
       'src/a.py, src/b.py',
     );
+  });
+});
+
+describe('leaving a pipeline with anything unsaved (#78)', () => {
+  it('asks nothing when there is nothing unsaved', () => {
+    expect(leaveQuestion(false, [])).toBeNull();
+  });
+
+  it('asks about the pipeline, the code, or both in one question', () => {
+    expect(leaveQuestion(true, [])).toBe(saveWords.discard);
+    expect(leaveQuestion(false, ['src/a.py'])).toBe(
+      discardQuestion(['src/a.py']),
+    );
+    const both = leaveQuestion(true, ['src/a.py', 'src/b.py']) ?? '';
+    expect(both).toContain('the unsaved changes to this pipeline');
+    expect(both).toContain('src/a.py, src/b.py');
+    expect(both).toContain('pipeline.yaml and the files on disk stay');
+  });
+});
+
+describe('saving an opened pipeline (#78)', () => {
+  async function opened(state: Parameters<typeof Shell>[0]['state']) {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    controller.open({ root: '/home/user/code/app', directory: 'billing' });
+    agent
+      .next('GET', '/api/pipelines/open')
+      .answer(json(200, pipelinesFixtures.documents.valid[0]?.body));
+    await agent.settle();
+    return renderToStaticMarkup(
+      <Shell state={state} client={null} pipelines={controller} />,
+    );
+  }
+
+  it('shows the control and the unsaved state above the graph of an opened pipeline', async () => {
+    const html = await opened({ status: 'connected' });
+    const graphArea =
+      /<main class="graph-area"[^>]*>(.*)<\/main>/s.exec(html)?.[1] ?? '';
+    expect(graphArea).toContain('class="pipeline-save"');
+    expect(graphArea).toContain('class="save-pipeline"');
+    // Nothing was edited yet, so there is nothing to save.
+    expect(graphArea).toContain('data-unsaved="false"');
+    expect(text(graphArea)).toContain(saveWords.saved);
+  });
+
+  it('keeps the control while disconnected, disabled with the connection state as the reason', async () => {
+    const html = await opened({ status: 'unreachable', retryInMs: 1000 });
+    const graphArea =
+      /<main class="graph-area"[^>]*>(.*)<\/main>/s.exec(html)?.[1] ?? '';
+    expect(graphArea).toContain('class="pipeline-save"');
+    expect(graphArea).toMatch(/<button[^>]*class="save-pipeline"[^>]*disabled/);
+  });
+
+  it('shows no save control with no pipeline open', () => {
+    const html = renderToStaticMarkup(
+      <Shell state={{ status: 'connected' }} client={null} />,
+    );
+    expect(html).not.toContain('class="pipeline-save"');
   });
 });
 

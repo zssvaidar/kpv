@@ -13,6 +13,13 @@
 //     default is filled in.
 //   - A request that is rejected, unanswered or not understood is a
 //     connection problem, said in #8's words, and not a list error.
+//   - Saving an opened pipeline (#78) sends the pipeline the graph has now
+//     and the hash the open, or the last save, answered, so a pipeline.yaml
+//     changed on disk since it was opened is never written over. What was
+//     written becomes the baseline unsaved edits are judged against
+//     (`saved`), which is the pipeline that was sent, not the one the graph
+//     holds when the answer arrives: an edit made while the save was in
+//     flight stays unsaved.
 
 import type {
   EnvTracking,
@@ -26,7 +33,7 @@ import type {
 
 import type { AgentClient, AgentResult } from '../api/client.ts';
 import type { RequestProblem } from '../connection/describe.ts';
-import { schemaIssues } from '../graph/edit.ts';
+import { samePipeline, schemaIssues } from '../graph/edit.ts';
 import {
   createRequest,
   emptyDraft,
@@ -42,6 +49,16 @@ export interface OpenedPipeline {
   /** Whether git tracks the pipeline's root .env (#73). */
   envTracking: EnvTracking;
 }
+
+/**
+ * Why a save failed. `changed` is the agent's `changed` error with the hash
+ * the file has now: pipeline.yaml was written since it was opened, and
+ * nothing was written, which is its own sentence on the page.
+ */
+export type SaveFailure =
+  | { kind: 'changed' }
+  | { kind: 'error'; error: PipelinesError }
+  | { kind: 'problem'; problem: RequestProblem };
 
 /** Why an entry did not open. */
 export type OpenFailure =
@@ -72,6 +89,17 @@ export interface PipelinesState {
   draft: CreateDraft | null;
   creating: boolean;
   createFailure: OpenFailure | null;
+  /**
+   * The opened pipeline as it was last written to disk, which an edit is
+   * compared with to tell whether there is anything to save (#78). It is the
+   * pipeline the open answered until a save writes another one, and `null`
+   * when nothing is open.
+   */
+  saved: Pipeline | null;
+  /** A save is in flight. */
+  saving: boolean;
+  /** Why the last save failed, until the next one is sent. */
+  saveFailure: SaveFailure | null;
 }
 
 export interface PipelinesActions {
@@ -83,6 +111,12 @@ export interface PipelinesActions {
   edit(field: CreateField | 'root', value: string): void;
   cancelCreate(): void;
   submitCreate(): void;
+  /**
+   * Writes the opened pipeline's edits to its pipeline.yaml (#78). Does
+   * nothing while there is no working connection, while a save is in flight,
+   * or when nothing is open.
+   */
+  save(pipeline: Pipeline): void;
 }
 
 export interface PipelinesController extends PipelinesActions {
@@ -139,6 +173,18 @@ function problemOf<T, E>(result: AgentResult<T, E>): RequestProblem | null {
   }
 }
 
+/**
+ * Whether a pipeline holds edits the opened pipeline's pipeline.yaml does
+ * not: nothing is open, or it is the same document as what was last written.
+ */
+export function unsavedEdits(
+  state: PipelinesState,
+  pipeline: Pipeline | null,
+): boolean {
+  if (pipeline === null || state.saved === null) return false;
+  return !samePipeline(pipeline, state.saved);
+}
+
 /** Whether two locations are the same entry. */
 export const sameLocation = (a: PipelineLocation, b: PipelineLocation) =>
   a.root === b.root && a.directory === b.directory;
@@ -159,6 +205,9 @@ export function createPipelinesController(
     draft: null,
     creating: false,
     createFailure: null,
+    saved: null,
+    saving: false,
+    saveFailure: null,
   };
   const listeners = new Set<() => void>();
   const set = (next: Partial<PipelinesState>) => {
@@ -167,6 +216,7 @@ export function createPipelinesController(
   };
   let readSequence = 0;
   let openSequence = 0;
+  let saveSequence = 0;
 
   const refresh = () => {
     if (client === null || !state.online) return;
@@ -222,12 +272,22 @@ export function createPipelinesController(
       if (sequence !== openSequence) return;
       const settled = settleDocument(location, result);
       if ('opened' in settled) {
-        set({ opening: null, opened: settled.opened, openFailure: null });
+        set({
+          opening: null,
+          opened: settled.opened,
+          openFailure: null,
+          saved: settled.opened.pipeline,
+          saving: false,
+          saveFailure: null,
+        });
       } else {
         set({
           opening: null,
           opened: null,
           openFailure: { location, failure: settled.failure },
+          saved: null,
+          saving: false,
+          saveFailure: null,
         });
       }
     });
@@ -246,14 +306,26 @@ export function createPipelinesController(
       else {
         readSequence++;
         openSequence++;
-        set({ loading: false, opening: null });
+        // A save still to come is for a connection that is gone: it is left
+        // unsent as far as the page knows, with the edits kept and still
+        // unsaved.
+        saveSequence++;
+        set({ loading: false, opening: null, saving: false });
       }
     },
     refresh,
     open,
     close() {
       openSequence++;
-      set({ opened: null, openFailure: null, opening: null });
+      saveSequence++;
+      set({
+        opened: null,
+        openFailure: null,
+        opening: null,
+        saved: null,
+        saving: false,
+        saveFailure: null,
+      });
       refresh();
     },
     startCreate(root) {
@@ -273,6 +345,52 @@ export function createPipelinesController(
     cancelCreate() {
       set({ draft: null, createFailure: null });
     },
+    save(pipeline) {
+      const entry = state.opened;
+      if (client === null || !state.online || state.saving || entry === null) {
+        return;
+      }
+      const sequence = ++saveSequence;
+      set({ saving: true, saveFailure: null });
+      const request = {
+        ...(entry.location.directory === undefined
+          ? { root: entry.location.root }
+          : {
+              root: entry.location.root,
+              directory: entry.location.directory,
+            }),
+        pipeline,
+        expectedSha256: entry.sha256,
+      };
+      void client.savePipeline(request).then((result) => {
+        if (sequence !== saveSequence) return;
+        const current = state.opened;
+        if (current === null) return;
+        if (result.kind === 'ok') {
+          set({
+            saving: false,
+            saveFailure: null,
+            // What was sent is what is on disk now, with its new hash; an
+            // edit made since stays unsaved against it.
+            saved: pipeline,
+            opened: { ...current, sha256: result.value.sha256 },
+          });
+          return;
+        }
+        if (result.kind === 'error') {
+          set({
+            saving: false,
+            saveFailure:
+              result.error.error === 'changed'
+                ? { kind: 'changed' }
+                : { kind: 'error', error: result.error },
+          });
+          return;
+        }
+        const problem = problemOf(result) ?? { kind: 'unreachable' as const };
+        set({ saving: false, saveFailure: { kind: 'problem', problem } });
+      });
+    },
     submitCreate() {
       if (client === null || !state.online || state.creating) return;
       if (state.draft === null) return;
@@ -287,11 +405,15 @@ export function createPipelinesController(
         const settled = settleDocument(location, result);
         if ('opened' in settled) {
           openSequence++;
+          saveSequence++;
           set({
             creating: false,
             draft: null,
             opened: settled.opened,
             openFailure: null,
+            saved: settled.opened.pipeline,
+            saving: false,
+            saveFailure: null,
           });
         } else {
           set({ creating: false, createFailure: settled.failure });

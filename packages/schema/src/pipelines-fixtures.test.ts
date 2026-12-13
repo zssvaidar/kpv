@@ -13,10 +13,12 @@ import {
   createPipelineRequestSchema,
   pipelineDocumentSchema,
   pipelineListSchema,
+  pipelineSavedSchema,
   pipelineSchema,
   pipelinesErrorSchema,
   pipelinesJsonSchema,
   rootsJsonSchema,
+  savePipelineRequestSchema,
 } from './index.js';
 
 interface Case {
@@ -34,7 +36,11 @@ interface Fixtures {
   lists: CaseSet;
   documents: CaseSet;
   requests: CaseSet;
+  saveRequests: CaseSet;
+  saved: CaseSet;
   errors: CaseSet;
+  /** Cases the schema accepts and a pairing refuses, by group. */
+  pairingViolations: { errors: Case[] };
 }
 
 const fixtures = JSON.parse(
@@ -79,6 +85,13 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     validatorFor('createPipelineRequest'),
     createPipelineRequestSchema,
   ],
+  [
+    'saveRequest',
+    fixtures.saveRequests,
+    validatorFor('savePipelineRequest'),
+    savePipelineRequestSchema,
+  ],
+  ['saved', fixtures.saved, validatorFor('pipelineSaved'), pipelineSavedSchema],
   [
     'error',
     fixtures.errors,
@@ -135,6 +148,9 @@ describe('the pipeline endpoint shapes in @kpv/schema', () => {
         failure.unreadable !== undefined,
       );
       if (failure.problems !== undefined) expect(failure.error).toBe('invalid');
+      // The hash a save's refusal carries says what the file has now, so it
+      // rides only with changed (#78).
+      if (failure.sha256 !== undefined) expect(failure.error).toBe('changed');
     }
     // An opened pipeline's envTracking (#73) has a reason exactly when the
     // agent could not tell, and the fixtures hold every state.
@@ -152,6 +168,28 @@ describe('the pipeline endpoint shapes in @kpv/schema', () => {
       'notTracked',
       'tracked',
     ]);
+  });
+
+  it('carries a save of a pipeline the pipeline schema accepts (#78)', () => {
+    for (const { body, why } of fixtures.saveRequests.valid) {
+      const request = savePipelineRequestSchema.parse(body);
+      expect(pipelineSchema.safeParse(request.pipeline).success, why).toBe(
+        true,
+      );
+    }
+  });
+
+  it('holds a case the schema accepts and a pairing refuses, for each pairing', () => {
+    expect(fixtures.pairingViolations.errors.length).toBeGreaterThan(0);
+    for (const { body, why } of fixtures.pairingViolations.errors) {
+      expect(validatorFor('pipelinesError').validate(body).valid, why).toBe(
+        true,
+      );
+      const failure = pipelinesErrorSchema.parse(body);
+      // Exactly what the pairing above refuses: a hash without changed.
+      expect(failure.sha256 !== undefined, why).toBe(true);
+      expect(failure.error, why).not.toBe('changed');
+    }
   });
 
   it('carries an opened pipeline the pipeline schema accepts', () => {

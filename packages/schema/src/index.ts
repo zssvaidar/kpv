@@ -49,7 +49,8 @@ export * from './generated/roots-zod.js';
 export { rootsJsonSchema } from './generated/roots-json-schema.js';
 
 // The pipeline endpoints (#48): the pipeline list, an opened pipeline, the
-// body a create sends, and the error a request that could not be served gets.
+// body a create sends, the body a save sends with what it answers (#78), and
+// the error a request that could not be served gets.
 // Generated from schema/pipelines.schema.json, the same file the agent's Go
 // structs come from.
 export type * from './generated/pipelines-types.js';

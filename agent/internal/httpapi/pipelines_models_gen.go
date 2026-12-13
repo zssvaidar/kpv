@@ -206,7 +206,9 @@ type PipelineDocument struct {
 	// Root corresponds to the JSON schema field "root".
 	Root string `json:"root" yaml:"root"`
 
-	// The SHA-256 of the bytes of pipeline.yaml, in lowercase hex.
+	// The SHA-256 of the bytes of pipeline.yaml, in lowercase hex. A save sends it
+	// back as expectedSha256, so a file changed on disk since it was opened is never
+	// written over (#78).
 	Sha256 string `json:"sha256" yaml:"sha256"`
 }
 
@@ -333,15 +335,16 @@ func (j *PipelineEntry) UnmarshalJSON(value []byte) error {
 
 // Every pipeline under the authorized project roots, as the agent's pipeline
 // endpoints answer it (#48): GET /api/pipelines lists them, GET
-// /api/pipelines/open answers a PipelineDocument, and POST /api/pipelines takes a
-// CreatePipelineRequest and answers the PipelineDocument it created. A request
-// that could not be served is answered with a PipelinesError instead. A pipeline
-// is a directory holding pipeline.yaml: an authorized root itself, or a directory
-// directly inside one. It is addressed by its root and directory name, never by
-// its id, because two directories can hold the same id. This file is the single
-// source of truth for every request and response shape of those routes; the Go
-// structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are
-// generated from it and must never be hand-edited.
+// /api/pipelines/open answers a PipelineDocument, POST /api/pipelines takes a
+// CreatePipelineRequest and answers the PipelineDocument it created, and PUT
+// /api/pipelines takes a SavePipelineRequest and answers a PipelineSaved (#78). A
+// request that could not be served is answered with a PipelinesError instead. A
+// pipeline is a directory holding pipeline.yaml: an authorized root itself, or a
+// directory directly inside one. It is addressed by its root and directory name,
+// never by its id, because two directories can hold the same id. This file is the
+// single source of truth for every request and response shape of those routes; the
+// Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema
+// are generated from it and must never be hand-edited.
 type PipelineList struct {
 	// Every stored project root, in the order the roots store holds them, available
 	// or not. The list is read from disk again for every request.
@@ -554,13 +557,58 @@ func (j *PipelineRoot) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// The answer to a successful PUT /api/pipelines (#78): where the pipeline was
+// written and the SHA-256 of the bytes now in its pipeline.yaml, which the next
+// save sends as expectedSha256.
+type PipelineSaved struct {
+	// Directory corresponds to the JSON schema field "directory".
+	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
+
+	// Root corresponds to the JSON schema field "root".
+	Root string `json:"root" yaml:"root"`
+
+	// The SHA-256 of the bytes written, in lowercase hex.
+	Sha256 string `json:"sha256" yaml:"sha256"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *PipelineSaved) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in PipelineSaved: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in PipelineSaved: required")
+	}
+	type Plain PipelineSaved
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Directory != nil && utf8.RuneCountInString(string(*plain.Directory)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "directory", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Root)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	*j = PipelineSaved(plain)
+	return nil
+}
+
 // The answer to a pipeline request that could not be served: a kind and a fixed
 // message for that kind, and nothing from the underlying error. No path is carried
 // but the root and directory the request named. reason is present exactly when
 // error is rootUnavailable, unreadable exactly when error is unreadable, problems
-// only when error is invalid because a field fails the pipeline schema, and
-// directoryLeftBehind only on a create that failed after it made the pipeline's
-// directory.
+// only when error is invalid because the pipeline a create or a save would write
+// fails the pipeline schema, directoryLeftBehind only on a create that failed
+// after it made the pipeline's directory, and sha256 only when error is changed
+// because a save found pipeline.yaml no longer has the hash it was opened with.
 type PipelinesError struct {
 	// Whether the directory the create made is still there. True when it could not be
 	// shown to be the empty directory the create made, which is then never removed.
@@ -579,6 +627,10 @@ type PipelinesError struct {
 	// Reason corresponds to the JSON schema field "reason".
 	Reason *PipelineRootReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
 
+	// The SHA-256 pipeline.yaml has now, sent only with a changed error from a save,
+	// so the page can say what it would be replacing. Never the file's bytes.
+	Sha256 *string `json:"sha256,omitempty,omitzero" yaml:"sha256,omitempty"`
+
 	// Unreadable corresponds to the JSON schema field "unreadable".
 	Unreadable *UnreadablePipeline `json:"unreadable,omitempty,omitzero" yaml:"unreadable,omitempty"`
 }
@@ -593,6 +645,7 @@ const PipelinesErrorKindNotAuthorized PipelinesErrorKind = "notAuthorized"
 const PipelinesErrorKindNotFound PipelinesErrorKind = "notFound"
 const PipelinesErrorKindRootIsPipeline PipelinesErrorKind = "rootIsPipeline"
 const PipelinesErrorKindRootUnavailable PipelinesErrorKind = "rootUnavailable"
+const PipelinesErrorKindTooLarge PipelinesErrorKind = "tooLarge"
 const PipelinesErrorKindUnreadable PipelinesErrorKind = "unreadable"
 
 var enumValues_PipelinesErrorKind = []interface{}{
@@ -603,6 +656,7 @@ var enumValues_PipelinesErrorKind = []interface{}{
 	"unreadable",
 	"rootIsPipeline",
 	"changed",
+	"tooLarge",
 	"noFreeId",
 	"io",
 }
@@ -650,7 +704,78 @@ func (j *PipelinesError) UnmarshalJSON(value []byte) error {
 	if plain.Problems != nil && len(plain.Problems) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "problems", 1)
 	}
+	if plain.Sha256 != nil {
+		if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(*plain.Sha256)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+		}
+	}
 	*j = PipelinesError(plain)
+	return nil
+}
+
+// The body of PUT /api/pipelines (#78): the edits made in the graph to an opened
+// pipeline, written back to its pipeline.yaml. It is sent as Content-Type:
+// application/json, is at most 6291456 bytes, and carries each field exactly once,
+// spelled exactly so, with no key given twice anywhere inside pipeline. The
+// pipeline is validated against the pipeline schema and rendered by the agent
+// before anything on disk is touched; a pipeline whose rendered pipeline.yaml
+// would be over 1 MiB is tooLarge. root and directory address the pipeline as the
+// open route takes them, directory left out for a root that is itself the
+// pipeline.
+type SavePipelineRequest struct {
+	// The pipeline's directory in that root, left out for a root that is itself the
+	// pipeline.
+	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
+
+	// The SHA-256 the open answered, or the one the last save answered. A
+	// pipeline.yaml that no longer has it is the changed error, carrying its current
+	// sha256, and nothing is written.
+	ExpectedSha256 string `json:"expectedSha256" yaml:"expectedSha256"`
+
+	// The pipeline to write. It is a schema/pipeline.schema.json document, which a
+	// $ref cannot reach from here, so the page checks it with the generated pipeline
+	// Zod before sending and the agent validates it again before writing.
+	Pipeline SavePipelineRequestPipeline `json:"pipeline" yaml:"pipeline"`
+
+	// The pipeline's root, as listed.
+	Root string `json:"root" yaml:"root"`
+}
+
+// The pipeline to write. It is a schema/pipeline.schema.json document, which a
+// $ref cannot reach from here, so the page checks it with the generated pipeline
+// Zod before sending and the agent validates it again before writing.
+type SavePipelineRequestPipeline map[string]interface{}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SavePipelineRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["expectedSha256"]; raw != nil && !ok {
+		return fmt.Errorf("field expectedSha256 in SavePipelineRequest: required")
+	}
+	if _, ok := raw["pipeline"]; raw != nil && !ok {
+		return fmt.Errorf("field pipeline in SavePipelineRequest: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in SavePipelineRequest: required")
+	}
+	type Plain SavePipelineRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Directory != nil && utf8.RuneCountInString(string(*plain.Directory)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "directory", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.ExpectedSha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "ExpectedSha256", `^[0-9a-f]{64}$`)
+	}
+	if utf8.RuneCountInString(string(plain.Root)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
+	}
+	*j = SavePipelineRequest(plain)
 	return nil
 }
 

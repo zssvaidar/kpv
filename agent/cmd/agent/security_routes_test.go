@@ -320,7 +320,7 @@ type routeRow struct {
 var (
 	directoryKinds   = []string{"invalid", "forbidden", "notFound", "unreadable", "notDirectory", "io"}
 	rootsKinds       = []string{"invalid", "forbidden", "tooBroad", "notFound", "notDirectory", "unreadable", "overlaps", "io", "agentSettings"}
-	pipelinesKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "rootIsPipeline", "changed", "noFreeID", "io"}
+	pipelinesKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "rootIsPipeline", "changed", "tooLarge", "noFreeID", "io"}
 	sourceKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
 	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
 	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
@@ -332,6 +332,7 @@ const (
 	rootsCap       = 4096
 	createCap      = 8192
 	sourceCap      = 6*(1<<20) + 16384
+	saveCap        = 6*(1<<20) + 16384
 	connectionsCap = 262144
 	workcopyCap    = 8192
 )
@@ -392,6 +393,22 @@ var routeTable = map[string]routeRow{
 			return map[string]any{"root": f.root, "name": "Attack target", "language": "go", "sourceTopic": "in.v1", "destinationTopic": "out.v1", "networkMode": "docker"}
 		},
 	},
+	// A save (#78) names a hash the fixture's pipeline.yaml does not have, so
+	// the valid request answers changed and writes nothing.
+	"PUT /api/pipelines": {
+		body: []string{"root", "directory", "pipeline", "expectedSha256"}, cap: saveCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "expectedSha256"},
+		// expectedSha256 is the string the body corpus writes its encodings
+		// into: a hash with any of them in it fails its pattern and is
+		// invalid, where a directory name with a lone surrogate in it is a
+		// well-formed request for a directory that is not there (#106 is the
+		// create name's version of that).
+		kinds: pipelinesKinds, text: "expectedSha256",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "pipeline": attackPipeline(),
+				"expectedSha256": "0000000000000000000000000000000000000000000000000000000000000000"}
+		},
+	},
 	"GET /api/pipelines/source": {
 		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path"}, kinds: sourceKinds,
 		valid: func(f *fixture) map[string]any {
@@ -436,6 +453,18 @@ var routeTable = map[string]routeRow{
 	"POST /api/workcopies/restore":    workcopyRow("snapshot", noSnapshot),
 	"POST /api/workcopies/discard":    workcopyRow("revision", noRevision),
 	"DELETE /api/workcopies/snapshot": workcopyRow("snapshot", noSnapshot),
+}
+
+// attackPipeline is a pipeline the pipeline schema accepts, so a save of it
+// gets past the validation that happens before anything on disk is touched
+// and is answered by the hash check instead.
+func attackPipeline() map[string]any {
+	return map[string]any{
+		"id": "attack-target", "language": "go",
+		"source":               map[string]any{"id": "source", "type": "kafkaSource", "topic": "in.v1"},
+		"destination":          map[string]any{"id": "destination", "type": "kafkaDestination", "topic": "out.v1"},
+		"runtimeConfiguration": map[string]any{"networkMode": "docker"},
+	}
 }
 
 var connectionFields = []string{"name", "bootstrapServers", "securityProtocol", "saslMechanism", "saslUsername", "saslPassword",

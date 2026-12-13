@@ -1,5 +1,5 @@
 {
-  "$comment": "The one set of pipeline endpoint fixtures (#48). Both toolchains read this file: agent/internal/httpapi/pipelines_fixtures_test.go and packages/schema/src/pipelines-fixtures.test.ts. Never copy it per language. lists are PipelineList answers (GET /api/pipelines), documents are PipelineDocument answers (GET /api/pipelines/open and POST /api/pipelines), requests are CreatePipelineRequest bodies (POST), errors are PipelinesError answers; each side checks them against the authoritative JSON Schema and against what it was generated into. The packages/web component tests render every valid list and error here.",
+  "$comment": "The one set of pipeline endpoint fixtures (#48, #78). Both toolchains read this file: agent/internal/httpapi/pipelines_fixtures_test.go and packages/schema/src/pipelines-fixtures.test.ts. Never copy it per language. lists are PipelineList answers (GET /api/pipelines), documents are PipelineDocument answers (GET /api/pipelines/open and POST /api/pipelines), requests are CreatePipelineRequest bodies (POST), saveRequests are SavePipelineRequest bodies (PUT, #78), saved are PipelineSaved answers (PUT), errors are PipelinesError answers, and pairingViolations are cases the schema accepts and a pairing it states in words refuses; each side checks them against the authoritative JSON Schema and against what it was generated into. The packages/web component tests render every valid list and error here.",
   "lists": {
     "valid": [
       {
@@ -513,6 +513,230 @@
       }
     ]
   },
+  "saveRequests": {
+    "valid": [
+      {
+        "name": "a-save",
+        "why": "The graph edits of an opened pipeline, with the hash its open answered.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "processingSteps": [
+              {
+                "id": "drop-test-orders",
+                "type": "filter",
+                "configuration": { "expression": "payload.kind != \"test\"" }
+              }
+            ],
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "expectedSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      },
+      {
+        "name": "a-root-that-is-the-pipeline",
+        "why": "A root holding pipeline.yaml at its top is saved with no directory, as it was opened.",
+        "body": {
+          "root": "/home/user/code/orders",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "expectedSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no-expected-hash",
+        "why": "Every save says what it replaces: there is no unconditional write.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          }
+        }
+      },
+      {
+        "name": "upper-case-hash",
+        "why": "The hash is lowercase hex, as the open answered it.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "expectedSha256": "9F86D081884C7D659A2FEAA0C55AD015A3BF4F1B2B0B822CD15D6C15B0F00A08"
+        }
+      },
+      {
+        "name": "empty-directory-name",
+        "why": "A root that is the pipeline leaves the directory out; present and empty is not a name.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "expectedSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      },
+      {
+        "name": "a-path-instead-of-a-directory",
+        "why": "The page names a listed root and one directory name in it, and never builds a path.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "path": "/home/user/code/app/billing/pipeline.yaml",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          },
+          "expectedSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      },
+      {
+        "name": "no-pipeline",
+        "why": "A save without the pipeline to write is not a save.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "expectedSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+        }
+      }
+    ]
+  },
+  "saved": {
+    "valid": [
+      {
+        "name": "saved",
+        "why": "Where it was written and the hash of the bytes now there, which the next save sends.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+        }
+      },
+      {
+        "name": "saved-at-a-root",
+        "why": "A root that is itself the pipeline answers with no directory, as its open did.",
+        "body": {
+          "root": "/home/user/code/orders",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no-hash",
+        "why": "The next save needs the hash of what was written.",
+        "body": { "root": "/home/user/code/app", "directory": "billing" }
+      },
+      {
+        "name": "the-pipeline-echoed",
+        "why": "The answer says where and with what hash, never the document it was handed.",
+        "body": {
+          "root": "/home/user/code/app",
+          "directory": "billing",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          "pipeline": {
+            "id": "orders-to-billing",
+            "name": "Orders to billing",
+            "language": "python",
+            "source": {
+              "id": "source",
+              "type": "kafkaSource",
+              "topic": "orders.v1"
+            },
+            "destination": {
+              "id": "destination",
+              "type": "kafkaDestination",
+              "topic": "billing.v1"
+            },
+            "runtimeConfiguration": { "networkMode": "docker" }
+          }
+        }
+      }
+    ]
+  },
   "errors": {
     "valid": [
       {
@@ -593,6 +817,23 @@
         }
       },
       {
+        "name": "changed-on-disk",
+        "why": "A save of a pipeline.yaml that no longer has the hash it was opened with, with the hash it has now.",
+        "body": {
+          "error": "changed",
+          "message": "nothing was written: this pipeline.yaml changed on disk",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
+        }
+      },
+      {
+        "name": "too-large",
+        "why": "A save whose pipeline renders to more than the 1 MiB the list reads.",
+        "body": {
+          "error": "tooLarge",
+          "message": "this pipeline is over 1 MiB"
+        }
+      },
+      {
         "name": "no-free-id",
         "why": "Every id derived from the name is taken.",
         "body": { "error": "noFreeId", "message": "every id is taken" }
@@ -614,12 +855,35 @@
         "body": { "error": "gone", "message": "gone" }
       },
       {
+        "name": "a-hash-and-the-bytes",
+        "why": "An error names a hash, never the file it describes.",
+        "body": {
+          "error": "changed",
+          "message": "nothing was written",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+          "text": "id: orders-to-billing\n"
+        }
+      },
+      {
         "name": "a-cause",
         "why": "Nothing from the underlying error rides along.",
         "body": {
           "error": "io",
           "message": "the pipeline could not be written",
           "cause": "open /home/user/code/app/x: permission denied"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "errors": [
+      {
+        "name": "hash-without-changed",
+        "why": "sha256 rides only with a changed error, the one answer that says what the file has now.",
+        "body": {
+          "error": "notFound",
+          "message": "there is no pipeline in this directory",
+          "sha256": "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752"
         }
       }
     ]

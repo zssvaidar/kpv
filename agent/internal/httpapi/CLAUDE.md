@@ -73,12 +73,13 @@ The connection endpoints (`connections.go`, #24)
   `confirm` goes ahead. `connections_test.go` has the leak test over every
   route and failure, response bodies and log lines
 
-The pipeline endpoints (`pipelines.go`, #48)
+The pipeline endpoints (`pipelines.go`, #48, #78)
 
 - `GET /api/pipelines` lists, `GET /api/pipelines/open?root=&directory=` opens
   (`directory` left out for a root that is itself the pipeline; empty is
-  `invalid`), `POST /api/pipelines` creates. They go through the
-  `*catalog.Catalog` in `Options.Pipelines`, wired in `cmd/agent/main.go`. This
+  `invalid`), `POST /api/pipelines` creates, `PUT /api/pipelines` saves. They
+  go through the `*catalog.Catalog` in `Options.Pipelines`, wired in
+  `cmd/agent/main.go`. This
   package only converts its answers; it never touches the parsed model, and a
   `catalog.Entry`'s real directory path is not sent: an answer carries no path
   but the listed root and directory
@@ -88,6 +89,17 @@ The pipeline endpoints (`pipelines.go`, #48)
   the bytes by `readCreateRequest`, not by the pipeline schema, because
   `encoding/json` has already replaced a lone `\ud800` with U+FFFD by the time
   anything could validate the decoded text; the choice is written beside it
+- the save's body (#78) is read token by token like the others, at most
+  `maxSaveRequestBytes` (six times 1 MiB plus 16384, the most JSON escaping
+  makes of a 1 MiB document); over that is `invalid`. It carries `root`, an
+  optional `directory`, `expectedSha256` (the hash the open answered) and
+  `pipeline`, taken as raw JSON and handed to `catalog.Save`, which parses and
+  validates it: this package still does not import `internal/pipeline`. The
+  object is walked first (`isJSONObject`), because `encoding/json` keeps the
+  last of two keys, so a duplicate key at any depth inside `pipeline` is
+  `invalid` rather than a document the agent reads differently from the page.
+  `changed` carries the current hash, never the file's bytes, and a rendering
+  over 1 MiB is `tooLarge` (`413`)
 
 The source file endpoints (`sources.go`, #87)
 

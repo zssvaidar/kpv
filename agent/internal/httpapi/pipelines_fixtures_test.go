@@ -25,15 +25,22 @@ const (
 )
 
 type pipelinesFixtureFile struct {
-	Lists     directoryFixtureSet `json:"lists"`
-	Documents directoryFixtureSet `json:"documents"`
-	Requests  directoryFixtureSet `json:"requests"`
-	Errors    directoryFixtureSet `json:"errors"`
+	Lists        directoryFixtureSet `json:"lists"`
+	Documents    directoryFixtureSet `json:"documents"`
+	Requests     directoryFixtureSet `json:"requests"`
+	SaveRequests directoryFixtureSet `json:"saveRequests"`
+	Saved        directoryFixtureSet `json:"saved"`
+	Errors       directoryFixtureSet `json:"errors"`
+	// PairingViolations are cases the schema accepts and a pairing it states
+	// in words refuses, as source-responses.json has them.
+	PairingViolations struct {
+		Errors []directoryFixtureCase `json:"errors"`
+	} `json:"pairingViolations"`
 }
 
 // pipelinesSchemaSet is every shape in the pipelines schema, compiled.
 type pipelinesSchemaSet struct {
-	list, document, request, failure *jsonschema.Schema
+	list, document, request, save, saved, failure *jsonschema.Schema
 }
 
 func pipelinesSchemas(t *testing.T) pipelinesSchemaSet {
@@ -61,6 +68,8 @@ func pipelinesSchemas(t *testing.T) pipelinesSchemaSet {
 		list:     compile(""),
 		document: compile("#/$defs/pipelineDocument"),
 		request:  compile("#/$defs/createPipelineRequest"),
+		save:     compile("#/$defs/savePipelineRequest"),
+		saved:    compile("#/$defs/pipelineSaved"),
 		failure:  compile("#/$defs/pipelinesError"),
 	}
 }
@@ -76,7 +85,8 @@ func loadPipelinesFixtures(t *testing.T) pipelinesFixtureFile {
 		t.Fatalf("decode the shared pipelines fixtures: %v", err)
 	}
 	for name, set := range map[string]directoryFixtureSet{
-		"lists": loaded.Lists, "documents": loaded.Documents, "requests": loaded.Requests, "errors": loaded.Errors,
+		"lists": loaded.Lists, "documents": loaded.Documents, "requests": loaded.Requests,
+		"saveRequests": loaded.SaveRequests, "saved": loaded.Saved, "errors": loaded.Errors,
 	} {
 		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
@@ -101,6 +111,8 @@ func TestThePipelinesFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{"list", fixtures.Lists, schemas.list, func() any { return &PipelineList{} }},
 		{"document", fixtures.Documents, schemas.document, func() any { return &PipelineDocument{} }},
 		{"request", fixtures.Requests, schemas.request, func() any { return &CreatePipelineRequest{} }},
+		{"saveRequest", fixtures.SaveRequests, schemas.save, func() any { return &SavePipelineRequest{} }},
+		{"saved", fixtures.Saved, schemas.saved, func() any { return &PipelineSaved{} }},
 		{"error", fixtures.Errors, schemas.failure, func() any { return &PipelinesError{} }},
 	} {
 		for _, fixture := range group.set.Valid {
@@ -168,6 +180,95 @@ func assertPipelinesPairings(t *testing.T, value any) {
 		}
 		if typed.Problems != nil && typed.Error != PipelinesErrorKindInvalid {
 			t.Errorf("a %s error has problems", typed.Error)
+		}
+		// A save's changed error is the one answer that says what the file
+		// has now (#78).
+		if typed.Sha256 != nil && typed.Error != PipelinesErrorKindChanged {
+			t.Errorf("a %s error has a hash", typed.Error)
+		}
+	}
+}
+
+// The pipeline the save fixtures carry is a pipeline the pipeline schema
+// accepts, as the opened documents' is: the agent validates it again before
+// it writes anything (#78).
+func TestTheSaveFixturesCarryAPipelineTheSchemaAccepts(t *testing.T) {
+	t.Parallel()
+	fixtures := loadPipelinesFixtures(t)
+	compiler := jsonschema.NewCompiler()
+	raw, err := os.ReadFile("../pipeline/pipeline.schema.json")
+	if err != nil {
+		t.Fatalf("read the pipeline schema copy: %v", err)
+	}
+	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("decode the pipeline schema: %v", err)
+	}
+	const id = "https://github.com/zssvaidar/kpv/schema/pipeline.schema.json"
+	if err := compiler.AddResource(id, document); err != nil {
+		t.Fatalf("add the pipeline schema: %v", err)
+	}
+	schema, err := compiler.Compile(id)
+	if err != nil {
+		t.Fatalf("compile the pipeline schema: %v", err)
+	}
+	for _, fixture := range fixtures.SaveRequests.Valid {
+		var request SavePipelineRequest
+		if err := json.Unmarshal(fixture.Body, &request); err != nil {
+			t.Fatalf("%s does not parse: %v", fixture.Name, err)
+		}
+		encoded, err := json.Marshal(request.Pipeline)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := schema.Validate(decodeDocument(t, encoded)); err != nil {
+			t.Errorf("%s carries a pipeline the pipeline schema refuses (%s): %v", fixture.Name, fixture.Why, err)
+		}
+	}
+}
+
+// pipelinesPairingsHold reports whether a value keeps every pairing the
+// schema states in words, as sourcePairingsHold does for the source shapes.
+func pipelinesPairingsHold(value any) bool {
+	typed, ok := value.(*PipelinesError)
+	if !ok {
+		return true
+	}
+	return (typed.Error == PipelinesErrorKindRootUnavailable) == (typed.Reason != nil) &&
+		(typed.Error == PipelinesErrorKindUnreadable) == (typed.Unreadable != nil) &&
+		(typed.Problems == nil || typed.Error == PipelinesErrorKindInvalid) &&
+		(typed.Sha256 == nil || typed.Error == PipelinesErrorKindChanged)
+}
+
+// A pairing violation passes the schema, because the schema cannot state the
+// pairing, and breaks one of them.
+func TestThePipelinesPairingViolationsPassTheSchemaAndBreakAPairing(t *testing.T) {
+	t.Parallel()
+	fixtures := loadPipelinesFixtures(t)
+	schemas := pipelinesSchemas(t)
+	if len(fixtures.PairingViolations.Errors) == 0 {
+		t.Fatal("there are no pairing violations, so nothing is asserted")
+	}
+	for _, fixture := range fixtures.PairingViolations.Errors {
+		if err := schemas.failure.Validate(decodeDocument(t, fixture.Body)); err != nil {
+			t.Errorf("pairing violation %s should pass the schema: %v", fixture.Name, err)
+		}
+		answer := &PipelinesError{}
+		if err := json.Unmarshal(fixture.Body, answer); err != nil {
+			t.Fatalf("%s does not parse: %v", fixture.Name, err)
+		}
+		if pipelinesPairingsHold(answer) {
+			t.Errorf("pairing violation %s keeps every pairing (%s)", fixture.Name, fixture.Why)
+		}
+	}
+	// Every valid error fixture keeps them.
+	for _, fixture := range fixtures.Errors.Valid {
+		answer := &PipelinesError{}
+		if err := json.Unmarshal(fixture.Body, answer); err != nil {
+			t.Fatalf("%s does not parse: %v", fixture.Name, err)
+		}
+		if !pipelinesPairingsHold(answer) {
+			t.Errorf("the valid error %s breaks a pairing (%s)", fixture.Name, fixture.Why)
 		}
 	}
 }

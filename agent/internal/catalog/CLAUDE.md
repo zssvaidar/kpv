@@ -93,6 +93,41 @@ Open and create (`open.go`, `create.go`)
   `beforeWrite`, `beforeGitignore`, `scanning`, `beforePin`, `midSourceWrite`,
   `beforeSourcePin`); every test uses a scratch home and roots store
 
+The save (`save.go`, #78)
+
+- `Save` writes an opened pipeline's edits to its `pipeline.yaml`. It is
+  handed the pipeline as JSON (so `internal/httpapi` carries it without
+  importing `internal/pipeline`), the `Location`, and the SHA-256 the open
+  answered, and answers the hash of the bytes it wrote
+- the order of the checks is the order the acceptance criteria need:
+  the location and a non-empty hash (`invalid`), then the document is parsed,
+  validated and rendered with `pipeline.MarshalYAML` before anything is
+  touched (`invalid` with its problems, sorted as the list sorts them), then a
+  rendering over 1 MiB is `tooLarge`, so nothing is written that the list
+  would refuse to read back (`MaxFileSize`)
+- then the pipeline directory is pinned as `Open` pins it (an authorized,
+  available root; `notFound`, `rootUnavailable`, `notAuthorized`,
+  `unreadable`, `link`), and the file's **bytes** are read through the pin
+  (`readBytesIn`, `file.go`), not parsed: a file whose content no longer
+  parses, is no longer valid, or is no longer UTF-8 is still a file whose hash
+  can be compared, so it answers `changed` with the hash it has now, never
+  `unreadable`. `unreadable` is only a file that cannot be read at all (a
+  link, not a regular file, over 1 MiB, an unsearchable directory)
+- a hash that differs is `changed` with the current hash in `Error.SHA256`
+  and nothing is written. The root is asked about once more after the read,
+  then the file is written with `Path.WriteAtomically` by its single name in
+  the pin, which keeps an existing file's mode
+- saves hold `Catalog.source`, the same lock `WriteSource` and `WithFiles`
+  take, so a save never interleaves with a source write or a #43 apply, and
+  two concurrent saves with the same hash leave exactly one written and the
+  other `changed`
+- after a written save, leftover `.pipeline.yaml.tmp-*` **regular** files in
+  the pipeline directory are removed (`sweepTemporaries`): a directory or a
+  link with that prefix is left alone, a failure is only logged, and a
+  refused save sweeps nothing. The list, open and create never remove
+  anything
+- tests: `save_test.go`
+
 Source files (`source.go`, #87)
 
 - `ReadSource` and `WriteSource` address a file by the pipeline's `Location`

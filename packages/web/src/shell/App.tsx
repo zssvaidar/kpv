@@ -5,8 +5,14 @@
 // which block is selected in it, with the controls to edit the chain (#11),
 // and the form that configures it: for the Kafka source or destination (#12),
 // and for a processing step of any type (#13, #88). An entry that did not
-// open says why in place of the graph. Edits are kept here, in memory, as the pipeline the
-// graph draws; saving them is #3. So is what was typed into a form and not
+// open says why in place of the graph. Edits are kept here, in memory, as the
+// pipeline the graph draws, and written back to the pipeline's pipeline.yaml
+// by Save (#78), which sends the pipeline as it is here and the hash the open
+// answered, so a file changed on disk since it was opened is never written
+// over. Whether there is anything to save is a comparison with what was last
+// written (`unsavedEdits`), so an edit that puts the pipeline back as it was
+// counts as nothing to save, and going back to the list with edits unsaved
+// asks first. So is what was typed into a form and not
 // yet saved into that pipeline, per block, so selecting another block keeps
 // it.
 //
@@ -77,6 +83,7 @@ import { StepBlockForm } from '../panel/StepBlockForm.tsx';
 import { DirectoryPicker } from '../picker/DirectoryPicker.tsx';
 import {
   createPipelinesController,
+  unsavedEdits,
   type PipelinesController,
 } from '../pipelines/controller.ts';
 import { EnvTrackingNotice } from '../pipelines/EnvTrackingNotice.tsx';
@@ -85,6 +92,8 @@ import {
   pickerAnchor,
   PipelinesView,
 } from '../pipelines/PipelinesScreen.tsx';
+import { SaveControls } from '../pipelines/SaveControls.tsx';
+import { saveWords } from '../pipelines/words.ts';
 import {
   createReviewController,
   type ReviewController,
@@ -122,6 +131,20 @@ const noPaths: readonly string[] = [];
 /** What the person is asked before typed code is dropped. */
 export const discardQuestion = (paths: readonly string[]): string =>
   `Discard the unsaved code in ${paths.join(', ')}? The file${paths.length === 1 ? '' : 's'} on disk stay${paths.length === 1 ? 's' : ''} as last saved.`;
+
+/**
+ * What the person is asked before leaving a pipeline that holds anything
+ * unsaved: edits to the pipeline (#78), typed code (#14), or both in one
+ * question. `null` when there is nothing to ask about.
+ */
+export const leaveQuestion = (
+  edits: boolean,
+  paths: readonly string[],
+): string | null => {
+  if (!edits) return paths.length === 0 ? null : discardQuestion(paths);
+  if (paths.length === 0) return saveWords.discard;
+  return `Discard the unsaved changes to this pipeline and the unsaved code in ${paths.join(', ')}? pipeline.yaml and the file${paths.length === 1 ? '' : 's'} on disk stay as last saved.`;
+};
 
 export function App(props: {
   client: AgentClient | null;
@@ -503,6 +526,19 @@ export function Shell(props: {
         </button>
       </div>
     );
+  // Save (#78): writes the pipeline as it is here into its pipeline.yaml,
+  // with whether there is anything to save. Shown while disconnected too,
+  // with Save disabled and the connection state as the reason, as the code
+  // editor's Save is (#14).
+  const saveControls =
+    listed.opened === null || pipeline === null ? null : (
+      <SaveControls
+        state={listed}
+        actions={pipelines}
+        pipeline={pipeline}
+        offline={offline}
+      />
+    );
   // Whether git tracks the opened pipeline's .env (#73): a warning when it
   // does, one sentence when the agent could not tell, nothing otherwise.
   const envNotice =
@@ -569,18 +605,18 @@ export function Shell(props: {
                 type="button"
                 className="back-to-pipelines"
                 onClick={() => {
-                  if (
-                    unsavedCode.length > 0 &&
-                    !ask(discardQuestion(unsavedCode))
-                  ) {
-                    return;
-                  }
+                  const question = leaveQuestion(
+                    unsavedEdits(listed, pipeline),
+                    unsavedCode,
+                  );
+                  if (question !== null && !ask(question)) return;
                   pipelines.close();
                 }}
               >
                 Back to the pipelines
               </button>
             )}
+            {saveControls}
             {envNotice}
             {stagedSummary}
             {reviewPanel}
@@ -593,6 +629,7 @@ export function Shell(props: {
         ) : graph !== null && listed.opened !== null ? (
           <>
             {notice}
+            {saveControls}
             {envNotice}
             {stagedSummary}
             {reviewPanel}

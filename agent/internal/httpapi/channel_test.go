@@ -732,7 +732,8 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// directoriesPattern is the directory browsing endpoint (#7), registered
 	// the same way for the same reason, and held to the same rejection matrix
 	// in directories_test.go. The three root patterns are #63's, held to it
-	// in roots_test.go. The three pipeline patterns are #48's, held to it in
+	// in roots_test.go. The four pipeline patterns are #48's and #78's, held to
+	// it in
 	// pipelines_test.go. The five connection patterns are #24's, held to it
 	// in connections_test.go. The two source patterns are #87's, held to it
 	// in sources_test.go. The six working-copy patterns are #43's, held to it
@@ -741,6 +742,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"r.pattern": true, "channelPattern": true, "directoriesPattern": true,
 		"rootsListPattern": true, "rootsAuthorizePattern": true, "rootsRevokePattern": true,
 		"pipelinesListPattern": true, "pipelinesOpenPattern": true, "pipelinesCreatePattern": true,
+		"pipelinesSavePattern":   true,
 		"connectionsListPattern": true, "connectionsNamesPattern": true, "connectionsCreatePattern": true,
 		"connectionsUpdatePattern": true, "connectionsDeletePattern": true,
 		"sourceReadPattern": true, "sourceWritePattern": true,

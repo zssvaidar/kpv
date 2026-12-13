@@ -12,19 +12,21 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 )
 
-// The pipeline endpoints (#48): list every pipeline under the authorized
-// roots, open one by its root and directory, and create one. They are
+// The pipeline endpoints (#48, #78): list every pipeline under the
+// authorized roots, open one by its root and directory, create one, and save
+// an opened one's edits back to its pipeline.yaml. They are
 // registered by newHandler beside the root endpoints, inside the same wrap,
 // for the reason directoriesPattern gives: they need state the guard carries
 // and answer structured errors. Every shape they take and answer is
 // generated from schema/pipelines.schema.json.
 //
-// POST changes state, so #58's relaxation does not reach it, as for
+// POST and PUT change state, so #58's relaxation does not reach them, as for
 // rootsAuthorizePattern.
 const (
 	pipelinesListPattern   = "GET /api/pipelines"
 	pipelinesOpenPattern   = "GET /api/pipelines/open"
 	pipelinesCreatePattern = "POST /api/pipelines"
+	pipelinesSavePattern   = "PUT /api/pipelines"
 )
 
 // The open route's query parameters. directory is left out for a root that
@@ -37,6 +39,14 @@ const (
 // maxCreateRequestBytes caps a create body: a root path of at most 4096
 // bytes, a name of at most 256 characters and three short values.
 const maxCreateRequestBytes = 8192
+
+// maxSaveRequestBytes caps a save body (#78). A pipeline.yaml is at most
+// catalog.MaxFileSize, and the JSON of a pipeline that renders to that much
+// YAML is bounded by the same multiple of it that a source write allows
+// (maxSourceRequestBytes), plus room for the root, directory, hash and keys.
+// A body over this is invalid without being read further; a pipeline that
+// fits it and renders to over catalog.MaxFileSize is tooLarge.
+const maxSaveRequestBytes = 6*catalog.MaxFileSize + 16384
 
 // pipelinesFailure is the whole of a failed pipeline request's answer: a
 // status, a kind and a fixed sentence.
@@ -51,7 +61,7 @@ type pipelinesFailure struct {
 // is in pipeline.yaml (or would be), not the disk.
 var pipelinesFailures = map[PipelinesErrorKind]pipelinesFailure{
 	PipelinesErrorKindInvalid: {http.StatusBadRequest,
-		"name a listed root and one directory name in it, or send a create request whose fields make a valid pipeline"},
+		"name a listed root and one directory name in it, and send a create request whose fields make a valid pipeline or a save whose pipeline is one"},
 	PipelinesErrorKindNotAuthorized: {http.StatusForbidden,
 		"this is not an authorized project directory"},
 	PipelinesErrorKindRootUnavailable: {http.StatusConflict,
@@ -63,7 +73,9 @@ var pipelinesFailures = map[PipelinesErrorKind]pipelinesFailure{
 	PipelinesErrorKindRootIsPipeline: {http.StatusConflict,
 		"this project directory is itself a pipeline, so a pipeline cannot be created inside it"},
 	PipelinesErrorKindChanged: {http.StatusConflict,
-		"the new pipeline's directory was replaced before it was written into, so nothing was written"},
+		"nothing was written: this pipeline.yaml changed on disk since it was opened, or the new pipeline's directory was replaced before it was written into"},
+	PipelinesErrorKindTooLarge: {http.StatusRequestEntityTooLarge,
+		"this pipeline is over 1 MiB written out, more than a pipeline.yaml the agent reads back"},
 	PipelinesErrorKindNoFreeID: {http.StatusConflict,
 		"every id this name gives is already taken"},
 	PipelinesErrorKindIo: {http.StatusInternalServerError,
@@ -131,6 +143,30 @@ func (g *guard) pipelinesCreateRoute() http.HandlerFunc {
 			return
 		}
 		writeJSONStatus(w, http.StatusOK, answer)
+	}
+}
+
+// pipelinesSaveRoute answers PUT /api/pipelines (#78).
+func (g *guard) pipelinesSaveRoute() http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if g.pipelines == nil {
+			reject(w)
+			return
+		}
+		request, ok := readSaveRequest(w, r)
+		if !ok {
+			writePipelinesError(w, &catalog.Error{Kind: catalog.KindInvalid})
+			return
+		}
+		sum, err := g.pipelines.Save(request)
+		if err != nil {
+			g.logger.Debug("a pipeline was not saved", "kind", string(catalog.KindOf(err)))
+			writePipelinesError(w, err)
+			return
+		}
+		writeJSONStatus(w, http.StatusOK, PipelineSaved{
+			Root: request.Root, Directory: directoryOf(request.Directory), Sha256: sum,
+		})
 	}
 }
 
@@ -327,6 +363,132 @@ func unicodeEscapeAt(body []byte, index int) (value int, width int, ok bool) {
 	return value, escape, true
 }
 
+// saveFields are the save request's fields, each given at most once and
+// spelled exactly so. root, pipeline and expectedSha256 are required;
+// directory is left out for a root that is itself the pipeline.
+var saveFields = []string{"root", "directory", "pipeline", "expectedSha256"}
+
+// readSaveRequest reads a SavePipelineRequest body (#78), or false for
+// anything that is not exactly one: a Content-Type other than
+// application/json, a body over maxSaveRequestBytes or not UTF-8, anything
+// but one JSON object, a key that is not one of saveFields exactly (a key
+// that matches one only ignoring case is refused), a key given twice, root,
+// pipeline or expectedSha256 missing, a field of the wrong type, an empty
+// root or directory, an expectedSha256 that is not a lowercase hex SHA-256,
+// or a pipeline that is not one JSON object or holds a key twice anywhere
+// inside it. The top level is read token by token, for the reason
+// readRootRequest gives; the pipeline is taken as the exact bytes it was sent
+// as and handed to the catalog, which validates it against the pipeline
+// schema.
+func readSaveRequest(w http.ResponseWriter, r *http.Request) (catalog.SaveRequest, bool) {
+	if !isJSONContentType(r.Header.Values("Content-Type")) {
+		return catalog.SaveRequest{}, false
+	}
+	body, ok := readRequestBody(w, r, maxSaveRequestBytes)
+	if !ok {
+		return catalog.SaveRequest{}, false
+	}
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	if opening, err := decoder.Token(); err != nil || opening != json.Delim('{') {
+		return catalog.SaveRequest{}, false
+	}
+	known := map[string]bool{}
+	for _, field := range saveFields {
+		known[field] = true
+	}
+	values := map[string]string{}
+	var document json.RawMessage
+	for decoder.More() {
+		key, err := decoder.Token()
+		name, isString := key.(string)
+		if err != nil || !isString || !known[name] {
+			return catalog.SaveRequest{}, false
+		}
+		if _, seen := values[name]; seen || (name == "pipeline" && document != nil) {
+			return catalog.SaveRequest{}, false
+		}
+		if name == "pipeline" {
+			if err := decoder.Decode(&document); err != nil || !isJSONObject(document) {
+				return catalog.SaveRequest{}, false
+			}
+			continue
+		}
+		value, err := decoder.Token()
+		text, isString := value.(string)
+		if err != nil || !isString {
+			return catalog.SaveRequest{}, false
+		}
+		values[name] = text
+	}
+	if closing, err := decoder.Token(); err != nil || closing != json.Delim('}') {
+		return catalog.SaveRequest{}, false
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return catalog.SaveRequest{}, false
+	}
+	root, hasRoot := values["root"]
+	directory, hasDirectory := values["directory"]
+	sum, hasSum := values["expectedSha256"]
+	switch {
+	case !hasRoot || root == "" || (hasDirectory && directory == "") || document == nil:
+		return catalog.SaveRequest{}, false
+	case !hasSum || !sha256Pattern.MatchString(sum):
+		return catalog.SaveRequest{}, false
+	}
+	return catalog.SaveRequest{
+		Location:       catalog.Location{Root: root, Directory: directory},
+		Pipeline:       document,
+		ExpectedSHA256: sum,
+	}, true
+}
+
+// isJSONObject reports whether document is one JSON object with no key given
+// twice, at any depth. encoding/json keeps the last of two keys, so a
+// document with one would mean something different to a reader that keeps the
+// first; the agent refuses it rather than choose for the sender, as the other
+// bodies' token-by-token readers do for their own keys.
+func isJSONObject(document []byte) bool {
+	decoder := json.NewDecoder(bytes.NewReader(document))
+	opening, err := decoder.Token()
+	if err != nil || opening != json.Delim('{') {
+		return false
+	}
+	// One set of keys per object still open, innermost last.
+	levels := []map[string]bool{{}}
+	for len(levels) > 0 {
+		if !decoder.More() {
+			if _, err := decoder.Token(); err != nil {
+				return false
+			}
+			levels = levels[:len(levels)-1]
+			continue
+		}
+		keys := levels[len(levels)-1]
+		if keys != nil {
+			key, err := decoder.Token()
+			name, isString := key.(string)
+			if err != nil || !isString || keys[name] {
+				return false
+			}
+			keys[name] = true
+		}
+		value, err := decoder.Token()
+		if err != nil {
+			return false
+		}
+		switch value {
+		case json.Delim('{'):
+			levels = append(levels, map[string]bool{})
+		case json.Delim('['):
+			levels = append(levels, nil)
+		}
+	}
+	if _, err := decoder.Token(); !errors.Is(err, io.EOF) {
+		return false
+	}
+	return true
+}
+
 // writePipelinesError answers a failed pipeline request from the *catalog.Error
 // err is: its kind's status and sentence, and the details the schema lets a
 // PipelinesError carry.
@@ -352,6 +514,14 @@ func writePipelinesError(w http.ResponseWriter, err error) {
 	case PipelinesErrorKindInvalid:
 		if len(fault.Problems) > 0 {
 			answer.Problems = pipelineProblemsOf(fault.Problems)
+		}
+	case PipelinesErrorKindChanged:
+		// A save that found pipeline.yaml with another hash says which, so
+		// the page can tell a changed file from a replaced directory; never
+		// the file's bytes.
+		if sha256Pattern.MatchString(fault.SHA256) {
+			sum := fault.SHA256
+			answer.Sha256 = &sum
 		}
 	}
 	if fault.DirectoryLeftBehind != nil {

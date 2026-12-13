@@ -52,7 +52,7 @@ export type EnvTrackingReason =
   | 'checksumMismatch'
   | 'corrupt';
 /**
- * Why a pipeline request failed; a client branches on this, not on the message. invalid: the request is not well formed, the directory name is empty, ., .. or holds /, \ or NUL, or a create field fails the pipeline schema. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no pipeline at that root and directory, or it is not one the list would show. unreadable: pipeline.yaml is there and did not load. rootIsPipeline: a create into a root that is itself a pipeline. changed: the directory a create made was replaced before it was written into, so nothing was. noFreeId: every id derived from the name is taken. io: anything else.
+ * Why a pipeline request failed; a client branches on this, not on the message. invalid: the request is not well formed, the directory name is empty, ., .. or holds /, \ or NUL, or a create field fails the pipeline schema. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no pipeline at that root and directory, or it is not one the list would show. unreadable: pipeline.yaml is there and did not load. rootIsPipeline: a create into a root that is itself a pipeline. changed: nothing was written, because a save found pipeline.yaml no longer has the hash it was opened with (sha256 says what it has now), or the directory a create made was replaced before it was written into. tooLarge: the pipeline a save would write is over 1 MiB rendered, the most the list reads. noFreeId: every id derived from the name is taken. io: anything else.
  *
  * This interface was referenced by `PipelineList`'s JSON-Schema
  * via the `definition` "pipelinesErrorKind".
@@ -65,11 +65,12 @@ export type PipelinesErrorKind =
   | 'unreadable'
   | 'rootIsPipeline'
   | 'changed'
+  | 'tooLarge'
   | 'noFreeId'
   | 'io';
 
 /**
- * Every pipeline under the authorized project roots, as the agent's pipeline endpoints answer it (#48): GET /api/pipelines lists them, GET /api/pipelines/open answers a PipelineDocument, and POST /api/pipelines takes a CreatePipelineRequest and answers the PipelineDocument it created. A request that could not be served is answered with a PipelinesError instead. A pipeline is a directory holding pipeline.yaml: an authorized root itself, or a directory directly inside one. It is addressed by its root and directory name, never by its id, because two directories can hold the same id. This file is the single source of truth for every request and response shape of those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Every pipeline under the authorized project roots, as the agent's pipeline endpoints answer it (#48): GET /api/pipelines lists them, GET /api/pipelines/open answers a PipelineDocument, POST /api/pipelines takes a CreatePipelineRequest and answers the PipelineDocument it created, and PUT /api/pipelines takes a SavePipelineRequest and answers a PipelineSaved (#78). A request that could not be served is answered with a PipelinesError instead. A pipeline is a directory holding pipeline.yaml: an authorized root itself, or a directory directly inside one. It is addressed by its root and directory name, never by its id, because two directories can hold the same id. This file is the single source of truth for every request and response shape of those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface PipelineList {
   /**
@@ -207,7 +208,7 @@ export interface PipelineDocument {
    */
   pipeline: {};
   /**
-   * The SHA-256 of the bytes of pipeline.yaml, in lowercase hex.
+   * The SHA-256 of the bytes of pipeline.yaml, in lowercase hex. A save sends it back as expectedSha256, so a file changed on disk since it was opened is never written over (#78).
    */
   sha256: string;
   envTracking: EnvTracking;
@@ -255,7 +256,45 @@ export interface CreatePipelineRequest {
   networkMode: string;
 }
 /**
- * The answer to a pipeline request that could not be served: a kind and a fixed message for that kind, and nothing from the underlying error. No path is carried but the root and directory the request named. reason is present exactly when error is rootUnavailable, unreadable exactly when error is unreadable, problems only when error is invalid because a field fails the pipeline schema, and directoryLeftBehind only on a create that failed after it made the pipeline's directory.
+ * The body of PUT /api/pipelines (#78): the edits made in the graph to an opened pipeline, written back to its pipeline.yaml. It is sent as Content-Type: application/json, is at most 6291456 bytes, and carries each field exactly once, spelled exactly so, with no key given twice anywhere inside pipeline. The pipeline is validated against the pipeline schema and rendered by the agent before anything on disk is touched; a pipeline whose rendered pipeline.yaml would be over 1 MiB is tooLarge. root and directory address the pipeline as the open route takes them, directory left out for a root that is itself the pipeline.
+ *
+ * This interface was referenced by `PipelineList`'s JSON-Schema
+ * via the `definition` "savePipelineRequest".
+ */
+export interface SavePipelineRequest {
+  /**
+   * The pipeline's root, as listed.
+   */
+  root: string;
+  /**
+   * The pipeline's directory in that root, left out for a root that is itself the pipeline.
+   */
+  directory?: string;
+  /**
+   * The pipeline to write. It is a schema/pipeline.schema.json document, which a $ref cannot reach from here, so the page checks it with the generated pipeline Zod before sending and the agent validates it again before writing.
+   */
+  pipeline: {};
+  /**
+   * The SHA-256 the open answered, or the one the last save answered. A pipeline.yaml that no longer has it is the changed error, carrying its current sha256, and nothing is written.
+   */
+  expectedSha256: string;
+}
+/**
+ * The answer to a successful PUT /api/pipelines (#78): where the pipeline was written and the SHA-256 of the bytes now in its pipeline.yaml, which the next save sends as expectedSha256.
+ *
+ * This interface was referenced by `PipelineList`'s JSON-Schema
+ * via the `definition` "pipelineSaved".
+ */
+export interface PipelineSaved {
+  root: string;
+  directory?: string;
+  /**
+   * The SHA-256 of the bytes written, in lowercase hex.
+   */
+  sha256: string;
+}
+/**
+ * The answer to a pipeline request that could not be served: a kind and a fixed message for that kind, and nothing from the underlying error. No path is carried but the root and directory the request named. reason is present exactly when error is rootUnavailable, unreadable exactly when error is unreadable, problems only when error is invalid because the pipeline a create or a save would write fails the pipeline schema, directoryLeftBehind only on a create that failed after it made the pipeline's directory, and sha256 only when error is changed because a save found pipeline.yaml no longer has the hash it was opened with.
  *
  * This interface was referenced by `PipelineList`'s JSON-Schema
  * via the `definition` "pipelinesError".
@@ -278,4 +317,8 @@ export interface PipelinesError {
    * Whether the directory the create made is still there. True when it could not be shown to be the empty directory the create made, which is then never removed.
    */
   directoryLeftBehind?: boolean;
+  /**
+   * The SHA-256 pipeline.yaml has now, sent only with a changed error from a save, so the page can say what it would be replacing. Never the file's bytes.
+   */
+  sha256?: string;
 }

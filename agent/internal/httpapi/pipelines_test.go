@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -89,6 +90,60 @@ func (tree *pipelinesTree) create(t *testing.T, body string) response {
 	return tree.server.do(t, want)
 }
 
+// save sends a PUT /api/pipelines with body.
+func (tree *pipelinesTree) save(t *testing.T, body string) response {
+	t.Helper()
+	want := tree.server.allowed("/api/pipelines")
+	want.method = http.MethodPut
+	want.body = body
+	want.headers = http.Header{"Content-Type": {"application/json"}}
+	return tree.server.do(t, want)
+}
+
+// saveBody is a save of the document, with the pipeline edited by fn.
+func saveBody(t *testing.T, document PipelineDocument, hash string, fn func(map[string]any)) string {
+	t.Helper()
+	edited := map[string]any{}
+	for key, value := range document.Pipeline {
+		edited[key] = value
+	}
+	if fn != nil {
+		fn(edited)
+	}
+	request := map[string]any{"root": document.Root, "pipeline": edited, "expectedSha256": hash}
+	if document.Directory != nil {
+		request["directory"] = *document.Directory
+	}
+	body, err := json.Marshal(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
+}
+
+// aFilterStep adds one filter step, as an edit in the graph would.
+func aFilterStep(pipeline map[string]any) {
+	pipeline["processingSteps"] = []any{map[string]any{
+		"id": "drop-test", "type": "filter",
+		"configuration": map[string]any{"expression": `payload.kind != "test"`},
+	}}
+}
+
+func savedFrom(t *testing.T, answer response) PipelineSaved {
+	t.Helper()
+	if answer.Status != http.StatusOK {
+		t.Fatalf("want a 200 saved, got %s", answer)
+	}
+	if err := pipelinesSchemas(t).saved.Validate(decodeDocument(t, []byte(answer.Body))); err != nil {
+		t.Fatalf("the answer is not valid against the schema: %v\n%s", err, answer.Body)
+	}
+	var saved PipelineSaved
+	if err := json.Unmarshal([]byte(answer.Body), &saved); err != nil {
+		t.Fatal(err)
+	}
+	return saved
+}
+
 func (tree *pipelinesTree) list(t *testing.T) PipelineList {
 	t.Helper()
 	answer := tree.server.do(t, tree.server.allowed("/api/pipelines"))
@@ -165,7 +220,7 @@ func TestThePipelineEndpointsAreBehindTheChecks(t *testing.T) {
 	server := tree.server
 	jsonType := http.Header{"Content-Type": {"application/json"}}
 	body := createBody(tree.root, "Made by an attacker")
-	for _, pattern := range []string{pipelinesListPattern, pipelinesOpenPattern, pipelinesCreatePattern} {
+	for _, pattern := range []string{pipelinesListPattern, pipelinesOpenPattern, pipelinesCreatePattern, pipelinesSavePattern} {
 		method, path := methodAndPathOf(t, pattern)
 		if pattern == pipelinesOpenPattern {
 			path = openPath(url.Values{"root": {tree.root}, "directory": {"orders"}})
@@ -208,7 +263,7 @@ func TestThePipelineEndpointsAreBehindTheChecks(t *testing.T) {
 func TestAServerWithNoCatalogRejectsTheEndpointsUniformly(t *testing.T) {
 	t.Parallel()
 	server := startServer(t, Options{})
-	for _, pattern := range []string{pipelinesListPattern, pipelinesOpenPattern, pipelinesCreatePattern} {
+	for _, pattern := range []string{pipelinesListPattern, pipelinesOpenPattern, pipelinesCreatePattern, pipelinesSavePattern} {
 		method, path := methodAndPathOf(t, pattern)
 		want := server.allowed(path + "?root=/x")
 		want.method = method
@@ -455,7 +510,8 @@ func TestEveryPipelinesErrorTheEndpointsSendIsValidAndFixed(t *testing.T) {
 	for kind, failure := range pipelinesFailures {
 		recorded := httptest.NewRecorder()
 		fault := &catalog.Error{Kind: catalog.ErrorKind(kind), Reason: projectfs.KindChanged, DirectoryLeftBehind: &left,
-			Unreadable: &catalog.Unreadable{Kind: catalog.UnreadableLink, Problems: []catalog.Problem{}}}
+			Unreadable: &catalog.Unreadable{Kind: catalog.UnreadableLink, Problems: []catalog.Problem{}},
+			SHA256:     strings.Repeat("a", 64)}
 		writePipelinesError(recorded, fault)
 		if recorded.Code != failure.status {
 			t.Errorf("%s answered %d, want %d", kind, recorded.Code, failure.status)
@@ -490,6 +546,7 @@ func TestPipelineRequestsLogKindsAndNoPath(t *testing.T) {
 	tree.list(t)
 	tree.open(t, "secret-name")
 	tree.create(t, createBody(tree.root, "Another secret"))
+	tree.save(t, `{"root":"`+tree.root+`","directory":"secret-name","pipeline":{"id":"secret-name"},"expectedSha256":"`+strings.Repeat("0", 64)+`"}`)
 	logs := tree.server.logs.String()
 	if !strings.Contains(logs, "kind=unreadable") {
 		t.Errorf("the refused open was not logged by kind: %s", logs)
@@ -578,5 +635,190 @@ func TestTheCreateTextRulesRefuseOnlyWhatTheySay(t *testing.T) {
 		if got := holdsLoneSurrogateEscape([]byte(body)); got != holds {
 			t.Errorf("holdsLoneSurrogateEscape(%s) is %v, want %v", body, got, holds)
 		}
+	}
+}
+
+func TestSaveWritesTheEditedPipelineAndAnswersItsNewHash(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	tree.write(t, "orders", minimalPipeline)
+	document := documentFrom(t, tree.open(t, "orders"))
+
+	saved := savedFrom(t, tree.save(t, saveBody(t, document, document.Sha256, aFilterStep)))
+	if saved.Root != tree.root || saved.Directory == nil || *saved.Directory != "orders" || saved.Sha256 == document.Sha256 {
+		t.Fatalf("the answer is %+v", saved)
+	}
+	// Nothing of the pipeline is echoed back.
+	answer := tree.save(t, saveBody(t, document, saved.Sha256, aFilterStep))
+	if strings.Contains(answer.Body, "drop-test") {
+		t.Errorf("the answer carries the pipeline: %s", answer.Body)
+	}
+	again := documentFrom(t, tree.open(t, "orders"))
+	steps, ok := again.Pipeline["processingSteps"].([]any)
+	if !ok || len(steps) != 1 {
+		t.Errorf("the saved pipeline is %+v", again.Pipeline)
+	}
+	// A save with the hash that is no longer there is changed, with the hash
+	// the file has now, and writes nothing.
+	failure := pipelinesFailureOf(t, tree.save(t, saveBody(t, document, document.Sha256, aFilterStep)), PipelinesErrorKindChanged)
+	if failure.Sha256 == nil || *failure.Sha256 != again.Sha256 {
+		t.Errorf("a stale save answered %+v, want the hash the file has now", failure.Sha256)
+	}
+	if third := documentFrom(t, tree.open(t, "orders")); third.Sha256 != again.Sha256 {
+		t.Error("a refused save wrote")
+	}
+}
+
+func TestSaveOfARootThatIsThePipelineTakesNoDirectory(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	single := filepath.Join(tree.home, "single")
+	mustMkdir(t, single)
+	if err := os.WriteFile(filepath.Join(single, "pipeline.yaml"), []byte(minimalPipeline), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tree.roots.Authorize(single); err != nil {
+		t.Fatal(err)
+	}
+	document := documentFrom(t, tree.server.do(t, tree.server.allowed(openPath(url.Values{"root": {single}}))))
+	saved := savedFrom(t, tree.save(t, saveBody(t, document, document.Sha256, aFilterStep)))
+	if saved.Directory != nil || saved.Root != single {
+		t.Errorf("the answer is %+v", saved)
+	}
+}
+
+func TestSaveAnswersEachRefusal(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	tree.write(t, "orders", minimalPipeline)
+	document := documentFrom(t, tree.open(t, "orders"))
+
+	// A pipeline the schema refuses says where, and writes nothing.
+	failure := pipelinesFailureOf(t, tree.save(t, saveBody(t, document, document.Sha256, func(p map[string]any) {
+		p["source"] = map[string]any{"id": "in", "type": "kafkaSource", "topic": "orders v1"}
+	})), PipelinesErrorKindInvalid)
+	if len(failure.Problems) == 0 || failure.Problems[0].Pointer != "/source/topic" {
+		t.Errorf("an invalid topic answered %+v", failure.Problems)
+	}
+	if again := documentFrom(t, tree.open(t, "orders")); again.Sha256 != document.Sha256 {
+		t.Error("an invalid save wrote")
+	}
+	// A directory with no pipeline at it.
+	gone := saveBody(t, PipelineDocument{Root: tree.root, Directory: stringPointer("gone"), Pipeline: document.Pipeline}, document.Sha256, nil)
+	pipelinesFailureOf(t, tree.save(t, gone), PipelinesErrorKindNotFound)
+	// A pipeline.yaml that no longer loads: the hash cannot be the opened one.
+	tree.write(t, "hand-edited", "id: [")
+	broken := saveBody(t, PipelineDocument{Root: tree.root, Directory: stringPointer("hand-edited"), Pipeline: document.Pipeline}, document.Sha256, nil)
+	if failure := pipelinesFailureOf(t, tree.save(t, broken), PipelinesErrorKindChanged); failure.Sha256 == nil {
+		t.Error("a hand-edited file answered no hash")
+	}
+	// A root nothing authorized, and one that was revoked.
+	outside := saveBody(t, PipelineDocument{Root: filepath.Join(tree.home, "elsewhere"), Pipeline: document.Pipeline}, document.Sha256, nil)
+	pipelinesFailureOf(t, tree.save(t, outside), PipelinesErrorKindNotAuthorized)
+	if _, err := tree.roots.Revoke(tree.root); err != nil {
+		t.Fatal(err)
+	}
+	pipelinesFailureOf(t, tree.save(t, saveBody(t, document, document.Sha256, aFilterStep)), PipelinesErrorKindNotAuthorized)
+}
+
+func stringPointer(text string) *string { return &text }
+
+func TestASaveBodyTheEndpointWillNotReasonAboutIsInvalid(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	tree.write(t, "orders", minimalPipeline)
+	document := documentFrom(t, tree.open(t, "orders"))
+	valid := saveBody(t, document, document.Sha256, aFilterStep)
+	hash := document.Sha256
+	cases := map[string]struct {
+		body         string
+		contentTypes []string
+	}{
+		"not JSON":                  {"root=" + tree.root, []string{"application/json"}},
+		"no Content-Type":           {valid, nil},
+		"a text Content-Type":       {valid, []string{"text/plain"}},
+		"an unknown field":          {strings.Replace(valid, "{", `{"path":"/x",`, 1), []string{"application/json"}},
+		"a key in another case":     {strings.Replace(valid, `"root"`, `"Root"`, 1), []string{"application/json"}},
+		"the root twice":            {strings.Replace(valid, "{", `{"root":"/other",`, 1), []string{"application/json"}},
+		"the pipeline twice":        {strings.Replace(valid, "{", `{"pipeline":{"id":"other"},`, 1), []string{"application/json"}},
+		"no pipeline":               {`{"root":"` + tree.root + `","directory":"orders","expectedSha256":"` + hash + `"}`, []string{"application/json"}},
+		"no hash":                   {`{"root":"` + tree.root + `","directory":"orders","pipeline":{}}`, []string{"application/json"}},
+		"an upper-case hash":        {strings.Replace(valid, hash, strings.ToUpper(hash), 1), []string{"application/json"}},
+		"a short hash":              {strings.Replace(valid, hash, hash[:63], 1), []string{"application/json"}},
+		"a hash that is not a hash": {strings.Replace(valid, hash, "not-a-hash", 1), []string{"application/json"}},
+		"a pipeline that is a string": {strings.Replace(valid, `"pipeline":{`, `"pipeline":"x","was":{`, 1),
+			[]string{"application/json"}},
+		"a duplicate key in the pipeline": {strings.Replace(valid, `"pipeline":{`, `"pipeline":{"id":"other",`, 1), []string{"application/json"}},
+		"an empty root":                   {strings.Replace(valid, `"root":"`+tree.root+`"`, `"root":""`, 1), []string{"application/json"}},
+		"an empty directory":              {strings.Replace(valid, `"directory":"orders"`, `"directory":""`, 1), []string{"application/json"}},
+		"two objects":                     {valid + valid, []string{"application/json"}},
+		"an array":                        {"[" + valid + "]", []string{"application/json"}},
+		"over the cap": {strings.Replace(valid, `"id":"orders"`,
+			`"id":"`+strings.Repeat("a", maxSaveRequestBytes)+`"`, 1), []string{"application/json"}},
+		"invalid UTF-8": {strings.Replace(valid, "orders", "orders\xff", 1), []string{"application/json"}},
+		"an empty body": {"", []string{"application/json"}},
+	}
+	for name, test := range cases {
+		t.Run(name, func(t *testing.T) {
+			want := tree.server.allowed("/api/pipelines")
+			want.method = http.MethodPut
+			want.body = test.body
+			if test.contentTypes != nil {
+				want.headers = http.Header{"Content-Type": test.contentTypes}
+			}
+			failure := pipelinesFailureOf(t, tree.server.do(t, want), PipelinesErrorKindInvalid)
+			if failure.Problems != nil {
+				t.Errorf("a malformed body answered problems %v", failure.Problems)
+			}
+		})
+	}
+	if again := documentFrom(t, tree.open(t, "orders")); again.Sha256 != document.Sha256 {
+		t.Error("a malformed save wrote")
+	}
+}
+
+func TestASaveOverTheFileSizeLimitIsTooLarge(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	tree.write(t, "orders", minimalPipeline)
+	document := documentFrom(t, tree.open(t, "orders"))
+	body := saveBody(t, document, document.Sha256, func(p map[string]any) {
+		steps := make([]any, 0, 12)
+		for index := 0; index < 12; index++ {
+			steps = append(steps, map[string]any{
+				"id": "step-" + strconv.Itoa(index), "type": "customCode",
+				"configuration": map[string]any{"entrypoint": "handle"},
+				"customCode": map[string]any{
+					"path": "src/step" + strconv.Itoa(index) + ".py", "symbol": strings.Repeat("s", 100_000),
+				},
+			})
+		}
+		p["processingSteps"] = steps
+	})
+	if len(body) > maxSaveRequestBytes {
+		t.Fatalf("the body is %d bytes, over the cap, so it would be invalid rather than tooLarge", len(body))
+	}
+	pipelinesFailureOf(t, tree.save(t, body), PipelinesErrorKindTooLarge)
+	if again := documentFrom(t, tree.open(t, "orders")); again.Sha256 != document.Sha256 {
+		t.Error("an oversized save wrote")
+	}
+}
+
+// A save is a write, so #58's relaxation does not reach it: the page's own
+// fetch with no Origin is rejected like any other.
+func TestASaveWithNoOriginIsRejected(t *testing.T) {
+	t.Parallel()
+	tree := newPipelinesTree(t)
+	tree.write(t, "orders", minimalPipeline)
+	document := documentFrom(t, tree.open(t, "orders"))
+	want := tree.server.pageFetch("/api/pipelines")
+	want.method = http.MethodPut
+	want.body = saveBody(t, document, document.Sha256, aFilterStep)
+	want.headers.Set("Content-Type", "application/json")
+	if answer := tree.server.do(t, want); answer.Status != rejectionStatus {
+		t.Errorf("an origin-less save was answered %s", answer)
+	}
+	if again := documentFrom(t, tree.open(t, "orders")); again.Sha256 != document.Sha256 {
+		t.Error("a rejected save wrote")
 	}
 }

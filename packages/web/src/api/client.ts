@@ -41,12 +41,15 @@ import type {
   CreatePipelineRequest,
   DirectoryError,
   DirectoryListing,
+  Pipeline,
   PipelineDocument,
   PipelineList,
   PipelineLocation,
+  PipelineSaved,
   PipelinesError,
   RootList,
   RootsError,
+  SavePipelineRequest,
   SourceError,
   SourceFile,
   SourceWriteRequest,
@@ -70,6 +73,7 @@ import {
   directoryListingSchema,
   pipelineDocumentSchema,
   pipelineListSchema,
+  pipelineSavedSchema,
   pipelinesErrorSchema,
   rootListSchema,
   rootsErrorSchema,
@@ -150,6 +154,16 @@ export type SourceWrite = SourceLocation &
     | { expectedAbsent: true; expectedSha256?: never }
   );
 
+/**
+ * A save of an opened pipeline (#78): the pipeline as the graph has it now,
+ * and the hash the open, or the last save, answered. There is no
+ * unconditional write, so the hash is not optional.
+ */
+export interface PipelineSave extends PipelineLocation {
+  pipeline: Pipeline;
+  expectedSha256: string;
+}
+
 /** Apply or discard (#43): the pipeline and the revision the review had. */
 export interface WorkcopyRevision extends PipelineLocation {
   revision: string;
@@ -207,6 +221,17 @@ export interface AgentClient {
   createPipeline(
     request: CreatePipelineRequest,
   ): Promise<AgentResult<PipelineDocument, PipelinesError>>;
+  /**
+   * Writes an opened pipeline's edits back to its `pipeline.yaml`:
+   * `PUT /api/pipelines` (#78). The answer is the hash of the bytes written,
+   * which the next save sends. A `pipeline.yaml` that no longer has
+   * `expectedSha256` is the `changed` error with the hash it has now, and
+   * nothing is written; a pipeline the agent's schema check refuses is
+   * `invalid` with its problems. Nothing of the pipeline comes back.
+   */
+  savePipeline(
+    save: PipelineSave,
+  ): Promise<AgentResult<PipelineSaved, PipelinesError>>;
   /**
    * One source file of a pipeline, its exact text and the SHA-256 of its
    * bytes: `GET /api/pipelines/source` (#87). The error's `error` is the
@@ -323,7 +348,8 @@ export function createAgentClient(
 ): AgentClient {
   // The one function that sends a request. The token goes in a header rather
   // than the URL, so it is not in any URL a request was made to. A request
-  // with a body is a roots route's RootRequest (#63), a pipeline create (#48),
+  // with a body is a roots route's RootRequest (#63), a pipeline create or
+  // save (#48, #78),
   // a connection create, update or delete (#24) or a source write (#87),
   // which the agent takes
   // only as application/json; the browser adds the page's Origin to a POST,
@@ -460,6 +486,24 @@ export function createAgentClient(
           destinationTopic: request.destinationTopic,
           networkMode: request.networkMode,
         },
+      );
+    },
+
+    savePipeline(save) {
+      const body: SavePipelineRequest = {
+        root: save.root,
+        pipeline: save.pipeline,
+        expectedSha256: save.expectedSha256,
+      };
+      if (save.directory !== undefined) {
+        body.directory = save.directory;
+      }
+      return call(
+        '/api/pipelines',
+        pipelineSavedParser,
+        pipelinesErrorParser,
+        'PUT',
+        body,
       );
     },
 
@@ -635,6 +679,8 @@ const pipelineListParser =
   pipelineListSchema as unknown as Parser<PipelineList>;
 const pipelineDocumentParser =
   pipelineDocumentSchema as unknown as Parser<PipelineDocument>;
+const pipelineSavedParser =
+  pipelineSavedSchema as unknown as Parser<PipelineSaved>;
 const pipelinesErrorParser =
   pipelinesErrorSchema as unknown as Parser<PipelinesError>;
 
@@ -698,6 +744,7 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 type RequestBody =
   | { path: string }
   | CreatePipelineRequest
+  | SavePipelineRequest
   | SourceWriteRequest
   | WorkcopyRevisionRequest
   | WorkcopySnapshotRequest
