@@ -157,7 +157,11 @@ func (f *fixture) mustCall(t *testing.T, method, target string, body any) answer
 func (f *fixture) populate(t *testing.T) {
 	f.mustCall(t, "POST", "/api/roots", map[string]any{"path": f.root})
 	f.mustCall(t, "POST", "/api/roots", map[string]any{"path": f.other})
-	created := f.mustCall(t, "POST", "/api/pipelines", map[string]any{"root": f.root, "name": "Orders", "language": "go",
+	// The fixture pipeline is Python (#70): it is the one language with a
+	// wired generator, so the generated-files routes' valid requests run
+	// their real paths (a preview answers, a resolve with a wrong
+	// pipelineSha256 answers changed) instead of unavailable.
+	created := f.mustCall(t, "POST", "/api/pipelines", map[string]any{"root": f.root, "name": "Orders", "language": "python",
 		"sourceTopic": "in.v1", "destinationTopic": "out.v1", "networkMode": "docker"})
 	var pipeline struct {
 		Directory string `json:"directory"`

@@ -87,6 +87,13 @@ export type * from './generated/workcopy-types.js';
 export * from './generated/workcopy-zod.js';
 export { workcopyJsonSchema } from './generated/workcopy-json-schema.js';
 
+// The generated-files preview and resolve endpoints (#70): the conflicts a
+// regeneration will not overwrite, the resolve request and its report, or an
+// error.
+export type * from './generated/generated-types.js';
+export * from './generated/generated-zod.js';
+export { generatedJsonSchema } from './generated/generated-json-schema.js';
+
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.
 export type {

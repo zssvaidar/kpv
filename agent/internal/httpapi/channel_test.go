@@ -738,7 +738,8 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// in connections_test.go. The two source patterns are #87's, held to it
 	// in sources_test.go, and the files pattern is #91's, held to it in
 	// sourcefiles_test.go. The six working-copy patterns are #43's, held to it
-	// in workcopies_test.go.
+	// in workcopies_test.go. The two generated-files patterns are #70's,
+	// held to it in generated_test.go.
 	want := map[string]bool{
 		"r.pattern": true, "channelPattern": true, "directoriesPattern": true,
 		"rootsListPattern": true, "rootsAuthorizePattern": true, "rootsRevokePattern": true,
@@ -747,6 +748,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"connectionsListPattern": true, "connectionsNamesPattern": true, "connectionsCreatePattern": true,
 		"connectionsUpdatePattern": true, "connectionsDeletePattern": true,
 		"sourceReadPattern": true, "sourceWritePattern": true, "sourceFilesPattern": true,
+		"generatedPreviewPattern": true, "generatedResolvePattern": true,
 		"workcopiesListPattern": true, "workcopyReviewPattern": true, "workcopyApplyPattern": true,
 		"workcopyRestorePattern": true, "workcopyDiscardPattern": true, "workcopySnapshotPattern": true,
 	}

@@ -10,7 +10,8 @@ Adding a route
   it wrapped in the one `guard`. Request-and-answer routes that read nothing
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
-  `/api/pipelines/source`, `/api/pipelines/files`, `/api/connections` and
+  `/api/pipelines/source`, `/api/pipelines/files`,
+  `/api/pipelines/generated`, `/api/connections` and
   `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
@@ -140,6 +141,33 @@ The pipeline files endpoint (`sourcefiles.go`, #91)
   own) with fixed sentences from `sourceFilesFailures`, `reason` exactly
   when `rootUnavailable`, and no path; refusals are logged by kind only.
   `sourcefiles_test.go` has the rejection matrix
+
+The generated-files endpoints (`generated.go`, #70, slice 2)
+
+- `GET /api/pipelines/generated/preview?root=&directory=` (as the open
+  route takes them) answers the conflicts a regeneration will not act on,
+  each with the hash of its disk bytes and, when both sides are
+  text-eligible, both exact texts; `POST /api/pipelines/generated/resolve`
+  takes `pipelineSha256` and per-file `choices` and answers the report.
+  Both go through the `*generated.Store` in `Options.Generated`
+  (`internal/generated`); this package imports neither `internal/codegen`
+  nor `internal/pipeline` (`source_test.go` bans both), and the locked
+  examination that hashes the disk bytes is codegen's, behind the service
+- the resolve body is read token by token like the others, at most
+  `maxGeneratedResolveRequestBytes` (262144), each choice object exactly
+  `path`, `action` and `expectedSha256`. Shape failures — a malformed or
+  missing required hash, an action outside discard/delete/keep — are
+  `invalid` and the request never runs; semantic failures (a stale hash,
+  the wrong verb, an unknown or duplicated path) are not route errors and
+  come back in the 200 report verbatim from codegen's `Resolve`. An empty
+  `choices` with the current `pipelineSha256` is the plain regenerate; a
+  stale one is `changed` (409) with nothing written. A nil service is the
+  uniform rejection, like every other
+- failures answer `GeneratedError` kinds with fixed sentences from
+  `generatedFailures`, `reason` exactly when `rootUnavailable`, and no
+  path or underlying text; refusals are logged by kind only.
+  `generated_test.go` has the rejection matrix and the end-to-end route
+  tests; `generated_fixtures_test.go` holds the shared fixtures
 
 The working-copy endpoints (`workcopies.go`, #43)
 

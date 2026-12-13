@@ -1,0 +1,665 @@
+{
+  "previews": {
+    "valid": [
+      {
+        "name": "a modified file with its hash and both texts",
+        "why": "the discard case: the hash of the disk bytes, the hand edit, and what would be generated in its place",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "pipeline.py",
+              "status": "modified",
+              "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "diskText": "# my edit\n",
+              "generatedText": "# generated\n"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an unowned file with a hash and no texts",
+        "why": "a side was not text-eligible, so no blind discard is offered, but the disk bytes still hash",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "__init__.py",
+              "status": "unowned",
+              "expectedSha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an orphaned file with a hash and its disk text only",
+        "why": "nothing would be generated at an orphan's path, so there is no generatedText",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "old.py",
+              "status": "orphaned",
+              "expectedSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "diskText": "# old\n"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an orphaned file with a hash and no text",
+        "why": "its bytes were not text-eligible; delete is still offered on the hash alone",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "old.py",
+              "status": "orphaned",
+              "expectedSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a directory at a generated path",
+        "why": "no hash, no texts and no offered choice: keeping it, or removing it by hand, is all there is",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [{ "path": "kafka_adapter.py", "status": "notRegularFile" }]
+        }
+      },
+      {
+        "name": "a blocked file",
+        "why": "a directory on the way is a link; reason says which",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "sub/main.py",
+              "status": "blocked",
+              "reason": "directoryIsLink"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a failed file",
+        "why": "the guard refused the look; kind says how",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [{ "path": "main.py", "status": "failed", "kind": "io" }]
+        }
+      },
+      {
+        "name": "nothing conflicted",
+        "why": "an empty files list is a preview of a tree regeneration can rewrite on its own",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": []
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no pipelineSha256",
+        "why": "a preview always says which pipeline.yaml its model came from",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "files": []
+        }
+      },
+      {
+        "name": "an uppercase pipelineSha256",
+        "why": "hashes are lowercase hex",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "files": []
+        }
+      },
+      {
+        "name": "an unknown status",
+        "why": "missing is an Inspect word, not a preview one",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [{ "path": "main.py", "status": "missing" }]
+        }
+      },
+      {
+        "name": "an empty path",
+        "why": "a preview file names its path under generated/",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [{ "path": "", "status": "modified" }]
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "the preview holds no diff of its own; slice 3 renders one from the two texts",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [],
+          "diff": "x"
+        }
+      }
+    ]
+  },
+  "requests": {
+    "valid": [
+      {
+        "name": "a discard with the previewed hash",
+        "why": "the decision a preview offers for a modified file with both texts",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [
+            {
+              "path": "pipeline.py",
+              "action": "discard",
+              "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a delete with the previewed hash",
+        "why": "the decision a preview offers for an orphaned-regular file",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [
+            {
+              "path": "old.py",
+              "action": "delete",
+              "expectedSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a keep without a hash",
+        "why": "keeping destroys nothing, so the hash is optional",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [{ "path": "pipeline.py", "action": "keep" }]
+        }
+      },
+      {
+        "name": "a keep with the previewed hash",
+        "why": "a keep may carry the hash it was shown; a mismatch only marks it stale in the report",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [
+            {
+              "path": "pipeline.py",
+              "action": "keep",
+              "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+            }
+          ]
+        }
+      },
+      {
+        "name": "no choices, the plain regenerate",
+        "why": "an empty choices with the current pipelineSha256 writes every unconflicted file",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": []
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no pipelineSha256",
+        "why": "every resolve names the pipeline.yaml it decided on",
+        "body": { "root": "/home/user/code", "choices": [] }
+      },
+      {
+        "name": "a short pipelineSha256",
+        "why": "hashes are 64 lowercase hex digits",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "abc",
+          "choices": []
+        }
+      },
+      {
+        "name": "an action outside the enum",
+        "why": "there is no overwrite-all and no third verb that destroys",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [{ "path": "pipeline.py", "action": "overwriteAll" }]
+        }
+      },
+      {
+        "name": "a choice with no action",
+        "why": "keeping is by omission or by an explicit keep, never by a choice that says nothing",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [{ "path": "pipeline.py" }]
+        }
+      },
+      {
+        "name": "choices that are not an array",
+        "why": "choices is a list of per-file decisions",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": { "path": "pipeline.py", "action": "keep" }
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "the resolve takes exactly root, directory, pipelineSha256 and choices",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [],
+          "overwriteAll": true
+        }
+      }
+    ]
+  },
+  "reports": {
+    "valid": [
+      {
+        "name": "a clean resolve",
+        "why": "the choices applied and nothing is left reported",
+        "body": {
+          "files": [
+            { "path": "__init__.py", "status": "discarded" },
+            { "path": "old.py", "status": "deleted" },
+            { "path": "pipeline.py", "status": "discarded" },
+            { "path": "runtime.py", "status": "written" }
+          ],
+          "manifestWritten": true
+        }
+      },
+      {
+        "name": "kept files reported again, a stale choice among them",
+        "why": "the resolve ran and wrote what it could; problem says it did not complete cleanly",
+        "body": {
+          "files": [
+            {
+              "path": "pipeline.py",
+              "status": "modified",
+              "reason": "staleChoice"
+            },
+            { "path": "runtime.py", "status": "written" }
+          ],
+          "manifestWritten": true,
+          "problem": { "kind": "conflicts" }
+        }
+      },
+      {
+        "name": "a choice set refused as a whole",
+        "why": "an unknown path refuses every choice before anything is written",
+        "body": {
+          "files": [
+            {
+              "path": "mine.py",
+              "status": "refused",
+              "reason": "invalidChoice"
+            },
+            { "path": "pipeline.py", "status": "notWritten" }
+          ],
+          "manifestWritten": false,
+          "problem": { "kind": "invalidChoice" }
+        }
+      },
+      {
+        "name": "a blocked file with its directory",
+        "why": "at names the directory under generated/ that is a link",
+        "body": {
+          "files": [
+            {
+              "path": "sub/main.py",
+              "status": "blocked",
+              "reason": "directoryIsLink",
+              "at": "sub"
+            }
+          ],
+          "manifestWritten": false,
+          "problem": { "kind": "conflicts" }
+        }
+      },
+      {
+        "name": "a write that failed part-way",
+        "why": "the per-file report is the answer: one failed with its guard kind, the rest not written",
+        "body": {
+          "files": [
+            { "path": "a.py", "status": "written" },
+            { "path": "b.py", "status": "failed", "kind": "forbidden" },
+            { "path": "c.py", "status": "notWritten" }
+          ],
+          "manifestWritten": true,
+          "problem": { "kind": "writeFailed", "guardKind": "forbidden" }
+        }
+      },
+      {
+        "name": "a generator failure named",
+        "why": "problem.generator rides exactly with kind generatorFailed",
+        "body": {
+          "files": [],
+          "manifestWritten": false,
+          "problem": { "kind": "generatorFailed", "generator": "python" }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "an unknown status",
+        "why": "the report statuses are the framework's, verbatim",
+        "body": {
+          "files": [{ "path": "a.py", "status": "gone" }],
+          "manifestWritten": false
+        }
+      },
+      {
+        "name": "an unknown problem kind",
+        "why": "problems are the framework's kinds, verbatim",
+        "body": {
+          "files": [],
+          "manifestWritten": false,
+          "problem": { "kind": "mystery" }
+        }
+      },
+      {
+        "name": "no manifestWritten",
+        "why": "the report always says whether a manifest was written",
+        "body": { "files": [] }
+      },
+      {
+        "name": "an extra field holding contents",
+        "why": "a report never holds file contents",
+        "body": {
+          "files": [{ "path": "a.py", "status": "written", "text": "x" }],
+          "manifestWritten": true
+        }
+      }
+    ]
+  },
+  "errors": {
+    "valid": [
+      {
+        "name": "invalid",
+        "why": "the query or body shape was refused before anything ran",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root and its pipeline directory, and send the preview's pipelineSha256 with per-file choices"
+        }
+      },
+      {
+        "name": "notAuthorized",
+        "why": "the root is not held by the roots store",
+        "body": {
+          "error": "notAuthorized",
+          "message": "this is not an authorized project directory"
+        }
+      },
+      {
+        "name": "rootUnavailable",
+        "why": "the one kind that carries its reason",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "notFound",
+        "why": "no listed pipeline at that root and directory",
+        "body": {
+          "error": "notFound",
+          "message": "there is no pipeline in this directory"
+        }
+      },
+      {
+        "name": "unreadable",
+        "why": "pipeline.yaml, generated/ or the manifest could not be read",
+        "body": {
+          "error": "unreadable",
+          "message": "this pipeline's generated files or manifest could not be read"
+        }
+      },
+      {
+        "name": "unavailable",
+        "why": "no generator is wired for the pipeline's language",
+        "body": {
+          "error": "unavailable",
+          "message": "no generator is wired for this pipeline's language yet"
+        }
+      },
+      {
+        "name": "changed",
+        "why": "the pipelineSha256 sent is not the current pipeline.yaml's hash",
+        "body": {
+          "error": "changed",
+          "message": "this pipeline.yaml changed since the preview, so nothing was resolved"
+        }
+      },
+      {
+        "name": "generator",
+        "why": "the generator failed before anything was shown or written",
+        "body": {
+          "error": "generator",
+          "message": "the generator could not produce this pipeline's files, so nothing was shown or written"
+        }
+      },
+      {
+        "name": "io",
+        "why": "a guard or filesystem refusal before a report exists",
+        "body": {
+          "error": "io",
+          "message": "the generated files could not be read or resolved"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "an unknown kind",
+        "why": "the error kinds are the route's fixed table",
+        "body": { "error": "mystery", "message": "x" }
+      },
+      {
+        "name": "no message",
+        "why": "every kind answers with its fixed sentence",
+        "body": { "error": "invalid" }
+      },
+      {
+        "name": "an unknown reason",
+        "why": "root reasons are the open route's words",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "gone"
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "an error carries no path and no underlying text",
+        "body": {
+          "error": "io",
+          "message": "the generated files could not be read or resolved",
+          "path": "/home/user/code/orders/generated"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "previews": [
+      {
+        "name": "a modified file with only the disk text",
+        "why": "discard shows both sides or neither; one text alone would hide what is lost or what replaces it",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "pipeline.py",
+              "status": "modified",
+              "expectedSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "diskText": "# my edit\n"
+            }
+          ]
+        }
+      },
+      {
+        "name": "texts with no hash",
+        "why": "a discard also carries the hash it checks; texts alone cannot be acted on safely",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "pipeline.py",
+              "status": "modified",
+              "diskText": "# my edit\n",
+              "generatedText": "# generated\n"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an orphaned file with a generated text",
+        "why": "nothing would be generated at an orphan's path",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "old.py",
+              "status": "orphaned",
+              "expectedSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+              "diskText": "# old\n",
+              "generatedText": "# generated\n"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a not-regular file with a hash",
+        "why": "there is no regular file there to hash",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "kafka_adapter.py",
+              "status": "notRegularFile",
+              "expectedSha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a blocked file with a disk text",
+        "why": "nothing behind a linked directory is read, so there is nothing to show",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "files": [
+            {
+              "path": "sub/main.py",
+              "status": "blocked",
+              "reason": "directoryIsLink",
+              "diskText": "# x\n"
+            }
+          ]
+        }
+      }
+    ],
+    "requests": [
+      {
+        "name": "a discard with no hash",
+        "why": "discard destroys the disk bytes, so it carries the hash of what was shown",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [{ "path": "pipeline.py", "action": "discard" }]
+        }
+      },
+      {
+        "name": "a delete with no hash",
+        "why": "delete destroys the orphan, so it carries the hash of what was shown",
+        "body": {
+          "root": "/home/user/code",
+          "pipelineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "choices": [{ "path": "old.py", "action": "delete" }]
+        }
+      }
+    ],
+    "reports": [
+      {
+        "name": "a generator named on a conflicts problem",
+        "why": "generator rides exactly with kind generatorFailed",
+        "body": {
+          "files": [],
+          "manifestWritten": false,
+          "problem": { "kind": "conflicts", "generator": "python" }
+        }
+      },
+      {
+        "name": "a generator failure with no generator named",
+        "why": "generator rides exactly with kind generatorFailed, both ways",
+        "body": {
+          "files": [],
+          "manifestWritten": false,
+          "problem": { "kind": "generatorFailed" }
+        }
+      },
+      {
+        "name": "an at on a written file",
+        "why": "at names the blocked directory; a written file has none",
+        "body": {
+          "files": [{ "path": "a.py", "status": "written", "at": "sub" }],
+          "manifestWritten": true
+        }
+      }
+    ],
+    "errors": [
+      {
+        "name": "rootUnavailable with no reason",
+        "why": "reason is present exactly when error is rootUnavailable",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable"
+        }
+      },
+      {
+        "name": "an invalid error with a reason",
+        "why": "reason is present exactly when error is rootUnavailable",
+        "body": {
+          "error": "invalid",
+          "message": "name a listed root and its pipeline directory, and send the preview's pipelineSha256 with per-file choices",
+          "reason": "io"
+        }
+      }
+    ]
+  }
+}

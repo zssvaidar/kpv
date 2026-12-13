@@ -270,22 +270,31 @@ func (t *tree) lookAtFile(path string) fileState {
 // examine decides what a run does with one output: the status it would end
 // with if nothing stops the run.
 func (t *tree) examine(file File, entry *manifestEntry) FileReport {
+	report, _ := t.examineState(file, entry)
+	return report
+}
+
+// examineState is examine with the file state it looked at, so a caller that
+// needs the disk bytes behind a status (Preview's hashes and texts) reads
+// them from the one look that produced the status, under the same lock and
+// pins, rather than looking again.
+func (t *tree) examineState(file File, entry *manifestEntry) (FileReport, fileState) {
 	state := t.lookAtFile(file.Path)
 	switch {
 	case state.absent && entry != nil:
-		return FileReport{Path: file.Path, Status: StatusRegenerated}
+		return FileReport{Path: file.Path, Status: StatusRegenerated}, state
 	case state.absent:
-		return FileReport{Path: file.Path, Status: StatusWritten}
+		return FileReport{Path: file.Path, Status: StatusWritten}, state
 	case !state.regular:
-		return state.report
+		return state.report, state
 	case string(state.content) == string(file.Content):
-		return FileReport{Path: file.Path, Status: StatusUnchanged}
+		return FileReport{Path: file.Path, Status: StatusUnchanged}, state
 	case entry != nil && hashOf(state.content) == entry.SHA256:
-		return FileReport{Path: file.Path, Status: StatusWritten}
+		return FileReport{Path: file.Path, Status: StatusWritten}, state
 	case entry != nil:
-		return FileReport{Path: file.Path, Status: StatusModified}
+		return FileReport{Path: file.Path, Status: StatusModified}, state
 	}
-	return FileReport{Path: file.Path, Status: StatusUnowned}
+	return FileReport{Path: file.Path, Status: StatusUnowned}, state
 }
 
 // makeDirectories creates the directories under generated/ that path needs,

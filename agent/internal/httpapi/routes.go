@@ -29,9 +29,10 @@ type route struct {
 // projectfs.Browser and projectfs.Roots the guard carries, and the pipeline
 // and source file endpoints, which reach it only through the catalog.Catalog
 // it carries, and
-// the connection endpoints, which reach it only through the
-// connections.Store it carries, and the working-copy endpoints, which reach
-// it only through the workcopy.Store it carries.
+// the generated-files endpoints, which reach it only through the
+// generated.Store it carries, and the connection endpoints, which reach it
+// only through the connections.Store it carries, and the working-copy
+// endpoints, which reach it only through the workcopy.Store it carries.
 func apiRoutes() []route {
 	return []route{
 		{"GET /api/health", handleHealth},
@@ -75,6 +76,10 @@ func newHandler(g *guard, routes []route) http.Handler {
 	// The pipeline files endpoint (#91), for the same reason again; see
 	// sourceFilesPattern in sourcefiles.go.
 	mux.Handle(sourceFilesPattern, g.sourceFilesRoute())
+	// The generated-files endpoints (#70), for the same reason again; see
+	// generatedPreviewPattern in generated.go.
+	mux.Handle(generatedPreviewPattern, g.generatedPreviewRoute())
+	mux.Handle(generatedResolvePattern, g.generatedResolveRoute())
 	// The connection endpoints (#24), for the same reason again; see
 	// connectionsListPattern in connections.go.
 	mux.Handle(connectionsListPattern, g.connectionsListRoute())

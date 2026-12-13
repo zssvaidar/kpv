@@ -11,8 +11,11 @@ import (
 	"path/filepath"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/httpapi"
+	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/version"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
@@ -79,7 +82,19 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies})
+	// The generated-files preview and resolve (#70, slice 2) examine and
+	// act through codegen behind the generated service. Exactly one
+	// generator exists today — Python's; when the TypeScript and Go
+	// generators (#18, #19) land, their pairs join this list and those
+	// pipelines stop answering unavailable.
+	generatedFiles, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+	}, logger)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

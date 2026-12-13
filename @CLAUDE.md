@@ -30,6 +30,9 @@ Areas
   tool's own edits, review, apply, snapshots and restore (#43)
 - `agent/internal/codegen/CLAUDE.md` - generating files into `generated/`, the
   manifest, and the boundary with the user's `src/`
+- `agent/internal/generated/CLAUDE.md` - the preview/resolve service over
+  codegen: which generator a pipeline's language selects, the per-file
+  choices, and the `pipelineSha256` re-check (#70)
 - `agent/internal/codegen/python/CLAUDE.md` - the Python runtime generator:
   its templates, the emitted files, how its cases and end-to-end test run (#17)
 - `agent/internal/codegen/casetest/CLAUDE.md` - the case runner the three

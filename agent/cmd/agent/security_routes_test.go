@@ -324,6 +324,7 @@ var (
 	sourceKinds      = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
 	sourceFilesKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
 	connectionsKinds = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
+	generatedKinds   = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
 	workcopyKinds    = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
@@ -335,6 +336,7 @@ const (
 	sourceCap      = 6*(1<<20) + 16384
 	saveCap        = 6*(1<<20) + 16384
 	connectionsCap = 262144
+	generatedCap   = 262144
 	workcopyCap    = 8192
 )
 
@@ -420,6 +422,23 @@ var routeTable = map[string]routeRow{
 		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path"}, kinds: sourceFilesKinds,
 		valid: func(f *fixture) map[string]any {
 			return map[string]any{"root": f.root, "directory": f.directory, "path": "src"}
+		},
+	},
+	// The generated-files preview and resolve (#70). The fixture's pipeline
+	// is Python, the wired language, so a valid preview answers it and a
+	// valid resolve (its pipelineSha256 naming nothing) answers changed.
+	"GET /api/pipelines/generated/preview": {
+		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: generatedKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	"POST /api/pipelines/generated/resolve": {
+		body: []string{"root", "directory", "pipelineSha256", "choices"}, cap: generatedCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "pipelineSha256"},
+		kinds: generatedKinds, text: "pipelineSha256",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory,
+				"pipelineSha256": "0000000000000000000000000000000000000000000000000000000000000000",
+				"choices":        []any{}}
 		},
 	},
 	"PUT /api/pipelines/source": {
