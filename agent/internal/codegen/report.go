@@ -32,9 +32,16 @@ const (
 	// StatusOrphaned is a file the manifest lists that no generator emits
 	// any more. It stays on disk and in the manifest.
 	StatusOrphaned Status = "orphaned"
+	// StatusDiscarded is a modified or unowned file the user chose to
+	// discard (Resolve): the bytes on disk were replaced with what the
+	// generator emits now, and the manifest records the new hash.
+	StatusDiscarded Status = "discarded"
+	// StatusDeleted is an orphaned file the user chose to delete
+	// (Resolve): it was removed and dropped from the manifest.
+	StatusDeleted Status = "deleted"
 
 	// StatusRefused is a path a generator returned that may not be written
-	// at all; Reason says why.
+	// at all, or a choice Resolve refused as a whole; Reason says why.
 	StatusRefused Status = "refused"
 	// StatusBlocked is a path whose directory, at At under generated/, is a
 	// symbolic link or not a directory; Reason says which.
@@ -111,6 +118,11 @@ const (
 	// ProblemInterrupted is the run's context ending, while waiting for
 	// another run or part-way through writing.
 	ProblemInterrupted ProblemKind = "interrupted"
+	// ProblemInvalidChoice is a Resolve choice set that cannot be acted
+	// on as a whole: a malformed choice, or a choice naming a path that
+	// is neither a generator output nor a manifest entry. Nothing is
+	// written or deleted.
+	ProblemInvalidChoice ProblemKind = "invalidChoice"
 )
 
 // Problem is a run-level failure. Like the rest of a report, it carries no

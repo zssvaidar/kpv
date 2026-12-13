@@ -19,6 +19,9 @@ const fileMode = 0o644
 type hooks struct {
 	// beforeWrite is called before each file is written, with its path.
 	beforeWrite func(path string)
+	// beforeDelete is called before each orphaned file Resolve deletes,
+	// with its path.
+	beforeDelete func(path string)
 }
 
 // Run generates model into dir/generated/ with every generator in turn.
@@ -244,7 +247,7 @@ func writes(status Status) bool {
 
 // landed reports whether a status ends with the run's bytes on disk.
 func landed(status Status) bool {
-	return writes(status) || status == StatusUnchanged
+	return writes(status) || status == StatusUnchanged || status == StatusDiscarded
 }
 
 // writeFile replaces one file under generated/ atomically.
