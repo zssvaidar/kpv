@@ -63,4 +63,10 @@ jobs:
         working-directory: agent
         run: go test ./cmd/agent -run '^TestSecurity' -count=1 -v
 
+      # The preservation suite (#47) runs inside pnpm run test too; a step
+      # of its own names it in the run when it fails.
+      - name: Preservation suite
+        working-directory: agent
+        run: go test ./cmd/agent -run '^TestPreservation' -count=1 -v
+
       - run: pnpm run build
