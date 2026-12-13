@@ -5,60 +5,18 @@ package pythonparser
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
 
-func goFiles(t *testing.T, directory string) []*ast.File {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var files []*ast.File
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		files = append(files, file)
-	}
-	if len(files) == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return files
-}
-
-func importsOf(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	out := map[string]bool{}
-	for _, file := range goFiles(t, directory) {
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	return out
-}
-
 func TestThisPackageImportsOnlyParserAndProcessFromTheAgent(t *testing.T) {
 	t.Parallel()
-	found := importsOf(t, ".")
+	found := sourcetest.Imports(t, ".")
 	allowed := map[string]bool{module + "/internal/parser": true, module + "/internal/process": true}
 	for path := range found {
 		switch {
@@ -81,7 +39,8 @@ func TestThisPackageImportsOnlyParserAndProcessFromTheAgent(t *testing.T) {
 func TestThePackageExportsOneConstructor(t *testing.T) {
 	t.Parallel()
 	var exported []string
-	for _, file := range goFiles(t, ".") {
+	_, files := sourcetest.Files(t, ".")
+	for _, file := range files {
 		for _, decl := range file.Decls {
 			switch d := decl.(type) {
 			case *ast.FuncDecl:
@@ -128,11 +87,12 @@ func TestThePackageExportsOneConstructor(t *testing.T) {
 // route serves the parser until #96.
 func TestHTTPAPIDoesNotImportItOrEmbed(t *testing.T) {
 	t.Parallel()
-	found := importsOf(t, "../httpapi")
+	found := sourcetest.Imports(t, "../httpapi")
 	if found[module+"/internal/pythonparser"] || found["embed"] {
 		t.Fatalf("internal/httpapi imports %v", found)
 	}
-	for _, file := range goFiles(t, "../httpapi") {
+	_, files := sourcetest.Files(t, "../httpapi")
+	for _, file := range files {
 		for _, group := range file.Comments {
 			if strings.Contains(group.Text(), "go:embed") {
 				t.Fatal("internal/httpapi has a go:embed directive")

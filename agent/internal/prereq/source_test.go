@@ -5,13 +5,11 @@
 package prereq
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strconv"
+	"go/ast"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const thisPackage = "github.com/zssvaidar/kpv/agent/internal/prereq"
@@ -19,26 +17,15 @@ const thisPackage = "github.com/zssvaidar/kpv/agent/internal/prereq"
 // importsOf answers every import of the .go files in dir, by file name.
 func importsOf(t *testing.T, dir string, tests bool) map[string][]string {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatalf("read %s: %v", dir, err)
+	var files map[string]*ast.File
+	if tests {
+		_, files = sourcetest.FilesIncludingTests(t, dir)
+	} else {
+		_, files = sourcetest.Files(t, dir)
 	}
-	set := token.NewFileSet()
 	out := map[string][]string{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || (!tests && strings.HasSuffix(name, "_test.go")) {
-			continue
-		}
-		file, err := parser.ParseFile(set, filepath.Join(dir, name), nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatalf("parse %s: %v", name, err)
-		}
-		out[name] = nil
-		for _, spec := range file.Imports {
-			path, _ := strconv.Unquote(spec.Path.Value)
-			out[name] = append(out[name], path)
-		}
+	for name, file := range files {
+		out[name] = sourcetest.ImportPaths(t, file)
 	}
 	return out
 }

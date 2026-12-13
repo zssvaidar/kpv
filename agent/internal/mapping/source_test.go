@@ -6,38 +6,21 @@
 package mapping
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
 
 func TestTheMappingIsAPureTransform(t *testing.T) {
 	t.Parallel()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	allowed := map[string]bool{module + "/internal/parser": true, module + "/internal/pipeline": true}
 	found := map[string]bool{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
+	_, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			found[path] = true
 			if strings.HasPrefix(path, module) && !allowed[path] {
 				t.Errorf("%s imports %s; internal/mapping imports only internal/parser and internal/pipeline from the agent", name, path)

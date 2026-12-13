@@ -4,48 +4,13 @@
 package detect
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
-
-func imports(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]bool{}
-	parsed := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parsed++
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	if parsed == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return out
-}
 
 // Every read goes through the guard: from the agent only internal/projectfs
 // and internal/manifests (so not internal/process), the standard library
@@ -53,7 +18,7 @@ func imports(t *testing.T, directory string) map[string]bool {
 // no logger: the package logs nothing.
 func TestThisPackageImportsOnlyProjectfsAndManifestsFromTheAgentAndNoFilesystemProcessOrLogPackage(t *testing.T) {
 	t.Parallel()
-	found := imports(t, ".")
+	found := sourcetest.Imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) && path != module+"/internal/projectfs" && path != module+"/internal/manifests" {
 			t.Errorf("internal/detect imports %s", path)
@@ -80,7 +45,7 @@ func TestThisPackageImportsOnlyProjectfsAndManifestsFromTheAgentAndNoFilesystemP
 func TestThePackagesBelowItAndTheRoutesDoNotImportIt(t *testing.T) {
 	t.Parallel()
 	for _, directory := range []string{"../projectfs", "../manifests", "../pipeline", "../codegen", "../channel", "../httpapi"} {
-		if imports(t, directory)[module+"/internal/detect"] {
+		if sourcetest.Imports(t, directory)[module+"/internal/detect"] {
 			t.Errorf("%s imports internal/detect", directory)
 		}
 	}

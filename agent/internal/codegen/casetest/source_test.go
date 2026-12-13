@@ -4,34 +4,15 @@
 package casetest
 
 import (
-	"go/parser"
-	"go/token"
 	"io/fs"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
-
-func fileImports(t *testing.T, path string) []string {
-	t.Helper()
-	file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.ImportsOnly)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []string
-	for _, spec := range file.Imports {
-		imported, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, imported)
-	}
-	return out
-}
 
 func TestThisPackageIsPure(t *testing.T) {
 	t.Parallel()
@@ -39,18 +20,9 @@ func TestThisPackageIsPure(t *testing.T) {
 		module + "/internal/pipeline": true, module + "/internal/runtimecontract": true,
 		module + "/internal/expression": true, module + "/internal/codegen": true,
 	}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		sources++
-		for _, path := range fileImports(t, name) {
+	_, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			first, _, _ := strings.Cut(path, "/")
 			switch {
 			case strings.HasPrefix(path, module) && !allowed[path]:
@@ -62,9 +34,6 @@ func TestThisPackageIsPure(t *testing.T) {
 				t.Errorf("%s imports %s; casetest is handed the case files' bytes and runs nothing", name, path)
 			}
 		}
-	}
-	if sources == 0 {
-		t.Fatal("no non-test source found")
 	}
 }
 
@@ -78,7 +47,7 @@ func TestOnlyTestFilesImportThisPackage(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
 			return nil
 		}
-		for _, imported := range fileImports(t, path) {
+		for _, imported := range sourcetest.ImportPaths(t, sourcetest.File(t, path)) {
 			if imported == self {
 				t.Errorf("%s imports casetest; only _test.go files may", path)
 			}

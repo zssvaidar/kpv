@@ -4,48 +4,13 @@
 package manifests
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
-
-func imports(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	out := map[string]bool{}
-	parsed := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		parsed++
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	if parsed == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return out
-}
 
 // Every read goes through the guard: from the agent only internal/projectfs
 // (so not internal/process), the standard library otherwise, nothing that
@@ -53,7 +18,7 @@ func imports(t *testing.T, directory string) map[string]bool {
 // logs nothing.
 func TestThisPackageImportsOnlyProjectfsFromTheAgentAndNoFilesystemProcessOrLogPackage(t *testing.T) {
 	t.Parallel()
-	found := imports(t, ".")
+	found := sourcetest.Imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) && path != module+"/internal/projectfs" {
 			t.Errorf("internal/manifests imports %s", path)
@@ -76,7 +41,7 @@ func TestThisPackageImportsOnlyProjectfsFromTheAgentAndNoFilesystemProcessOrLogP
 func TestThePackagesBelowItDoNotImportIt(t *testing.T) {
 	t.Parallel()
 	for _, directory := range []string{"../projectfs", "../pipeline", "../codegen", "../channel"} {
-		if imports(t, directory)[module+"/internal/manifests"] {
+		if sourcetest.Imports(t, directory)[module+"/internal/manifests"] {
 			t.Errorf("%s imports internal/manifests", directory)
 		}
 	}

@@ -17,10 +17,10 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // parsePackage parses this package's non-test files, keyed by file name. The
@@ -29,43 +29,16 @@ import (
 // code does.
 func parsePackage(t *testing.T) (*token.FileSet, map[string]*ast.File) {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read this package's directory: %v", err)
-	}
-	fileSet := token.NewFileSet()
-	files := make(map[string]*ast.File, len(entries))
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
+	fileSet, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		if file.Name.Name != "httpapi" {
+			t.Fatalf("%s is in package %s, not httpapi", name, file.Name.Name)
 		}
-		parsed, parseErr := parser.ParseFile(fileSet, name, nil, parser.ParseComments)
-		if parseErr != nil {
-			t.Fatalf("parse %s: %v", name, parseErr)
-		}
-		if parsed.Name.Name != "httpapi" {
-			t.Fatalf("%s is in package %s, not httpapi", name, parsed.Name.Name)
-		}
-		files[name] = parsed
 	}
 	if len(files) < 2 {
 		t.Fatalf("only %d source files parsed, so this test is looking at the wrong thing", len(files))
 	}
 	return fileSet, files
-}
-
-func importsOf(t *testing.T, file *ast.File) []string {
-	t.Helper()
-	out := make([]string, 0, len(file.Imports))
-	for _, spec := range file.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			t.Fatalf("unquote the import %s: %v", spec.Path.Value, err)
-		}
-		out = append(out, path)
-	}
-	return out
 }
 
 // source renders a piece of syntax back to Go, so an assertion can be made
@@ -93,7 +66,7 @@ func TestTheTokenSourceIsCryptographic(t *testing.T) {
 	}
 	cryptographic := false
 	for name, file := range files {
-		for _, path := range importsOf(t, file) {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			if why, forbidden := banned[path]; forbidden {
 				t.Errorf("%s imports %s, which is %s", name, path, why)
 			}
@@ -119,7 +92,7 @@ func TestNothingInThisPackageCanReachTheFilesystem(t *testing.T) {
 	// process, not even a fixed-table one (#37).
 	banned := []string{"os", "io/fs", "io/ioutil", "path/filepath", "embed", "os/exec", "github.com/zssvaidar/kpv/agent/internal/process", "github.com/zssvaidar/kpv/agent/internal/pipeline"}
 	for name, file := range files {
-		for _, path := range importsOf(t, file) {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			for _, forbidden := range banned {
 				if path == forbidden {
 					t.Errorf("%s imports %s, so a route here could reach the filesystem without going through the path guard in internal/projectfs, or start a process", name, path)

@@ -4,12 +4,10 @@
 package python
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
@@ -20,25 +18,10 @@ func TestThisPackageImportsOnlyCodegenPipelineRuntimecontractAndExpression(t *te
 		module + "/internal/codegen": true, module + "/internal/pipeline": true,
 		module + "/internal/runtimecontract": true, module + "/internal/expression": true,
 	}
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
 	found := map[string]bool{}
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
+	_, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			found[path] = true
 			first, _, _ := strings.Cut(path, "/")
 			switch {

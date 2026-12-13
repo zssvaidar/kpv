@@ -6,61 +6,19 @@ package workcopy
 
 import (
 	"go/ast"
-	"go/parser"
-	"go/token"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const module = "github.com/zssvaidar/kpv/agent"
 
-// files parses every non-test Go file in directory.
-func files(t *testing.T, directory string) []*ast.File {
-	t.Helper()
-	entries, err := os.ReadDir(directory)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out []*ast.File
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		file, err := parser.ParseFile(token.NewFileSet(), filepath.Join(directory, name), nil, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, file)
-	}
-	if len(out) == 0 {
-		t.Fatalf("no source files in %s", directory)
-	}
-	return out
-}
-
-func importsOf(t *testing.T, directory string) map[string]bool {
-	t.Helper()
-	out := map[string]bool{}
-	for _, file := range files(t, directory) {
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
-			out[path] = true
-		}
-	}
-	return out
-}
-
 func TestThisPackageImportsOnlyCatalogAndProjectfsFromTheAgent(t *testing.T) {
 	t.Parallel()
 	allowed := map[string]bool{module + "/internal/catalog": true, module + "/internal/projectfs": true}
-	found := importsOf(t, ".")
+	found := sourcetest.Imports(t, ".")
 	for path := range found {
 		if strings.HasPrefix(path, module) && !allowed[path] {
 			t.Errorf("internal/workcopy imports %s", path)
@@ -83,7 +41,7 @@ func TestThisPackageImportsOnlyCatalogAndProjectfsFromTheAgent(t *testing.T) {
 func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	t.Parallel()
 	for _, lower := range []string{"projectfs", "pipeline", "catalog", "codegen", "secrets", "channel", "connections", "process", "parser"} {
-		if importsOf(t, filepath.Join("..", lower))[module+"/internal/workcopy"] {
+		if sourcetest.Imports(t, filepath.Join("..", lower))[module+"/internal/workcopy"] {
 			t.Errorf("internal/%s imports internal/workcopy", lower)
 		}
 	}
@@ -95,10 +53,11 @@ func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 func TestHttpapiCallsNoStagingMethod(t *testing.T) {
 	t.Parallel()
 	httpapi := filepath.Join("..", "httpapi")
-	if !importsOf(t, httpapi)[module+"/internal/workcopy"] {
+	if !sourcetest.Imports(t, httpapi)[module+"/internal/workcopy"] {
 		t.Fatal("internal/httpapi does not import internal/workcopy, so this test is looking at the wrong thing")
 	}
-	for _, file := range files(t, httpapi) {
+	_, files := sourcetest.Files(t, httpapi)
+	for _, file := range files {
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.SelectorExpr:

@@ -5,36 +5,17 @@
 package runtimecontract
 
 import (
-	"go/parser"
-	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 func TestTheContractImportsOnlyTheStandardLibrary(t *testing.T) {
 	t.Parallel()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources := 0
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		sources++
-		file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, spec := range file.Imports {
-			path, err := strconv.Unquote(spec.Path.Value)
-			if err != nil {
-				t.Fatal(err)
-			}
+	_, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			first, _, _ := strings.Cut(path, "/")
 			switch {
 			case strings.Contains(first, "."):
@@ -45,8 +26,5 @@ func TestTheContractImportsOnlyTheStandardLibrary(t *testing.T) {
 				t.Errorf("%s imports %s; the contract reads no file, starts no process and serves nothing", name, path)
 			}
 		}
-	}
-	if sources == 0 {
-		t.Fatal("no non-test source found, so this test is looking at the wrong directory")
 	}
 }

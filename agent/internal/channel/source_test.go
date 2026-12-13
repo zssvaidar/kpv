@@ -15,12 +15,11 @@ package channel
 
 import (
 	"go/ast"
-	"go/parser"
 	"go/token"
-	"os"
-	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 // parsePackage parses this package's non-test files. The test files are left
@@ -28,40 +27,11 @@ import (
 // to find them, and what matters is what the shipped code does.
 func parsePackage(t *testing.T) map[string]*ast.File {
 	t.Helper()
-	entries, err := os.ReadDir(".")
-	if err != nil {
-		t.Fatalf("read this package's directory: %v", err)
-	}
-	files := make(map[string]*ast.File, len(entries))
-	fileSet := token.NewFileSet()
-	for _, entry := range entries {
-		name := entry.Name()
-		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		parsed, parseErr := parser.ParseFile(fileSet, name, nil, parser.ParseComments)
-		if parseErr != nil {
-			t.Fatalf("parse %s: %v", name, parseErr)
-		}
-		files[name] = parsed
-	}
+	_, files := sourcetest.Files(t, ".")
 	if len(files) < 3 {
 		t.Fatalf("only %d source files parsed, so this test is looking at the wrong thing", len(files))
 	}
 	return files
-}
-
-func importsOf(t *testing.T, file *ast.File) []string {
-	t.Helper()
-	out := make([]string, 0, len(file.Imports))
-	for _, spec := range file.Imports {
-		path, err := strconv.Unquote(spec.Path.Value)
-		if err != nil {
-			t.Fatalf("unquote the import %s: %v", spec.Path.Value, err)
-		}
-		out = append(out, path)
-	}
-	return out
 }
 
 // This package cannot reach a credential, which is why no payload it builds
@@ -77,7 +47,7 @@ func TestThisPackageCannotReachACredential(t *testing.T) {
 	files := parsePackage(t)
 
 	for name, file := range files {
-		for _, path := range importsOf(t, file) {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			if path == "github.com/zssvaidar/kpv/agent/internal/httpapi" {
 				t.Errorf("%s imports httpapi, which is where the session token lives; the checks are the boundary's and the token never comes in here", name)
 			}
@@ -133,7 +103,7 @@ func TestNothingInThisPackageCanReachTheFilesystem(t *testing.T) {
 	}
 	embedded := false
 	for name, file := range parsePackage(t) {
-		for _, path := range importsOf(t, file) {
+		for _, path := range sourcetest.ImportPaths(t, file) {
 			if path == "embed" {
 				embedded = true
 			}
