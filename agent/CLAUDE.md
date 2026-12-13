@@ -78,6 +78,14 @@ These rules are tests that read the non-test source, so breaking one fails
 - `internal/mapping` (#42) imports `internal/parser` and `internal/pipeline`
   and nothing else in the agent, and no file, process or HTTP package: it is a
   pure transform (`internal/mapping/source_test.go`)
+- `internal/connectionenv` (#68) imports `internal/connections`,
+  `internal/secrets` and `internal/runtimecontract` and nothing else in the
+  agent, nor `os`, `path/filepath`, `os/exec`, `syscall`, `embed` or `net`:
+  every file it reaches is the secrets package's `.env` write, through the
+  guard. No lower package imports it, `internal/httpapi` does not either, and
+  `Reveal` is called from `value.go` only
+  (`internal/connectionenv/source_test.go`): it maps a block's connection
+  onto the `KPV_` variables, and deploy (#32) is its caller
 - `internal/runtimecontract` (#89) imports nothing from the agent and only
   the standard library, and no file, process or network package
   (`internal/runtimecontract/source_test.go`): it is the leaf every generator
