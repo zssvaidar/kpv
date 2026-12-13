@@ -16,6 +16,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
+	codegencompose "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	codegengolang "github.com/zssvaidar/kpv/agent/internal/codegen/golang"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
@@ -27,6 +28,16 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 func generator() codegen.Generator {
 	return codegen.GeneratorFunc("test", func(*pipeline.Pipeline) ([]codegen.File, error) { return nil, nil })
+}
+
+// noAlwaysOn is a factory that adds nothing beside the runtime generator,
+// for wiring tests that are not about selection.
+func noAlwaysOn(catalog.Location) []codegen.Generator { return nil }
+
+// composeAlwaysOn is the factory cmd/agent wires (#21): the compose
+// generator bound to the location being served.
+func composeAlwaysOn(location catalog.Location) []codegen.Generator {
+	return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory)}
 }
 
 // wired returns a real catalog and guard over a scratch home, for the one
@@ -66,27 +77,31 @@ func TestNewRefusesBadWiring(t *testing.T) {
 
 	for name, attempt := range map[string]func() error{
 		"a nil catalog": func() error {
-			_, err := New(nil, guard, []LanguageGenerator{python}, nil)
+			_, err := New(nil, guard, []LanguageGenerator{python}, noAlwaysOn, nil)
 			return err
 		},
 		"a nil guard": func() error {
-			_, err := New(pipelines, nil, []LanguageGenerator{python}, nil)
+			_, err := New(pipelines, nil, []LanguageGenerator{python}, noAlwaysOn, nil)
 			return err
 		},
 		"no pairs": func() error {
-			_, err := New(pipelines, guard, nil, nil)
+			_, err := New(pipelines, guard, nil, noAlwaysOn, nil)
 			return err
 		},
 		"a nil generator": func() error {
-			_, err := New(pipelines, guard, []LanguageGenerator{{Language: pipeline.LanguagePython}}, nil)
+			_, err := New(pipelines, guard, []LanguageGenerator{{Language: pipeline.LanguagePython}}, noAlwaysOn, nil)
 			return err
 		},
 		"an empty language": func() error {
-			_, err := New(pipelines, guard, []LanguageGenerator{{Generator: generator()}}, nil)
+			_, err := New(pipelines, guard, []LanguageGenerator{{Generator: generator()}}, noAlwaysOn, nil)
 			return err
 		},
 		"a duplicate language": func() error {
-			_, err := New(pipelines, guard, []LanguageGenerator{python, python}, nil)
+			_, err := New(pipelines, guard, []LanguageGenerator{python, python}, noAlwaysOn, nil)
+			return err
+		},
+		"a nil always-on factory": func() error {
+			_, err := New(pipelines, guard, []LanguageGenerator{python}, nil, nil)
 			return err
 		},
 	} {
@@ -95,7 +110,7 @@ func TestNewRefusesBadWiring(t *testing.T) {
 		}
 	}
 
-	store, err := New(pipelines, guard, []LanguageGenerator{python}, nil)
+	store, err := New(pipelines, guard, []LanguageGenerator{python}, noAlwaysOn, nil)
 	if err != nil || store == nil {
 		t.Fatalf("the Python pair alone: store %v, err %v", store, err)
 	}
@@ -104,7 +119,7 @@ func TestNewRefusesBadWiring(t *testing.T) {
 	if _, err := New(pipelines, guard, []LanguageGenerator{
 		python,
 		{Language: pipeline.LanguageTypescript, Generator: generator()},
-	}, discardLogger()); err != nil {
+	}, noAlwaysOn, discardLogger()); err != nil {
 		t.Fatalf("two languages beside each other: %v", err)
 	}
 }
@@ -149,7 +164,7 @@ func TestTypeScriptPipelineSelectsTheRealGenerator(t *testing.T) {
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
-	}, discardLogger())
+	}, composeAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +305,7 @@ func TestGoPipelineNoLongerAnswersUnavailable(t *testing.T) {
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
-	}, discardLogger())
+	}, composeAlwaysOn, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -321,5 +336,232 @@ func TestGoPipelineNoLongerAnswersUnavailable(t *testing.T) {
 	}
 	if _, err := store.Preview(context.Background(), catalog.Location{Root: root, Directory: "orders-typescript"}); KindOf(err) != KindUnavailable {
 		t.Errorf("a TypeScript pipeline: err %v, want unavailable with no TypeScript pair wired", err)
+	}
+}
+
+// fixtureImage is a stand-in for the image generator #20 has not landed
+// yet: it emits the two fixed paths beside compose, so this test runs the
+// [runtime, image, compose] selection the brief names.
+func fixtureImage() codegen.Generator {
+	return codegen.GeneratorFunc("image", func(*pipeline.Pipeline) ([]codegen.File, error) {
+		return []codegen.File{
+			{Path: "Dockerfile", Content: []byte("FROM scratch\n")},
+			{Path: "Dockerfile.dockerignore", Content: []byte(".env\n")},
+		}, nil
+	})
+}
+
+// TestComposeJoinsTheSelection is the selection #21 adds: with the real
+// Python generator and the real compose generator beside a fixture image
+// generator, a Run's compose.yaml (and image files) preview clean — never
+// a false orphan or unowned — and a Resolve after the pipeline ID changes
+// regenerates compose.yaml under its new project name. A root that is
+// itself the pipeline selects compose for directory "" alike, and a
+// factory answering a nil generator is refused before anything runs.
+func TestComposeJoinsTheSelection(t *testing.T) {
+	t.Parallel()
+	base, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := filepath.Join(base, "home")
+	root := filepath.Join(home, "code")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	guard, err := projectfs.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = guard.Close() })
+	browser, err := projectfs.NewBrowser(guard, home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = browser.Close() })
+	roots, err := projectfs.OpenRoots(browser, filepath.Join(base, "config", "kpv", "roots.json"), discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roots.Authorize(root); err != nil {
+		t.Fatal(err)
+	}
+	pipelines, err := catalog.New(roots, guard, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	alwaysOn := func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{fixtureImage(), codegencompose.NewFor(location.Root, location.Directory)}
+	}
+	store, err := New(pipelines, guard, []LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
+	}, alwaysOn, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	location := catalog.Location{Root: root, Directory: "orders"}
+	document := []byte(`{"id": "orders", "language": "python",
+		"source": {"id": "in", "type": "kafkaSource", "topic": "orders"},
+		"destination": {"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
+		"runtimeConfiguration": {"networkMode": "docker"}}`)
+	yamlBytes, err := pipeline.JSONToYAML(document)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipe := filepath.Join(root, "orders")
+	if err := os.MkdirAll(pipe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pipe, "pipeline.yaml"), yamlBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	opened, err := pipelines.Open(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, err := guard.Resolve(opened.Dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := codegen.Run(context.Background(), dir, opened.Pipeline,
+		codegenpython.New(), fixtureImage(), codegencompose.NewFor(root, "orders")); err != nil {
+		t.Fatalf("the selection's run: %v", err)
+	}
+	preview, err := store.Preview(context.Background(), location)
+	if err != nil {
+		t.Fatalf("a preview after the run: %v (kind %s)", err, KindOf(err))
+	}
+	if len(preview.Files) != 0 {
+		t.Fatalf("a preview after the run shows %+v, want no false orphan/unowned for compose.yaml or the image files", preview.Files)
+	}
+
+	// The ID changes: compose.yaml is a regenerated file, not a conflict,
+	// and Resolve regenerates it under the new project name.
+	renamed := []byte(`{"id": "orders-renamed", "language": "python",
+		"source": {"id": "in", "type": "kafkaSource", "topic": "orders"},
+		"destination": {"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
+		"runtimeConfiguration": {"networkMode": "docker"}}`)
+	renamedYAML, err := pipeline.JSONToYAML(renamed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pipe, "pipeline.yaml"), renamedYAML, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := pipelines.Open(location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err = store.Preview(context.Background(), location)
+	if err != nil {
+		t.Fatalf("a preview after the rename: %v (kind %s)", err, KindOf(err))
+	}
+	if len(preview.Files) != 0 {
+		t.Fatalf("a preview after the rename shows %+v, want no conflict for the regenerated compose.yaml", preview.Files)
+	}
+	report, err := store.Resolve(context.Background(), location, reopened.SHA256, nil)
+	if err != nil {
+		t.Fatalf("a resolve after the rename: %v (kind %s)", err, KindOf(err))
+	}
+	if report.Problem != nil {
+		t.Fatalf("a resolve after the rename reports %+v", report.Problem)
+	}
+	var composeStatus string
+	for _, file := range report.Files {
+		if file.Path == "compose.yaml" {
+			composeStatus = file.Status
+		}
+	}
+	if composeStatus != string(codegen.StatusWritten) {
+		t.Errorf("the resolve's compose.yaml is %q, want written replacing the unchanged generated file (%+v)", composeStatus, report.Files)
+	}
+	wantFiles, err := codegencompose.NewFor(root, "orders").Generate(reopened.Pipeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	onDisk, err := os.ReadFile(filepath.Join(pipe, "generated", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(onDisk) != string(wantFiles[0].Content) {
+		t.Errorf("the regenerated compose.yaml is\n%s\nwant\n%s", onDisk, wantFiles[0].Content)
+	}
+	if project := codegencompose.ProjectName(root, "orders", "orders-renamed"); !strings.Contains(string(onDisk), "name: "+project) {
+		t.Errorf("the regenerated compose.yaml does not name project %s", project)
+	}
+	preview, err = store.Preview(context.Background(), location)
+	if err != nil || len(preview.Files) != 0 {
+		t.Fatalf("a preview after the resolve: %v %+v", err, preview)
+	}
+
+	// A factory answering a nil generator refuses before anything runs.
+	badStore, err := New(pipelines, guard, []LanguageGenerator{
+		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
+	}, func(catalog.Location) []codegen.Generator { return []codegen.Generator{nil} }, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(filepath.Join(pipe, "generated", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := badStore.Preview(context.Background(), location); KindOf(err) != KindGenerator {
+		t.Errorf("a nil always-on generator previews as kind %s (%v), want generator", KindOf(err), err)
+	}
+	if _, err := badStore.Resolve(context.Background(), location, reopened.SHA256, nil); KindOf(err) != KindGenerator {
+		t.Errorf("a nil always-on generator resolves as kind %s (%v), want generator", KindOf(err), err)
+	}
+	after, err := os.ReadFile(filepath.Join(pipe, "generated", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(after) != string(before) {
+		t.Error("a nil always-on generator changed compose.yaml")
+	}
+
+	// A root that is itself the pipeline selects compose for "" alike.
+	rootPipe := filepath.Join(home, "rootpipe")
+	if err := os.MkdirAll(rootPipe, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := roots.Authorize(rootPipe); err != nil {
+		t.Fatal(err)
+	}
+	rootDocument := []byte(`{"id": "rootpipe", "language": "python",
+		"source": {"id": "in", "type": "kafkaSource", "topic": "orders"},
+		"destination": {"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
+		"runtimeConfiguration": {"networkMode": "docker"}}`)
+	rootYAML, err := pipeline.JSONToYAML(rootDocument)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootPipe, "pipeline.yaml"), rootYAML, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rootLocation := catalog.Location{Root: rootPipe}
+	rootOpened, err := pipelines.Open(rootLocation)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootReport, err := store.Resolve(context.Background(), rootLocation, rootOpened.SHA256, nil)
+	if err != nil {
+		t.Fatalf("a root-is-pipeline resolve: %v (kind %s)", err, KindOf(err))
+	}
+	if rootReport.Problem != nil {
+		t.Fatalf("a root-is-pipeline resolve reports %+v", rootReport.Problem)
+	}
+	rootWant, err := codegencompose.NewFor(rootPipe, "").Generate(rootOpened.Pipeline)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootOnDisk, err := os.ReadFile(filepath.Join(rootPipe, "generated", "compose.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(rootOnDisk) != string(rootWant[0].Content) {
+		t.Errorf("a root-is-pipeline compose.yaml is\n%s\nwant\n%s", rootOnDisk, rootWant[0].Content)
 	}
 }

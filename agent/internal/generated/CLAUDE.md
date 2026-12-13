@@ -15,14 +15,22 @@ How a call runs
 choices)` both open the pipeline fresh through `catalog.Open` (model,
   directory and the SHA-256 of its `pipeline.yaml`), resolve the
   directory through the guard again (`guard.Resolve(doc.Dir)`), and select
-  the generator wired for `doc.Pipeline.Language`. A language with no
-  wired pair is `unavailable` before anything is examined, shown or
-  written. `cmd/agent` wires three pairs today,
-  `{LanguagePython, python.New()}`, `{LanguageTypescript, typescript.New()}`
-  and `{LanguageGo, golang.New()}` (#17, #18, #19). Selection
-  evolvability is the point of
-  the explicit pairing: a language-agnostic generator (#20, #21) joining
-  later changes selection here, not in callers
+  the generators for the pipeline: the runtime generator wired for
+  `doc.Pipeline.Language`, then the always-on generators the factory
+  (`GeneratorFactory`, supplied by `cmd/agent`) builds for
+  `doc.Location`. A language with no wired runtime pair is `unavailable`
+  before the factory is called or anything is examined, shown or written,
+  however many always-on generators exist. `cmd/agent` wires three pairs
+  today, `{LanguagePython, python.New()}`,
+  `{LanguageTypescript, typescript.New()}` and
+  `{LanguageGo, golang.New()}` (#17, #18, #19), and a factory returning
+  `compose.NewFor(loc.Root, loc.Directory)` (#21); the image generator
+  (#20) joins that same returned list when it lands. Selection
+  evolvability is the point of the explicit pairing plus the factory: a
+  language-agnostic generator joining later changes selection here, not in
+  callers, and this package imports no generator package. A factory
+  answering a nil generator is `generator` before anything runs; a nil
+  factory is refused at `New`, with the pairs
 - `Resolve` compares the fresh document's hash with `pipelineSHA256`
   after selection and before `codegen.Resolve`: a mismatch is `changed`
   and nothing is written — the model changed since the preview the user
@@ -63,12 +71,19 @@ Writes
 Tests
 
 - `generated_test.go`: `New` refuses a nil catalog/guard, no pairs, a nil
-  generator, an empty language and a duplicate language (the wiring
-  cmd/agent passes is checked at startup, not discovered per request), and
-  with the real generators wired in their stores a TypeScript pipeline
-  previews against the real TypeScript output (#18) while a Go (and
-  Python) pipeline previews and resolves, a language with no pair wired
-  in its store answering unavailable (#19)
+  generator, an empty language, a duplicate language and a nil always-on
+  factory (the wiring cmd/agent passes is checked at startup, not
+  discovered per request), and with the real generators wired in their
+  stores a TypeScript pipeline previews against the real TypeScript
+  output (#18) while a Go (and Python) pipeline previews and resolves, a
+  language with no pair wired in its store answering unavailable (#19);
+  `TestComposeJoinsTheSelection` runs the real Python generator and the
+  real compose generator beside a fixture image generator for #20 through
+  the selection — no false orphan/unowned for `compose.yaml` or the image
+  files after a run, Resolve regenerating `compose.yaml` when the ID
+  changes, a root-is-itself-the-pipeline location selecting compose for
+  `""`, and a nil always-on generator refused as `generator` with nothing
+  written
 - the routes end to end — preview hashes and texts against fixture
   bytes and `python.New()` computed in-test, stale and wrong-verb
   choices, a changed `pipelineSha256`, language gating, the rejection

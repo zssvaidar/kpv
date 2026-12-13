@@ -35,6 +35,9 @@ Areas
   choices, and the `pipelineSha256` re-check (#70)
 - `agent/internal/codegen/python/CLAUDE.md` - the Python runtime generator:
   its templates, the emitted files, how its cases and end-to-end test run (#17)
+- `agent/internal/codegen/compose/CLAUDE.md` - the Compose generator: the
+  `ProjectName` naming algorithm and its inputs, the emitted `compose.yaml`
+  shape, and what may and may not influence a byte (#21)
 - `agent/internal/codegen/typescript/CLAUDE.md` - the TypeScript runtime
   generator: its templates, the emitted files, how its cases and end-to-end
   test run (#18)

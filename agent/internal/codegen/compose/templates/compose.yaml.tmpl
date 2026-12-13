@@ -1,0 +1,14 @@
+name: {{.Project}}
+services:
+  {{.Project}}:
+    build:
+      context: ..
+      dockerfile: generated/Dockerfile
+    image: {{.Project}}:latest
+    env_file: ../.env
+    container_name: {{.Project}}-container
+    networks: [{{.Project}}-net]
+networks:
+  {{.Project}}-net:
+    name: {{.Project}}-net
+    driver: bridge

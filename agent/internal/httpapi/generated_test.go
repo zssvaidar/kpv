@@ -25,6 +25,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
+	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	pythonpkg "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
@@ -33,7 +34,7 @@ import (
 
 // generatedTree is a scratch home with one authorized root, code/, served
 // by a server whose generated service previews and resolves through the
-// Python generator pair cmd/agent wires.
+// Python generator pair and the compose always-on factory cmd/agent wires.
 type generatedTree struct {
 	home, root string
 	roots      *projectfs.Roots
@@ -73,6 +74,8 @@ func newGeneratedTree(t *testing.T) *generatedTree {
 	}
 	store, err := generated.New(pipelines, guard, []generated.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: pythonpkg.New()},
+	}, func(location catalog.Location) []codegen.Generator {
+		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory)}
 	}, discardLogger())
 	if err != nil {
 		t.Fatal(err)
