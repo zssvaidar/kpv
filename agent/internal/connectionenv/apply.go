@@ -82,8 +82,13 @@ type side struct {
 // with a value: the entry a previous deploy wrote inside the block is one
 // this write removes, and an empty hand-set value is none), when a value
 // cannot be put in one variable, or when the pipeline reserves one of the
-// names. Deploy stops on any of those before it builds anything. A refusal
-// names the variable, the block and the connection, never a value.
+// names — except for one reserved-name refusal, found by reading the .env
+// back after the merged write: a user entry outside the block on a name
+// this mapping only removes. That refusal has already written this
+// deploy's own credentials to the gitignored .env, and Apply answers both
+// the write's Report and the *Error. Deploy stops on any of those before
+// it builds anything. A refusal names the variable, the block and the
+// connection, never a value.
 func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (secrets.Report, error) {
 	sides, err := m.resolve(plan)
 	if err != nil {
