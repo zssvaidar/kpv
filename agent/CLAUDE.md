@@ -164,9 +164,9 @@ These rules are tests that read the non-test source, so breaking one fails
   the unchanged-tree assertions compare and the `LockedBuffer` tests log
   to, and only `_test.go` files import it (`internal/sourcetest/source_test.go`),
   so no package's allowed list above names it and no production file reaches
-  a file through it; `internal/projectfs`'s boundary test allows it the
-  directory reads alone. Its `CLAUDE.md` says why it cannot live in `_test.go`
-  files
+  a file through it; `internal/projectfs`'s boundary test allows it to read
+  directories for the source tests and snapshot trees for them. Its
+  `CLAUDE.md` says why it cannot live in `_test.go` files
 
 Module-wide, in `internal/projectfs/boundary_test.go`:
 
