@@ -49,6 +49,11 @@ import type {
   GeneratedPreview,
   GeneratedReport,
   GeneratedResolveRequest,
+  ImportAnswer,
+  ImportDetection,
+  ImportError,
+  ImportRequest,
+  ImportableList,
   Pipeline,
   PipelineDocument,
   PipelineList,
@@ -87,6 +92,10 @@ import {
   generatedErrorSchema,
   generatedPreviewSchema,
   generatedReportSchema,
+  importAnswerSchema,
+  importDetectionSchema,
+  importErrorSchema,
+  importableListSchema,
   pipelineDocumentSchema,
   pipelineListSchema,
   pipelineSavedSchema,
@@ -166,6 +175,24 @@ export interface SourceLocation extends PipelineLocation {
  */
 export interface SourceFilesLocation extends PipelineLocation {
   path?: string;
+}
+
+/**
+ * Which importable directory to detect in or import from (#96): the root as
+ * the importable list gave it, and the directory inside it, absent when the
+ * root itself is the directory. It is the same addressing the open route
+ * takes.
+ */
+export type ImportLocation = PipelineLocation;
+
+/**
+ * One import (#96): the directory, and the entry point to parse — a path a
+ * fresh detection of that same directory offers as a candidate. The agent
+ * re-detects and refuses anything else, so nothing the page remembers from
+ * an older detection is parsed.
+ */
+export interface ImportEntryPoint extends ImportLocation {
+  entryPoint: string;
 }
 
 /**
@@ -288,6 +315,33 @@ export interface AgentClient {
   listSourceFiles(
     location: SourceFilesLocation,
   ): Promise<AgentResult<SourceFiles, SourceFilesError>>;
+  /**
+   * The directories that may be imported: `GET /api/imports` (#96). Each
+   * stored root with the directories in it holding no `pipeline.yaml` (the
+   * root itself carries no `directory`); a directory holding one is a
+   * listed pipeline, opened as #48 opens it, and is not here.
+   */
+  listImportable(): Promise<AgentResult<ImportableList, ImportError>>;
+  /**
+   * What detection finds in one importable directory:
+   * `GET /api/imports/detect` (#96, #41). The languages it holds and the
+   * ranked entry-point candidates with their reasons; nothing is chosen,
+   * and an outcome that is not `found` carries its own sentence. Nothing
+   * is parsed and nothing is written.
+   */
+  detectImport(
+    location: ImportLocation,
+  ): Promise<AgentResult<ImportDetection, ImportError>>;
+  /**
+   * Imports one entry point: `POST /api/imports` (#96). The answer is the
+   * mapped pipeline drawn read-only until write-back exists (#97); its
+   * `pipeline` is a plain object the caller parses with the mapped-pipeline
+   * schema. Nothing is written into the project and nothing is kept: the
+   * agent re-detects, re-parses and re-maps on every request.
+   */
+  importEntryPoint(
+    request: ImportEntryPoint,
+  ): Promise<AgentResult<ImportAnswer, ImportError>>;
   /**
    * Every stored Kafka connection without its credentials:
    * `GET /api/connections` (#24). A summary says only whether each
@@ -621,6 +675,40 @@ export function createAgentClient(
       );
     },
 
+    listImportable() {
+      return call('/api/imports', importableListParser, importErrorParser);
+    },
+
+    detectImport(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/imports/detect?${params.toString()}`,
+        importDetectionParser,
+        importErrorParser,
+      );
+    },
+
+    importEntryPoint(request) {
+      const body: ImportRequest =
+        request.directory === undefined
+          ? { root: request.root, entryPoint: request.entryPoint }
+          : {
+              root: request.root,
+              directory: request.directory,
+              entryPoint: request.entryPoint,
+            };
+      return call(
+        '/api/imports',
+        importAnswerParser,
+        importErrorParser,
+        'POST',
+        body,
+      );
+    },
+
     writeSource(write) {
       const body: SourceWriteRequest = {
         root: write.root,
@@ -911,6 +999,19 @@ const deployStatusParser =
   deployStatusSchema as unknown as Parser<DeployStatus>;
 const deployErrorParser = deployErrorSchema as unknown as Parser<DeployError>;
 
+// The import answers likewise, from schema/import.schema.json (#96): a
+// list root's reason, a detection's message, a candidate's reasons beyond
+// the first and an error's reason are optional. An answer's `pipeline` is
+// a plain object here, as an opened pipeline's document is: whoever draws
+// it parses it with the mapped-pipeline schema first.
+const importableListParser =
+  importableListSchema as unknown as Parser<ImportableList>;
+const importDetectionParser =
+  importDetectionSchema as unknown as Parser<ImportDetection>;
+const importAnswerParser =
+  importAnswerSchema as unknown as Parser<ImportAnswer>;
+const importErrorParser = importErrorSchema as unknown as Parser<ImportError>;
+
 const deployLocationBody = (location: PipelineLocation): PipelineLocation =>
   location.directory === undefined
     ? { root: location.root }
@@ -936,7 +1037,8 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 
 /**
  * What a request body is: a RootRequest, a CreatePipelineRequest, a
- * connection create, update or delete, or a source file write.
+ * connection create, update or delete, a source file write, or an import
+ * request (#96).
  */
 type RequestBody =
   | { path: string }
@@ -947,6 +1049,7 @@ type RequestBody =
   | WorkcopySnapshotRequest
   | GeneratedResolveRequest
   | DeployRequest
+  | ImportRequest
   | Connection
   | ConnectionUpdate
   | ConnectionDelete;

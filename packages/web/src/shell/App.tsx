@@ -39,6 +39,15 @@
 // opens its file there. The tree's listings are the code controller's
 // (code/controller.ts), created per opened pipeline beside the sources one.
 //
+// The pipeline list also offers importing an existing project (#96, slice
+// C): a directory under an authorized root that holds no pipeline.yaml. The
+// flow takes the graph area — what detection found, the ranked entry-point
+// candidates with nothing chosen for the person, and then the mapped result
+// drawn read-only, with the editing controls disabled and the reason said
+// beside them, until write-back exists (#97). Nothing of it is kept: leaving
+// it drops the model, and importing again re-detects, re-parses and
+// re-maps. Nothing is written into the imported project.
+//
 // The connection state is in the status bar on every screen, and when there
 // is no working connection the graph area says why in words, so a dead or
 // refusing agent never looks like an empty screen. An opened pipeline stays
@@ -116,6 +125,11 @@ import {
   createGeneratedController,
   type GeneratedController,
 } from '../generated/controller.ts';
+import {
+  createImportController,
+  type ImportController,
+} from '../import/controller.ts';
+import { ImportedView, ImportFlowView } from '../import/ImportFlow.tsx';
 import { generatedEntry } from '../generated/choices.ts';
 import { GeneratedPanel } from '../generated/GeneratedPanel.tsx';
 import { generatedErrorSentence, generatedWords } from '../generated/words.ts';
@@ -216,6 +230,12 @@ export function Shell(props: {
   monitor?: ConnectionMonitor | null;
   /** The deploy view (#32); by default one per opened pipeline. */
   deploy?: DeployController;
+  /**
+   * The import flow (#96, slice C); by default one per session, beside the
+   * pipelines controller. It lists the importable directories the list
+   * offers an import for and owns the flow that imports one.
+   */
+  imports?: ImportController;
 }) {
   const { state, client } = props;
   const [screen, setScreen] = useState(props.screen ?? 'pipelines');
@@ -247,6 +267,18 @@ export function Shell(props: {
     namesController.current,
     namesController.current,
   );
+  const [ownImports] = useState(() =>
+    props.imports === undefined ? createImportController(client) : null,
+  );
+  const imports = props.imports ?? ownImports;
+  if (imports === null) {
+    throw new Error('the shell has no import controller');
+  }
+  const importState = useSyncExternalStore(
+    imports.subscribe,
+    imports.current,
+    imports.current,
+  );
   const [ownController] = useState(() =>
     props.pipelines === undefined ? createPipelinesController(client) : null,
   );
@@ -269,6 +301,9 @@ export function Shell(props: {
   useEffect(() => {
     namesController.setOnline(connectedNow);
   }, [namesController, connectedNow]);
+  useEffect(() => {
+    imports.setOnline(connectedNow);
+  }, [imports, connectedNow]);
   const opened = props.pipeline ?? listed.opened?.pipeline ?? null;
   // The files of the opened pipeline's custom-code blocks: one controller
   // per opened entry, so another entry starts with none read.
@@ -883,6 +918,10 @@ export function Shell(props: {
               setScreen('pipelines');
             }}
           />
+        ) : connected && importState.imported !== null ? (
+          <ImportedView imported={importState.imported} actions={imports} />
+        ) : connected && importState.flow !== null ? (
+          <ImportFlowView state={importState} actions={imports} />
         ) : connected && pipeline !== null ? (
           <>
             {listed.opened === null ? null : (
@@ -915,7 +954,19 @@ export function Shell(props: {
         ) : connected && listed.openFailure !== null ? (
           <OpenFailureView state={listed} actions={pipelines} />
         ) : connected ? (
-          <PipelinesView state={listed} actions={pipelines} />
+          <PipelinesView
+            state={listed}
+            actions={pipelines}
+            imports={{ state: importState, actions: imports }}
+          />
+        ) : importState.imported !== null ? (
+          // A drawn import stays drawn while disconnected, below the words
+          // saying why, as an opened pipeline does. It is read-only, so
+          // there is nothing on it a lost connection could fail to save.
+          <>
+            {notice}
+            <ImportedView imported={importState.imported} actions={imports} />
+          </>
         ) : graph !== null && listed.opened !== null ? (
           <>
             {notice}

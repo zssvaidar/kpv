@@ -68,9 +68,15 @@ export interface RunningAgent extends AgentAddress {
  * `stderr` is the agent's log and goes to `log`; `stdout` is read for the
  * startup lines and nothing else of it is passed on, because one of them is a
  * URL carrying the token that points at the agent rather than at the page.
+ *
+ * `environment` replaces the environment the agent is started with. `pnpm dev`
+ * passes none, so the agent reads the developer's own `HOME` and settings
+ * directory (`agent/CLAUDE.md`, Startup lines); a test that must not touch
+ * them passes a scratch `HOME` and `XDG_CONFIG_HOME` instead.
  */
 export async function startAgent(
   log: (chunk: Buffer) => void = (chunk) => process.stderr.write(chunk),
+  environment?: NodeJS.ProcessEnv,
 ): Promise<RunningAgent> {
   const dir = await mkdtemp(join(tmpdir(), 'kpv-agent-'));
   const binary = join(dir, 'kpv-agent');
@@ -85,6 +91,7 @@ export async function startAgent(
 
   const child: ChildProcess = spawn(binary, [], {
     stdio: ['ignore', 'pipe', 'pipe'],
+    ...(environment === undefined ? {} : { env: environment }),
   });
   child.stderr?.on('data', log);
   const exited = new Promise<number | null>((resolve) => {

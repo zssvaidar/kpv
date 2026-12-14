@@ -15,6 +15,8 @@ import type {
 } from '@kpv/schema';
 
 import { describeRequestProblem } from '../connection/describe.ts';
+import { ImportOffers } from '../import/ImportFlow.tsx';
+import type { ImportActions, ImportState } from '../import/controller.ts';
 import {
   createRequest,
   fieldProblems,
@@ -40,6 +42,18 @@ import {
   unreadableWords,
 } from './words.ts';
 
+/**
+ * The importable directories and the flow that imports one (#96, slice C),
+ * when the page has them: the list offers an import for a directory holding
+ * no pipeline.yaml beside the pipelines it holds. Left out, the list is
+ * exactly what it was before, so a fixture or a test that cares about
+ * nothing else passes nothing.
+ */
+export interface ImportOffering {
+  state: ImportState;
+  actions: ImportActions;
+}
+
 /** The id of the directory picker's heading, which the empty state links to. */
 export const pickerAnchor = 'directory-picker';
 
@@ -47,8 +61,9 @@ export const pickerAnchor = 'directory-picker';
 export function PipelinesView(props: {
   state: PipelinesState;
   actions: PipelinesActions;
+  imports?: ImportOffering;
 }) {
-  const { state, actions } = props;
+  const { state, actions, imports } = props;
   if (!state.session) {
     return (
       <p className="muted">
@@ -65,6 +80,9 @@ export function PipelinesView(props: {
           type="button"
           onClick={() => {
             actions.refresh();
+            // The importable directories are read from disk again too, so
+            // Refresh means the same thing for both halves of the list.
+            imports?.actions.refresh();
           }}
           disabled={!state.online || state.loading}
         >
@@ -119,6 +137,7 @@ export function PipelinesView(props: {
             creatable={roots.includes(root.path)}
             state={state}
             actions={actions}
+            {...(imports === undefined ? {} : { imports })}
           />
         ))
       )}
@@ -131,8 +150,9 @@ function RootView(props: {
   creatable: boolean;
   state: PipelinesState;
   actions: PipelinesActions;
+  imports?: ImportOffering;
 }) {
-  const { root, creatable, state, actions } = props;
+  const { root, creatable, state, actions, imports } = props;
   return (
     <section
       className="pipeline-root"
@@ -180,6 +200,13 @@ function RootView(props: {
                 />
               ))}
             </ul>
+          )}
+          {imports === undefined ? null : (
+            <ImportOffers
+              root={root.path}
+              state={imports.state}
+              actions={imports.actions}
+            />
           )}
         </>
       )}
