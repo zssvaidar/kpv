@@ -6,6 +6,7 @@ import "encoding/json"
 import "fmt"
 import "reflect"
 import "regexp"
+import "time"
 import "unicode/utf8"
 
 // One broker to connect to first, as host:port. The host is a DNS name, an IPv4
@@ -162,15 +163,19 @@ func (j *ConnectionDelete) UnmarshalJSON(value []byte) error {
 // /api/connections takes a Connection and answers a ConnectionSummary, PUT
 // /api/connections takes a ConnectionUpdate and answers a ConnectionSummary,
 // DELETE /api/connections takes a ConnectionDelete and answers what is left as a
-// ConnectionList. A request that could not be served is answered with a
-// ConnectionsError. A connection is kept by the agent in its own configuration
-// directory, never in a pipeline file; a pipeline names it with the same name
-// rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may
-// carry them, and no answer ever does, only whether each is set. The combination
-// rules stated in the descriptions below (which fields a protocol allows and
-// needs, a client certificate and its key going together, no bootstrap server
-// twice) are not JSON Schema keywords, because the Zod generator drops if/then;
-// they are implemented in agent/internal/connections/rules.go and
+// ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection
+// name, a topic and an optional count) and answers a SampleResult: a bounded set
+// of live messages sampled from the topic's latest end, which outcome says how the
+// wait ended. A request that could not be served is answered with a
+// ConnectionsError, and a sample that could not be taken with a SampleError. A
+// connection is kept by the agent in its own configuration directory, never in a
+// pipeline file; a pipeline names it with the same name rule. Credentials
+// (saslPassword, tlsClientKey) are write-only: a request may carry them, and no
+// answer ever does, only whether each is set. The combination rules stated in the
+// descriptions below (which fields a protocol allows and needs, a client
+// certificate and its key going together, no bootstrap server twice) are not JSON
+// Schema keywords, because the Zod generator drops if/then; they are implemented
+// in agent/internal/connections/rules.go and
 // packages/schema/src/connection-rules.ts and held to the same answers by
 // schema/fixtures/connections.json. This file is the single source of truth for
 // these shapes; the Go structs in the agent and the TypeScript types and Zod
@@ -634,6 +639,392 @@ func (j *PrivateKeyPem) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be <= %d", "", 65536)
 	}
 	*j = PrivateKeyPem(plain)
+	return nil
+}
+
+// The answer to a sample request that could not be served: a kind and a fixed
+// sentence for it, and nothing from the underlying error and no credential.
+// invalid carries problems, each naming the field it is about. A message payload
+// is user data and is returned as-is in a SampleResult; that is sampling's point,
+// and no connection credential is ever in either answer.
+type SampleError struct {
+	// Error corresponds to the JSON schema field "error".
+	Error SampleErrorKind `json:"error" yaml:"error"`
+
+	// A sentence for a person, the same for every request with this kind.
+	Message string `json:"message" yaml:"message"`
+
+	// For invalid, every way the request is not valid; empty when the body itself
+	// could not be read.
+	Problems []ConnectionProblem `json:"problems,omitempty,omitzero" yaml:"problems,omitempty"`
+}
+
+type SampleErrorKind string
+
+const SampleErrorKindAdvertisedListener SampleErrorKind = "advertisedListener"
+const SampleErrorKindAuth SampleErrorKind = "auth"
+const SampleErrorKindBusy SampleErrorKind = "busy"
+const SampleErrorKindDns SampleErrorKind = "dns"
+const SampleErrorKindInvalid SampleErrorKind = "invalid"
+const SampleErrorKindIo SampleErrorKind = "io"
+const SampleErrorKindNotFound SampleErrorKind = "notFound"
+const SampleErrorKindTimeout SampleErrorKind = "timeout"
+const SampleErrorKindTls SampleErrorKind = "tls"
+const SampleErrorKindTopicMissing SampleErrorKind = "topicMissing"
+
+var enumValues_SampleErrorKind = []interface{}{
+	"invalid",
+	"notFound",
+	"topicMissing",
+	"dns",
+	"tls",
+	"auth",
+	"advertisedListener",
+	"timeout",
+	"busy",
+	"io",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleErrorKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SampleErrorKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SampleErrorKind, v)
+	}
+	*j = SampleErrorKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleError) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["error"]; raw != nil && !ok {
+		return fmt.Errorf("field error in SampleError: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in SampleError: required")
+	}
+	type Plain SampleError
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = SampleError(plain)
+	return nil
+}
+
+type SampleOutcome string
+
+const SampleOutcomeCount SampleOutcome = "count"
+const SampleOutcomeIdle SampleOutcome = "idle"
+const SampleOutcomeTimeout SampleOutcome = "timeout"
+
+var enumValues_SampleOutcome = []interface{}{
+	"count",
+	"idle",
+	"timeout",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleOutcome) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SampleOutcome {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SampleOutcome, v)
+	}
+	*j = SampleOutcome(v)
+	return nil
+}
+
+// The body of POST /api/connections/sample: the stored connection to sample
+// through, the topic, and how many live messages to wait for. Sent as
+// Content-Type: application/json, at most 8192 bytes, each field once and spelled
+// exactly. count is optional: absent means the server's default (10). A count
+// above the server's cap (100) is refused invalid with the cap in the sentence,
+// never silently clamped, and a count below 1 is likewise invalid.
+type SampleRequest struct {
+	// Count corresponds to the JSON schema field "count".
+	Count *int `json:"count,omitempty,omitzero" yaml:"count,omitempty"`
+
+	// Name corresponds to the JSON schema field "name".
+	Name ConnectionName `json:"name" yaml:"name"`
+
+	// Topic corresponds to the JSON schema field "topic".
+	Topic SampleTopic `json:"topic" yaml:"topic"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SampleRequest: required")
+	}
+	if _, ok := raw["topic"]; raw != nil && !ok {
+		return fmt.Errorf("field topic in SampleRequest: required")
+	}
+	type Plain SampleRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Count != nil && 100 < *plain.Count {
+		return fmt.Errorf("field %s: must be <= %v", "count", 100)
+	}
+	if plain.Count != nil && 1 > *plain.Count {
+		return fmt.Errorf("field %s: must be >= %v", "count", 1)
+	}
+	*j = SampleRequest(plain)
+	return nil
+}
+
+// The answer to a sample that ran: the messages collected, in the order the
+// consumer delivered them, and how the wait ended. An idle result on an existing
+// topic may hold no messages and is never an error.
+type SampleResult struct {
+	// Messages corresponds to the JSON schema field "messages".
+	Messages []SampledMessage `json:"messages" yaml:"messages"`
+
+	// Outcome corresponds to the JSON schema field "outcome".
+	Outcome SampleOutcome `json:"outcome" yaml:"outcome"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["messages"]; raw != nil && !ok {
+		return fmt.Errorf("field messages in SampleResult: required")
+	}
+	if _, ok := raw["outcome"]; raw != nil && !ok {
+		return fmt.Errorf("field outcome in SampleResult: required")
+	}
+	type Plain SampleResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = SampleResult(plain)
+	return nil
+}
+
+// The topic a sample is taken from, using the characters Kafka itself accepts. The
+// agent also refuses the names '.' and '..', which Kafka reserves.
+type SampleTopic string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampleTopic) UnmarshalJSON(value []byte) error {
+	type Plain SampleTopic
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]+$`, string(plain)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "", `^[A-Za-z0-9._-]+$`)
+	}
+	if utf8.RuneCountInString(string(plain)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "", 1)
+	}
+	if utf8.RuneCountInString(string(plain)) > 249 {
+		return fmt.Errorf("field %s length: must be <= %d", "", 249)
+	}
+	*j = SampleTopic(plain)
+	return nil
+}
+
+type SampledEncoding string
+
+const SampledEncodingBase64 SampledEncoding = "base64"
+
+var enumValues_SampledEncoding = []interface{}{
+	"base64",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampledEncoding) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_SampledEncoding {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_SampledEncoding, v)
+	}
+	*j = SampledEncoding(v)
+	return nil
+}
+
+// One header of a sampled message, in the order the record carries it. A header
+// present with a null value is not an absent header, and an empty value is not a
+// null one.
+type SampledHeader struct {
+	// Name corresponds to the JSON schema field "name".
+	Name string `json:"name" yaml:"name"`
+
+	// The header value's bytes, spelled per its encoding. Null when the header has no
+	// value; the empty string when it has a value of no bytes.
+	Value SampledHeaderValue `json:"value" yaml:"value"`
+
+	// ValueEncoding corresponds to the JSON schema field "valueEncoding".
+	ValueEncoding *SampledEncoding `json:"valueEncoding,omitempty,omitzero" yaml:"valueEncoding,omitempty"`
+}
+
+// The header value's bytes, spelled per its encoding. Null when the header has no
+// value; the empty string when it has a value of no bytes.
+type SampledHeaderValue *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampledHeader) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in SampledHeader: required")
+	}
+	if _, ok := raw["value"]; raw != nil && !ok {
+		return fmt.Errorf("field value in SampledHeader: required")
+	}
+	type Plain SampledHeader
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Name)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "name", 1)
+	}
+	*j = SampledHeader(plain)
+	return nil
+}
+
+// One message sampled live from a topic (#26): its key, payload, headers,
+// timestamp, partition and offset, exactly as the record carries them, with two
+// honesty fields. truncated is true exactly when the payload was longer than the
+// sampler's per-payload cap, in which case value holds only the first cap-many
+// bytes (spelled per valueEncoding). valueBytes is always the payload's original
+// length in bytes, so an untruncated message's valueBytes is the length of the
+// bytes its value spells. A null key is not an empty key, and a payload is never
+// null: an empty payload is the empty string with valueBytes 0. The encoding
+// pairings sampledEncoding states, and these two, are held by the fixture tests.
+type SampledMessage struct {
+	// The record's headers in order, repeated names included; empty when it has none.
+	Headers []SampledHeader `json:"headers" yaml:"headers"`
+
+	// The record key's bytes, spelled per keyEncoding. Null when the record has no
+	// key; the empty string when it has a key of no bytes.
+	Key SampledMessageKey `json:"key" yaml:"key"`
+
+	// KeyEncoding corresponds to the JSON schema field "keyEncoding".
+	KeyEncoding *SampledEncoding `json:"keyEncoding,omitempty,omitzero" yaml:"keyEncoding,omitempty"`
+
+	// Offset corresponds to the JSON schema field "offset".
+	Offset int `json:"offset" yaml:"offset"`
+
+	// Partition corresponds to the JSON schema field "partition".
+	Partition int `json:"partition" yaml:"partition"`
+
+	// The record's timestamp, RFC 3339 in UTC with millisecond precision.
+	Timestamp time.Time `json:"timestamp" yaml:"timestamp"`
+
+	// True when the payload exceeded the per-payload cap and value holds only its
+	// first cap-many bytes.
+	Truncated bool `json:"truncated" yaml:"truncated"`
+
+	// The record payload's bytes (its first cap-many bytes when truncated is true),
+	// spelled per valueEncoding. Never null.
+	Value string `json:"value" yaml:"value"`
+
+	// The payload's original length in bytes, before any truncation.
+	ValueBytes int `json:"valueBytes" yaml:"valueBytes"`
+
+	// ValueEncoding corresponds to the JSON schema field "valueEncoding".
+	ValueEncoding *SampledEncoding `json:"valueEncoding,omitempty,omitzero" yaml:"valueEncoding,omitempty"`
+}
+
+// The record key's bytes, spelled per keyEncoding. Null when the record has no
+// key; the empty string when it has a key of no bytes.
+type SampledMessageKey *string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *SampledMessage) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["headers"]; raw != nil && !ok {
+		return fmt.Errorf("field headers in SampledMessage: required")
+	}
+	if _, ok := raw["key"]; raw != nil && !ok {
+		return fmt.Errorf("field key in SampledMessage: required")
+	}
+	if _, ok := raw["offset"]; raw != nil && !ok {
+		return fmt.Errorf("field offset in SampledMessage: required")
+	}
+	if _, ok := raw["partition"]; raw != nil && !ok {
+		return fmt.Errorf("field partition in SampledMessage: required")
+	}
+	if _, ok := raw["timestamp"]; raw != nil && !ok {
+		return fmt.Errorf("field timestamp in SampledMessage: required")
+	}
+	if _, ok := raw["truncated"]; raw != nil && !ok {
+		return fmt.Errorf("field truncated in SampledMessage: required")
+	}
+	if _, ok := raw["value"]; raw != nil && !ok {
+		return fmt.Errorf("field value in SampledMessage: required")
+	}
+	if _, ok := raw["valueBytes"]; raw != nil && !ok {
+		return fmt.Errorf("field valueBytes in SampledMessage: required")
+	}
+	type Plain SampledMessage
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.Offset {
+		return fmt.Errorf("field %s: must be >= %v", "offset", 0)
+	}
+	if 0 > plain.Partition {
+		return fmt.Errorf("field %s: must be >= %v", "partition", 0)
+	}
+	if 0 > plain.ValueBytes {
+		return fmt.Errorf("field %s: must be >= %v", "valueBytes", 0)
+	}
+	*j = SampledMessage(plain)
 	return nil
 }
 

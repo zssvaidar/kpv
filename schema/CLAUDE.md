@@ -146,6 +146,16 @@ What a schema change can break without the change looking wrong
   stages and warnings, no duplicate key, nothing after the document) are the
   harness's, in
   `agent/internal/parser/validate.go`, and not checked on the TypeScript side
+- `connection.schema.json` also holds the sampler's shapes (#26):
+  `sampleRequest`, `sampleResult` beside `sampledMessage`/`sampledHeader`,
+  `sampleOutcome`, `sampleError`/`sampleErrorKind`, `sampleTopic` (the
+  pipeline topic rule again) and `sampledEncoding`. Their pairings (a
+  `base64` marker exactly on the base64 form, text valid UTF-8 without a
+  NUL, no marker on a null, `valueBytes` the payload's original length) are
+  stated in words and held by `connection-fixtures.test.ts` and
+  `httpapi/connections_fixtures_test.go`, with `pairingViolations` cases
+  that pass the schema and break one. The sampler's bounds (count default
+  and cap, payload cap) are the agent's, stated in `internal/sample`
 - `workcopy.schema.json` (#43) copies `source.schema.json`'s `sourcePath` as
   `workcopyPath` and `sourceRootReason` as `workcopyRootReason`; generation
   fails when either differs. Its pairings (a review has `revision` exactly

@@ -10,9 +10,12 @@ credentials (#24); deploy (#68) is the first caller of the `.env` writes, and
   keeps the plaintext in a closure, not a field, for the reason
   `internal/httpapi/token.go` gives. `Reveal` is the only way to the value;
   its one caller here is the `.env` writer (`secret_test.go`, including a
-  panic in a child process). Outside this package, the one caller is the
+  panic in a child process). Outside this package, the callers are the
   connection store's file write, `encodeStore` in `internal/connections`
-  (#24, held by its `source_test.go`)
+  (#24, held by its `source_test.go`), and the sampler's two client-option
+  builders in `internal/sample` (#26, held by its `source_test.go`), which
+  reveal a stored credential only into the Kafka client's TLS config and
+  SASL mechanism
 - `Files` (`files.go`) takes the guard and a pipeline directory as a string,
   so a directory outside the roots is the guard's `forbidden`, carried as
   `KindRefused` with `Guard` set. It writes only `.env` and `.gitignore` in

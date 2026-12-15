@@ -1,5 +1,5 @@
 {
-  "$comment": "The shared connection fixtures (#24). Both toolchains read this file: agent/internal/connections/fixtures_test.go and agent/internal/httpapi/connections_fixtures_test.go, and packages/schema/src/connection-fixtures.test.ts. Each invalid record states its failures as instanceLocation plus either keywordLocation (an absolute pointer into schema/connection.schema.json) or rule (a combination rule, rules.go and connection-rules.ts). names holds names both schemas' connectionName must agree on. The PEM text here is placeholder text: whether it parses is the agent's check, tested in Go.",
+  "$comment": "The shared connection fixtures (#24). Both toolchains read this file: agent/internal/connections/fixtures_test.go and agent/internal/httpapi/connections_fixtures_test.go, and packages/schema/src/connection-fixtures.test.ts. Each invalid record states its failures as instanceLocation plus either keywordLocation (an absolute pointer into schema/connection.schema.json) or rule (a combination rule, rules.go and connection-rules.ts). names holds names both schemas' connectionName must agree on. The PEM text here is placeholder text: whether it parses is the agent's check, tested in Go. The samples and sampleErrors groups hold POST /api/connections/sample's answers (#26); samples.pairingViolations pass the schema and break the encoding and valueBytes pairings its descriptions state, held by both toolchains' fixture tests.",
   "records": {
     "valid": [
       {
@@ -930,6 +930,358 @@
                 "reason": "gone"
               }
             ]
+          }
+        }
+      ]
+    },
+    "samples": {
+      "valid": [
+        {
+          "name": "count-two-messages",
+          "why": "A text message with headers (null and empty values kept apart) and a null-keyed message whose NUL-bearing payload and binary header value ride on base64 markers.",
+          "body": {
+            "messages": [
+              {
+                "key": "orders",
+                "value": "hello",
+                "headers": [
+                  {
+                    "name": "h1",
+                    "value": "v1"
+                  },
+                  {
+                    "name": "h-noval",
+                    "value": null
+                  },
+                  {
+                    "name": "h-empty",
+                    "value": ""
+                  }
+                ],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 2,
+                "offset": 41,
+                "truncated": false,
+                "valueBytes": 5
+              },
+              {
+                "key": null,
+                "value": "YQBi",
+                "headers": [
+                  {
+                    "name": "bin",
+                    "value": "AP8=",
+                    "valueEncoding": "base64"
+                  }
+                ],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 7,
+                "truncated": false,
+                "valueBytes": 3,
+                "valueEncoding": "base64"
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "idle-empty",
+          "why": "An existing topic nothing arrived on during the idle window: no messages, no error.",
+          "body": {
+            "messages": [],
+            "outcome": "idle"
+          }
+        },
+        {
+          "name": "timeout-truncated-empty-key",
+          "why": "A deadline partial: an empty (not null) key, and a payload truncated to its first 4 of 8 bytes with the original size carried.",
+          "body": {
+            "messages": [
+              {
+                "key": "",
+                "value": "1234",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 1,
+                "offset": 0,
+                "truncated": true,
+                "valueBytes": 8
+              }
+            ],
+            "outcome": "timeout"
+          }
+        },
+        {
+          "name": "base64-key-and-truncated-binary",
+          "why": "A binary key on its marker, and a truncated payload whose kept bytes are themselves binary, so the marker rides on the truncated form too.",
+          "body": {
+            "messages": [
+              {
+                "key": "//4=",
+                "value": "AAECAw==",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 3,
+                "offset": 9,
+                "truncated": true,
+                "valueBytes": 10,
+                "keyEncoding": "base64",
+                "valueEncoding": "base64"
+              }
+            ],
+            "outcome": "count"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "name": "unknown-outcome",
+          "why": "Outcomes are a closed set.",
+          "body": {
+            "messages": [],
+            "outcome": "done"
+          }
+        },
+        {
+          "name": "negative-partition",
+          "why": "A partition is not negative.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": -1,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 0
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "missing-value-bytes",
+          "why": "The original payload size is always carried.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "null-value",
+          "why": "A payload is never null; empty is spelled as the empty string with valueBytes 0.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": null,
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 0
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "extra-message-field",
+          "why": "A message carries no field the schema does not name.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 0,
+                "producer": "x"
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "missing-messages",
+          "why": "A sample result always carries its (possibly empty) messages.",
+          "body": {
+            "outcome": "idle"
+          }
+        }
+      ],
+      "pairingViolations": [
+        {
+          "name": "value-marker-without-base64",
+          "why": "A base64 marker promises the base64 form; this value is not it.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "not base64!",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 11,
+                "valueEncoding": "base64"
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "text-value-with-nul",
+          "why": "Text form is valid UTF-8 with no NUL; NUL bytes take the marker.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "a\u0000b",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 3
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "untruncated-size-mismatch",
+          "why": "Without truncation, valueBytes is the length of the bytes the value spells.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "x",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 99
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "key-marker-on-null-key",
+          "why": "A null key has no bytes to spell, so it carries no marker.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "",
+                "headers": [],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 0,
+                "keyEncoding": "base64"
+              }
+            ],
+            "outcome": "count"
+          }
+        },
+        {
+          "name": "header-marker-without-base64",
+          "why": "A header's base64 marker promises the base64 form too.",
+          "body": {
+            "messages": [
+              {
+                "key": null,
+                "value": "",
+                "headers": [
+                  {
+                    "name": "h",
+                    "value": "nope!",
+                    "valueEncoding": "base64"
+                  }
+                ],
+                "timestamp": "2026-12-13T01:02:03.004Z",
+                "partition": 0,
+                "offset": 0,
+                "truncated": false,
+                "valueBytes": 0
+              }
+            ],
+            "outcome": "count"
+          }
+        }
+      ]
+    },
+    "sampleErrors": {
+      "valid": [
+        {
+          "name": "invalid-with-problems",
+          "why": "An invalid sample request names the field, and the count problem names the cap.",
+          "body": {
+            "error": "invalid",
+            "message": "m",
+            "problems": [
+              {
+                "pointer": "/count",
+                "message": "count is at most 100"
+              }
+            ]
+          }
+        },
+        {
+          "name": "topic-missing",
+          "why": "Told apart from a broker that could not be reached.",
+          "body": {
+            "error": "topicMissing",
+            "message": "m"
+          }
+        },
+        {
+          "name": "busy",
+          "why": "Too many samples already running.",
+          "body": {
+            "error": "busy",
+            "message": "m"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "name": "unknown-kind",
+          "why": "Kinds are a closed set.",
+          "body": {
+            "error": "dead",
+            "message": "m"
+          }
+        },
+        {
+          "name": "references-on-a-sample-error",
+          "why": "A sample error has no report of pipelines; problems are its only addition.",
+          "body": {
+            "error": "busy",
+            "message": "m",
+            "references": []
           }
         }
       ]

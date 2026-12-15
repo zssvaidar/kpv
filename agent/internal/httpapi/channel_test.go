@@ -734,7 +734,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// in directories_test.go. The three root patterns are #63's, held to it
 	// in roots_test.go. The four pipeline patterns are #48's and #78's, held to
 	// it in
-	// pipelines_test.go. The five connection patterns are #24's, held to it
+	// pipelines_test.go. The six connection patterns are #24's and #26's sample route, held to
 	// in connections_test.go. The two source patterns are #87's, held to it
 	// in sources_test.go, and the files pattern is #91's, held to it in
 	// sourcefiles_test.go. The six working-copy patterns are #43's, held to it
@@ -748,7 +748,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"pipelinesListPattern": true, "pipelinesOpenPattern": true, "pipelinesCreatePattern": true,
 		"pipelinesSavePattern":   true,
 		"connectionsListPattern": true, "connectionsNamesPattern": true, "connectionsCreatePattern": true,
-		"connectionsUpdatePattern": true, "connectionsDeletePattern": true,
+		"connectionsUpdatePattern": true, "connectionsDeletePattern": true, "connectionsSamplePattern": true,
 		"sourceReadPattern": true, "sourceWritePattern": true, "sourceFilesPattern": true,
 		"generatedPreviewPattern": true, "generatedResolvePattern": true, "deployPattern": true,
 		"deployStatusPattern": true, "deployCancelPattern": true,

@@ -37,6 +37,9 @@ type directoryFixtureCase struct {
 type directoryFixtureSet struct {
 	Valid   []directoryFixtureCase `json:"valid"`
 	Invalid []directoryFixtureCase `json:"invalid"`
+	// PairingViolations pass the schema and break a pairing its descriptions
+	// state in words (the sample fixtures, #26).
+	PairingViolations []directoryFixtureCase `json:"pairingViolations"`
 }
 
 type directoryFixtureFile struct {
