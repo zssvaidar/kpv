@@ -26,7 +26,9 @@ this page holds only what is Go's.
   nothing but which syntax errors Go's own message names
 - one file's bytes at a time, at most `parser.MaxSource` (1 MiB) of them, and
   never a path or a directory: whatever the project's size, nothing holds more
-  than the file being read. Which files to offer is #41's and #96's
+  than the file being read. Which files to offer is #41's and #96's;
+  `internal/detect` excludes Go files Go's build rules exclude by name before
+  any candidate reaches here (see below)
 - the walk looks at the context every 512 nodes, so the harness's timeout (or
   a cancellation) stops the recognizer rather than being waited out. The
   harness answers `timedOut` at the deadline whatever the parser does, so the
@@ -161,6 +163,13 @@ A `//go:build` line below the package clause is not a constraint and changes
 nothing (fixtures "a build-tag-excluded file", "an old-style build tag", "a
 build constraint after a doc comment", "a go:build line below the package
 clause").
+
+Name-based constraints (`_test`, `_GOOS` and `_GOARCH` suffixes, such as
+`foo_test.go`, `foo_windows.go`, `foo_amd64.go` or `foo_linux_arm64.go`) are
+invisible to goparser by design: it is handed bytes, never a path. Excluding
+such files is the caller's obligation; `internal/detect` is the caller that
+does it, removing every Go file Go's build rules exclude by name on this host
+from its candidates before any file is offered here.
 
 Byte ranges count bytes of the source as given: `go/token` positions are byte
 offsets, so a non-ASCII character before, on or inside a stage moves the
