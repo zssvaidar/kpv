@@ -64,10 +64,18 @@ var goBuildKnownArch = map[string]bool{
 // goBuildExcluded reports whether Go's build rules exclude a .go file by
 // name on this host: *_test.go, a name starting with "." or "_", and
 // *_GOOS.go, *_GOARCH.go or *_GOOS_GOARCH.go for values other than this
-// host's. It reproduces go/build's Context.MatchFile name rules (and its
-// goodOSArchFile and matchTag for OS and architecture tags), without
-// reading the file or looking at //go:build lines, which are goparser's.
+// host's.
 func goBuildExcluded(name string) bool {
+	return goBuildExcludedFor(runtime.GOOS, runtime.GOARCH, name)
+}
+
+// goBuildExcludedFor is goBuildExcluded for the given GOOS and GOARCH. It
+// reproduces go/build's Context.MatchFile name rules (and its
+// goodOSArchFile and matchTag for OS and architecture tags), without
+// reading the file or looking at //go:build lines, which are goparser's;
+// the host is a parameter so tests can hold the android, illumos and ios
+// tag aliases against go/build on this machine.
+func goBuildExcludedFor(goos, goarch, name string) bool {
 	if strings.HasSuffix(name, "_test.go") {
 		return true
 	}
@@ -87,21 +95,21 @@ func goBuildExcluded(name string) bool {
 	}
 	n := len(parts)
 	if n >= 2 && goBuildKnownOS[parts[n-2]] && goBuildKnownArch[parts[n-1]] {
-		return !goBuildHostTag(parts[n-2]) || !goBuildHostTag(parts[n-1])
+		return !goBuildHostTag(goos, goarch, parts[n-2]) || !goBuildHostTag(goos, goarch, parts[n-1])
 	}
 	if n >= 1 && (goBuildKnownOS[parts[n-1]] || goBuildKnownArch[parts[n-1]]) {
-		return !goBuildHostTag(parts[n-1])
+		return !goBuildHostTag(goos, goarch, parts[n-1])
 	}
 	return false
 }
 
 // goBuildHostTag is go/build's Context.matchTag for an OS or architecture
-// name in a file name: the host's own GOOS or GOARCH, plus Go's aliases.
-func goBuildHostTag(tag string) bool {
-	if tag == runtime.GOOS || tag == runtime.GOARCH {
+// name in a file name: the context's own GOOS or GOARCH, plus Go's aliases.
+func goBuildHostTag(goos, goarch, tag string) bool {
+	if tag == goos || tag == goarch {
 		return true
 	}
-	switch runtime.GOOS {
+	switch goos {
 	case "android":
 		return tag == "linux"
 	case "illumos":

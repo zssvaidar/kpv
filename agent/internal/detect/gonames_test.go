@@ -22,19 +22,29 @@ import (
 func TestGoFilesExcludedByNameContributeNoCandidate(t *testing.T) {
 	t.Parallel()
 	tr := newTree(t)
+	otherOS := "windows"
+	if runtime.GOOS == "windows" {
+		otherOS = "linux"
+	}
+	hugePlatform := "huge_" + otherOS + ".go"
 	names := []string{
 		"main.go",
 		"main_test.go",
+		"huge_test.go",
 		"thing_windows.go",
 		"thing_linux.go",
 		"thing_amd64.go",
 		"thing_arm64.go",
+		hugePlatform,
 	}
 	for _, name := range names {
 		content := goImport
-		if name == "main_test.go" {
+		switch name {
+		case "main_test.go":
 			content = "package main\n\nimport \"github.com/twmb/franz-go/pkg/kgo\"\n\n" +
 				"func testClient() {\n\t_, _ = kgo.NewClient(kgo.ConsumeTopics(\"orders.test.in\"))\n}\n"
+		case "huge_test.go", hugePlatform:
+			content = goImport + strings.Repeat("x", MaxSourceSize)
 		}
 		tr.write(name, content)
 	}
@@ -67,23 +77,18 @@ func TestGoFilesExcludedByNameContributeNoCandidate(t *testing.T) {
 
 // The tables and matching in gonames.go are held against the Go toolchain's
 // own: the OS and architecture sets equal go/build's internal/syslist, and
-// goBuildExcluded answers the same as go/build.Context.MatchFile for every
-// combination of them (with _test.go excluded as Go's package files exclude
-// it). A GOOS or GOARCH Go adds therefore fails this test until the tables
-// and rules catch up, rather than drifting silently.
+// goBuildExcludedFor answers the same as go/build.Context.MatchFile over
+// every OS/arch combination for the runtime host and for the android,
+// illumos and ios contexts (whose tag aliases do not run on this host),
+// with _test.go excluded as Go's package files exclude it. A GOOS or
+// GOARCH Go adds, or a wrong alias, therefore fails this test until the
+// tables and rules catch up, rather than drifting silently.
 func TestGoBuildNameTableMatchesGoBuild(t *testing.T) {
 	t.Parallel()
 	wantOS, wantArch := goToolchainSyslist(t)
 	same(t, sortedKeys(goBuildKnownOS), sortedKeys(wantOS))
 	same(t, sortedKeys(goBuildKnownArch), sortedKeys(wantArch))
 
-	ctxt := build.Context{
-		GOOS:   runtime.GOOS,
-		GOARCH: runtime.GOARCH,
-		OpenFile: func(string) (io.ReadCloser, error) {
-			return io.NopCloser(strings.NewReader("package p\n")), nil
-		},
-	}
 	names := []string{
 		"main.go", "linux.go", "windows.go", "amd64.go", "main_test.go",
 		"_hidden.go", ".dot.go", "foo_bar.go", "foo_unix.go", "foo_test.go",
@@ -100,16 +105,32 @@ func TestGoBuildNameTableMatchesGoBuild(t *testing.T) {
 	for _, archName := range sortedKeys(wantArch) {
 		names = append(names, "thing_"+archName+".go", "thing_"+archName+"_test.go")
 	}
-	for _, name := range names {
-		match, err := ctxt.MatchFile("", name)
-		if err != nil {
-			t.Fatalf("MatchFile(%q): %v", name, err)
+	hosts := []struct{ goos, goarch string }{
+		{runtime.GOOS, runtime.GOARCH},
+		{"android", "arm64"},
+		{"illumos", "amd64"},
+		{"ios", "arm64"},
+	}
+	for _, host := range hosts {
+		ctxt := build.Context{
+			GOOS:   host.goos,
+			GOARCH: host.goarch,
+			OpenFile: func(string) (io.ReadCloser, error) {
+				return io.NopCloser(strings.NewReader("package p\n")), nil
+			},
 		}
-		// MatchFile matches a _test.go file when its name fits; Go excludes
-		// test files from the package's ordinary Go files separately.
-		want := !match || strings.HasSuffix(name, "_test.go")
-		if got := goBuildExcluded(name); got != want {
-			t.Errorf("goBuildExcluded(%q) = %v, want %v (go/build MatchFile = %v)", name, got, want, match)
+		for _, name := range names {
+			match, err := ctxt.MatchFile("", name)
+			if err != nil {
+				t.Fatalf("%s/%s MatchFile(%q): %v", host.goos, host.goarch, name, err)
+			}
+			// MatchFile matches a _test.go file when its name fits; Go excludes
+			// test files from the package's ordinary Go files separately.
+			want := !match || strings.HasSuffix(name, "_test.go")
+			if got := goBuildExcludedFor(host.goos, host.goarch, name); got != want {
+				t.Errorf("%s/%s goBuildExcludedFor(%q) = %v, want %v (go/build MatchFile = %v)",
+					host.goos, host.goarch, name, got, want, match)
+			}
 		}
 	}
 }
