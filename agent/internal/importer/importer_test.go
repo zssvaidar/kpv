@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -402,6 +403,70 @@ func TestImportMapsAGoProjectWithoutWritingAnything(t *testing.T) {
 	}
 	if !strings.Contains(opaque, "func helper") {
 		t.Fatalf("no opaque block holds the skipped helper; blocks %v", blockTypes(m))
+	}
+}
+
+// #161: detection filters Go files excluded by name before the import service
+// offers any to goparser. The excluded test and platform files hold tempting
+// client calls with topics of their own; only their included sibling is a
+// candidate, only it imports, and no excluded file yields a stage.
+func TestImportOffersOnlyGoFilesDetectionIncludedByName(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, realParsers())
+	root := w.root("code")
+	otherOS, otherArch := "windows", "arm64"
+	if runtime.GOOS == "windows" {
+		otherOS = "linux"
+	}
+	if runtime.GOARCH == "arm64" {
+		otherArch = "amd64"
+	}
+	project := filepath.Join(root, "orders")
+	writeFile(t, filepath.Join(project, "main.go"), goProject)
+	writeFile(t, filepath.Join(project, "go.mod"), "module example.com/orders\n")
+	writeFile(t, filepath.Join(project, "main_test.go"),
+		"package main\n\nimport \"github.com/twmb/franz-go/pkg/kgo\"\n\n"+
+			"func testOnly() {\n\t_, _ = kgo.NewClient(kgo.ConsumeTopics(\"orders.test.in\"))\n}\n")
+	writeFile(t, filepath.Join(project, "thing_"+otherOS+".go"),
+		"package main\n\nimport \"github.com/twmb/franz-go/pkg/kgo\"\n\n"+
+			"func platformOnly() {\n\t_, _ = kgo.NewClient(kgo.ConsumeTopics(\"orders.platform.in\"))\n}\n")
+	writeFile(t, filepath.Join(project, "thing_"+otherArch+".go"),
+		"package main\n\nimport \"github.com/twmb/franz-go/pkg/kgo\"\n\n"+
+			"func archOnly() {\n\t_, _ = kgo.NewClient(kgo.ConsumeTopics(\"orders.arch.in\"))\n}\n")
+
+	before := sourcetest.Snapshot(t, root)
+	detection, err := w.store.Detect(catalog.Location{Root: root, Directory: "orders"})
+	assertUnchanged(t, root, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(detection.Candidates) != 1 || detection.Candidates[0].Path != "main.go" {
+		t.Fatalf("candidates %+v, want only main.go", detection.Candidates)
+	}
+	for _, excluded := range []string{"main_test.go", "thing_" + otherOS + ".go", "thing_" + otherArch + ".go"} {
+		before = sourcetest.Snapshot(t, root)
+		_, err := w.store.Import(context.Background(), catalog.Location{Root: root, Directory: "orders"}, excluded)
+		assertUnchanged(t, root, before)
+		if KindOf(err) != KindNotCandidate {
+			t.Errorf("Import(%q) answered %v (%v), want notCandidate", excluded, KindOf(err), err)
+		}
+	}
+	before = sourcetest.Snapshot(t, root)
+	imported, err := w.store.Import(context.Background(), catalog.Location{Root: root, Directory: "orders"}, "main.go")
+	assertUnchanged(t, root, before)
+	assertNoPipelineYAML(t, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := decodeMapped(t, imported)
+	var topics []string
+	for _, block := range m.Blocks {
+		if topic, ok := block.Block["topic"].(string); ok {
+			topics = append(topics, topic)
+		}
+	}
+	if !reflect.DeepEqual(topics, []string{"orders.in", "orders.out"}) {
+		t.Fatalf("the topics are %v, want only main.go's [orders.in orders.out]; blocks %v", topics, blockTypes(m))
 	}
 }
 

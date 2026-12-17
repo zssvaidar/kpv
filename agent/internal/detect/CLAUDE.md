@@ -83,6 +83,21 @@ is not a claim to support every project in it.
   `.go` Go (`extensions`, exact and case-sensitive). `.cjs`, `.tsx` and
   `.jsx` are #123's. `MaxSourceSize` is 1 MiB, `catalog.MaxFileSize`
   (`markers_test.go` holds them equal)
+- Go files Go's build rules exclude by name on this host — `*_test.go`, a
+  name starting with `.` or `_`, and `*_GOOS.go`, `*_GOARCH.go` or
+  `*_GOOS_GOARCH.go` for values other than this host's — still count in
+  `SourceFiles` (they are Go source files the walk saw) but are never read
+  and never candidates, so no parser is ever offered one. `goBuildExcluded`
+  (`gonames.go`) holds Go's own `KnownOS`/`KnownArch` tables and name rules
+  (the prefix, `goodOSArchFile` and host tag aliases, with the host passed
+  into `goBuildExcludedFor` so tests can exercise the aliases); it is not a
+  guessed suffix list: `gonames_test.go` holds both tables equal to the Go
+  toolchain's `internal/syslist` and holds the answers against
+  `go/build.Context.MatchFile` over every OS/arch combination for the
+  runtime host and the `android/arm64`, `illumos/amd64` and `ios/arm64`
+  contexts, because the projectfs boundary scan refuses `go/build` in
+  non-test files. Tag-based `//go:build` constraints stay goparser's
+  (`internal/goparser/CLAUDE.md`)
 
 ## Candidates and their markers
 
@@ -111,3 +126,14 @@ Every test detects through `tree.detect` (`helpers_test.go`), which
 snapshots the root (names, modes, sizes, modification times, SHA-256) before
 and after and fails on any difference, as `internal/manifests`' does. It
 calls `Detect`, or the internal `detect` with a smaller entry limit.
+`TestGoFilesExcludedByNameContributeNoCandidate` covers the Go name filter
+over a fixture tree (`main_test.go`, `thing_windows.go`, `thing_linux.go`,
+`thing_amd64.go`, `thing_arm64.go` and an included `main.go`, plus oversized
+excluded test and platform files proving excluded names skip before the
+size read and warn nothing), asking `go/build`'s own context with this
+host's `GOOS`/`GOARCH` for the expected candidates and asserting excluded
+files contribute none.
+`TestGoBuildNameTableMatchesGoBuild` holds the table and matching rules
+against the toolchain's `internal/syslist` and `go/build`'s `MatchFile`
+over every OS/arch combination for the runtime host and the
+`android/arm64`, `illumos/amd64` and `ios/arm64` alias contexts.

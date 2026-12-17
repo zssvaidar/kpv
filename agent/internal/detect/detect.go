@@ -363,6 +363,11 @@ func (w *walker) file(path projectfs.Path, at []string, info fs.FileInfo) error 
 		return nil
 	}
 	w.sources[language]++
+	// A Go file Go's build rules exclude by name is still a Go source
+	// file the walk saw, but is never read and never a candidate.
+	if language == Go && goBuildExcluded(name) {
+		return nil
+	}
 	if info.Size() > MaxSourceSize {
 		w.warn(at, TooLarge)
 		return nil
