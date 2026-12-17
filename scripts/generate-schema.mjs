@@ -506,6 +506,42 @@ const assertTheConnectionNameRulesMatch = (byFile) => {
 };
 
 /**
+ * The connectivity probe may name a topic, and the pipeline model defines
+ * what a topic is. The two files cannot share a `$ref`, so the rule is written
+ * twice and this keeps the copies the same: a topic a probe could ask about
+ * and a pipeline could not use, or the other way round, would be two answers
+ * to one question.
+ */
+const assertTheTopicRulesMatch = (byFile) => {
+  const rule = (node) =>
+    node === undefined
+      ? undefined
+      : JSON.stringify({
+          type: node.type,
+          minLength: node.minLength,
+          maxLength: node.maxLength,
+          pattern: node.pattern,
+        });
+  const pipeline = rule(byFile['pipeline.schema.json']?.$defs?.kafkaTopic);
+  const probe = rule(byFile['connection.schema.json']?.$defs?.connectionTopic);
+  if (pipeline === undefined || probe === undefined) {
+    throw new Error(
+      'the pipeline kafkaTopic or the connection connectionTopic definition is gone, so nothing is holding the two schemas to the same topics',
+    );
+  }
+  if (pipeline !== probe) {
+    throw new Error(
+      [
+        'a pipeline and the connectivity probe disagree about what a topic is:',
+        `  schema/pipeline.schema.json   $defs/kafkaTopic      ${pipeline}`,
+        `  schema/connection.schema.json $defs/connectionTopic  ${probe}`,
+        'Make them the same, so a probe cannot ask about a topic no pipeline can use.',
+      ].join('\n'),
+    );
+  }
+};
+
+/**
  * A reference check reports a pipeline the list could not read with the
  * list's own reason, so the connection schema's unchecked reasons start with
  * the pipeline list's unreadable kinds, in the same order.
@@ -1052,6 +1088,7 @@ const main = async () => {
   assertThePipelineIDPatternMatches(byFile);
   assertTheRootReasonsMatch(byFile);
   assertTheConnectionNameRulesMatch(byFile);
+  assertTheTopicRulesMatch(byFile);
   assertTheUncheckedReasonsMatch(byFile);
   assertTheSourceCopiesMatch(byFile);
   assertTheParserStageTypesMatch(byFile);

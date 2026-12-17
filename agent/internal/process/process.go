@@ -155,15 +155,17 @@ var (
 // left in the child's process group is killed before Run returns. Run is safe
 // to call concurrently.
 //
-// Run refuses the two template entries (DockerComposeUp and
-// DockerComposeDown, programs.go): their argument lists hold the
-// {project} slot, which only RunCompose may fill — RunCompose validates
-// the project and substitutes the slot before running, where executing
-// one here would pass the literal slot to the child. The refusal is
+// Run refuses every template entry (DockerComposeUp, DockerComposeDown and
+// DockerComposePs, whose argument lists hold the {project} slot, and the
+// four probe entries
+// of #25, which hold the {tag}, {context}, {container} and {envfile} slots;
+// programs.go): a slot may be filled only by the entry point that validates
+// it — RunCompose (compose.go) or RunProbe (probe.go) — where executing one
+// here would pass the literal slot to the child. The refusal is
 // invalidProgram, before anything starts.
 func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 	for _, arg := range program.args {
-		if arg == projectSlot {
+		if templateSlot(arg) {
 			return Output{}, &Error{Kind: KindInvalidProgram, Program: program.executable}
 		}
 	}

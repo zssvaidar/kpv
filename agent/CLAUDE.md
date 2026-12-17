@@ -7,8 +7,8 @@ package under `internal/` has its own `CLAUDE.md`.
 
 These rules are tests that read the non-test source, so breaking one fails
 `go test ./...` rather than review. `cmd/agent` wires `httpapi`, `catalog`,
-`connections`, `connectionenv`, `deploy`, `workcopy`, `generated` and
-`projectfs` together.
+`connections`, `connectionenv`, `deploy`, `probe`, `workcopy`, `generated`
+and `projectfs` together.
 
 - `internal/httpapi` may not import `os`, `io/fs`, `io/ioutil`,
   `path/filepath`, `embed`, `os/exec` or `internal/pipeline`, and uses only the
@@ -145,6 +145,18 @@ These rules are tests that read the non-test source, so breaking one fails
   hub it serves, so deploy imports no channel package either and the
   report conversion stays the one in `httpapi` — the one hub instance
   serves subscriptions and deploy events alike
+- `internal/probe` (#25, slice 1) imports `internal/connectionenv`,
+  `internal/connections`, `internal/prereq`, `internal/process`,
+  `internal/projectfs`, `internal/runtimecontract` and `internal/secrets` and
+  nothing else in the agent, nor `os`, `os/exec`, `io/fs`, `io/ioutil`,
+  `path/filepath`, `syscall` or `net`; `embed` is used only for its own two
+  build inputs. No lower package imports it, and only `envBytes` calls
+  `Reveal` (`internal/probe/source_test.go`). It is on `processImporters` for
+  `process.RunProbe` alone, with its four validated docker templates
+  (`internal/probe/CLAUDE.md`). `internal/httpapi` holds the narrow `Prober`
+  interface in `Options.Probe` and imports probe only for its result/error
+  kinds and fixed sentences; `cmd/agent` wires the real `probe.New` with
+  `projectfs.OpenPrivateScratch`
 - `internal/importer` (#96, slice B) imports `internal/catalog`,
   `internal/detect`, `internal/mapping`, `internal/parser`,
   `internal/pipeline`, `internal/prereq` and `internal/projectfs` and
@@ -184,7 +196,7 @@ These rules are tests that read the non-test source, so breaking one fails
   (`internal/process/source_test.go`). Only the packages on
   `processImporters` in `internal/projectfs/boundary_test.go` may import it:
   `internal/parser`, `internal/prereq`, `internal/pythonparser`,
-  `internal/tsparser` and `internal/deploy`
+  `internal/tsparser`, `internal/deploy` and `internal/probe`
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path

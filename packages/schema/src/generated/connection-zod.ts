@@ -222,9 +222,16 @@ export const uncheckedPlaceSchema = z
   );
 
 export const connectionsErrorKindSchema = z
-  .enum(['invalid', 'notFound', 'duplicateName', 'referenced', 'io'])
+  .enum([
+    'invalid',
+    'notFound',
+    'duplicateName',
+    'referenced',
+    'io',
+    'prerequisites',
+  ])
   .describe(
-    'Why a connection request failed; a client branches on this, not on the message. invalid: the body is not the request sent as JSON within the size cap with each field once and spelled exactly, or its connection is not valid (problems say where). notFound: no connection has the name. duplicateName: another connection has this name, ignoring letter case. referenced: a delete or rename that some pipeline names, or that could not be fully checked; nothing was changed, and the same request with confirm true goes ahead. io: the store could not be written, or could not be read and moved aside.',
+    'Why a connection request failed; a client branches on this, not on the message. invalid: the body is not the request sent as JSON within the size cap with each field once and spelled exactly, or its connection is not valid (problems say where). notFound: no connection has the name. duplicateName: another connection has this name, ignoring letter case. referenced: a delete or rename that some pipeline names, or that could not be fully checked; nothing was changed, and the same request with confirm true goes ahead. io: the store could not be written, or could not be read and moved aside. prerequisites: the connectivity probe could not run because a prerequisite it needs is unavailable; sentences says which, in the words of the prerequisite report.',
   );
 
 export const connectionsErrorSchema = z
@@ -254,10 +261,16 @@ export const connectionsErrorSchema = z
         'For referenced, every pipeline or root that could not be checked.',
       )
       .optional(),
+    sentences: z
+      .array(z.string().min(1))
+      .describe(
+        'For prerequisites, one fixed sentence per unavailable prerequisite, Docker first; empty for every other kind.',
+      )
+      .optional(),
   })
   .strict()
   .describe(
-    'The answer to a connection request that could not be served: a kind and a fixed sentence for it, and nothing from the underlying error and no credential. invalid carries problems, each naming the field it is about. referenced carries references and unchecked, at least one of them non-empty.',
+    'The answer to a connection request that could not be served: a kind and a fixed sentence for it, and nothing from the underlying error and no credential. invalid carries problems, each naming the field it is about. referenced carries references and unchecked, at least one of them non-empty. prerequisites carries one sentence per unavailable prerequisite and nothing else.',
   );
 
 export const sampleTopicSchema = z
@@ -423,6 +436,78 @@ export const sampleErrorSchema = z
     "The answer to a sample request that could not be served: a kind and a fixed sentence for it, and nothing from the underlying error and no credential. invalid carries problems, each naming the field it is about. A message payload is user data and is returned as-is in a SampleResult; that is sampling's point, and no connection credential is ever in either answer.",
   );
 
+export const connectionTopicSchema = z
+  .string()
+  .regex(new RegExp('^[A-Za-z0-9._-]+$'))
+  .min(1)
+  .max(249)
+  .describe(
+    'A Kafka topic name the connectivity probe may ask about, using the characters Kafka itself accepts. schema/pipeline.schema.json $defs/kafkaTopic holds the same rule, and generation fails when the two differ.',
+  );
+
+export const probeRequestSchema = z
+  .object({
+    name: connectionNameSchema,
+    topic: connectionTopicSchema.optional(),
+  })
+  .strict()
+  .describe(
+    'The body of POST /api/connections/probe: the stored connection to check, and optionally the topic whose metadata the check asks for. No credential is ever sent: the check uses the connection as stored.',
+  );
+
+export const probeTopicStateSchema = z
+  .enum(['present', 'missing'])
+  .describe(
+    'What the broker metadata says about the topic the request named. present: the topic exists. missing: the broker answered metadata and the topic is not in it, which is distinct from a failure to authenticate.',
+  );
+
+export const probeFailureKindSchema = z
+  .enum([
+    'dns',
+    'timeout',
+    'tls',
+    'auth',
+    'advertisedListener',
+    'topicMissing',
+    'connectionValues',
+  ])
+  .describe(
+    'Why a connectivity check could not reach a usable broker. dns: a bootstrap host does not resolve. timeout: no broker answered within the bounded attempt. tls: the TLS handshake or certificate check failed. auth: SASL authentication was rejected. advertisedListener: a seed answered TCP, but the metadata it advertised named a listener that could not be reached. topicMissing: the broker was reachable and authenticated, and the requested topic is absent. connectionValues: the stored connection could not be mapped to client settings. topicMissing and auth never stand for each other.',
+  );
+
+export const probeFailureSchema = z
+  .object({
+    kind: probeFailureKindSchema,
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        'A sentence for a person, the same for every check with this kind.',
+      ),
+  })
+  .strict()
+  .describe(
+    'One failed check, in fixed words: the kind a client branches on and a sentence for a person that never quotes broker text, a host, a path or a credential.',
+  );
+
+export const probeResultSchema = z
+  .object({
+    reachable: z.boolean(),
+    authenticated: z.boolean(),
+    topic: probeTopicStateSchema.optional(),
+    failure: probeFailureSchema.optional(),
+    checkedWith: z
+      .string()
+      .min(1)
+      .describe(
+        'The client and versions the check used, for example confluent-kafka 2.16.2 (librdkafka 2.16.0), Python. It never claims the check predicts the Go runtime, which uses franz-go.',
+      ),
+  })
+  .strict()
+  .describe(
+    "The answer to a connectivity check that ran (whether or not it reached a broker). reachable says a broker answered at the transport level; authenticated says the connection's credentials, or no credentials when the protocol needs none, were accepted. topic is present exactly when the request named one and the broker metadata could be read. failure is present exactly when the check did not fully succeed; a reachable and authenticated check with a missing requested topic carries topicMissing as its failure and topic missing. checkedWith names the client that made the check, because a Python and TypeScript deploy share librdkafka while a Go deploy uses franz-go.",
+  );
+
 export const connectionListSchema = z
   .object({
     connections: z
@@ -433,5 +518,5 @@ export const connectionListSchema = z
   })
   .strict()
   .describe(
-    "Named connections to external Kafka clusters (#24), and every shape the agent's connection endpoints take and answer: GET /api/connections lists them as a ConnectionList, GET /api/connections/names answers a ConnectionNameList, POST /api/connections takes a Connection and answers a ConnectionSummary, PUT /api/connections takes a ConnectionUpdate and answers a ConnectionSummary, DELETE /api/connections takes a ConnectionDelete and answers what is left as a ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection name, a topic and an optional count) and answers a SampleResult: a bounded set of live messages sampled from the topic's latest end, which outcome says how the wait ended. A request that could not be served is answered with a ConnectionsError, and a sample that could not be taken with a SampleError. A connection is kept by the agent in its own configuration directory, never in a pipeline file; a pipeline names it with the same name rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may carry them, and no answer ever does, only whether each is set. The combination rules stated in the descriptions below (which fields a protocol allows and needs, a client certificate and its key going together, no bootstrap server twice) are not JSON Schema keywords, because the Zod generator drops if/then; they are implemented in agent/internal/connections/rules.go and packages/schema/src/connection-rules.ts and held to the same answers by schema/fixtures/connections.json. This file is the single source of truth for these shapes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+    "Named connections to external Kafka clusters (#24), and every shape the agent's connection endpoints take and answer: GET /api/connections lists them as a ConnectionList, GET /api/connections/names answers a ConnectionNameList, POST /api/connections takes a Connection and answers a ConnectionSummary, PUT /api/connections takes a ConnectionUpdate and answers a ConnectionSummary, DELETE /api/connections takes a ConnectionDelete and answers what is left as a ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection name, a topic and an optional count) and answers a SampleResult: a bounded set of live messages sampled from the topic's latest end, which outcome says how the wait ended. POST /api/connections/probe checks one stored connection in a short-lived container without sending any credential and answers a ProbeResult, or a ConnectionsError when no check could run. A request that could not be served is answered with a ConnectionsError, and a sample that could not be taken with a SampleError. A connection is kept by the agent in its own configuration directory, never in a pipeline file; a pipeline names it with the same name rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may carry them, and no answer ever does, only whether each is set. The combination rules stated in the descriptions below (which fields a protocol allows and needs, a client certificate and its key going together, no bootstrap server twice) are not JSON Schema keywords, because the Zod generator drops if/then; they are implemented in agent/internal/connections/rules.go and packages/schema/src/connection-rules.ts and held to the same answers by schema/fixtures/connections.json. This file is the single source of truth for these shapes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
   );

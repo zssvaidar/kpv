@@ -100,6 +100,9 @@ type guard struct {
 	// no broker, no file and no process at all. A nil replay answers the
 	// route with the uniform rejection.
 	replay *replay.Store
+	// prober is what the connectivity probe route (#25) runs through. A nil
+	// prober answers that route with the uniform rejection.
+	prober Prober
 }
 
 // wrap returns next behind the checks. Every request, including one that
