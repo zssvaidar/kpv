@@ -27,6 +27,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+	"github.com/zssvaidar/kpv/agent/internal/probe"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/pythonparser"
 	"github.com/zssvaidar/kpv/agent/internal/sample"
@@ -83,6 +84,15 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		return nil, err
 	}
 	store := connections.Open(connectionsFile, pipelines, logger)
+	// The connectivity probe (#25) writes its build context and its
+	// credential env file in a private scratch directory beside the roots
+	// store, and runs Docker through the probe entries of the process table.
+	probeScratch, err := projectfs.OpenPrivateScratch(roots, probe.ScratchDirectoryName)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
+	prober := probe.New(store, probeScratch, probe.Options{Logger: logger})
 	// The working copies and snapshots (#43) are files of a private tree
 	// beside the roots store, outside every root; with no store there,
 	// staging and apply answer unavailable. Nothing here stages: #77 and #97
@@ -151,7 +161,7 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 	// Sample (#26, slice 1) runs through the same connection store, reading
 	// the stored credentials in-process so no HTTP handler ever holds them.
 	sampler := sample.New(store, logger, sample.Options{})
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler})
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler, Probe: prober})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

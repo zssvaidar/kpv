@@ -324,6 +324,7 @@ var (
 	sourceKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed", "exists", "notRegularFile", "tooLarge", "notText", "unreadable", "io"}
 	sourceFilesKinds  = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "notDirectory", "link", "changed", "unreadable", "io"}
 	connectionsKinds  = []string{"invalid", "notFound", "duplicateName", "referenced", "io"}
+	probeKinds        = []string{"invalid", "notFound", "prerequisites", "io"}
 	generatedKinds    = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
 	deployKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "busy", "io"}
 	deployStatusKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "io"}
@@ -340,6 +341,7 @@ const (
 	sourceCap      = 6*(1<<20) + 16384
 	saveCap        = 6*(1<<20) + 16384
 	connectionsCap = 262144
+	probeCap       = 8192
 	generatedCap   = 262144
 	deployCap      = 8192
 	sampleCap      = 8192
@@ -520,6 +522,18 @@ var routeTable = map[string]routeRow{
 		// No such connection, so the valid request samples nothing and
 		// dials nothing (#26).
 		valid: func(*fixture) map[string]any { return map[string]any{"name": "no-such-connection", "topic": "events"} },
+	},
+	// The connectivity probe (#25). The suite's PATH holds recording
+	// stand-ins, not a Docker daemon, so the valid request names a
+	// connection that is not stored: the route answers its fixed notFound
+	// and never reaches the engine, exactly as DELETE above deletes
+	// nothing. What the engine does with a runnable daemon is
+	// internal/probe's tests.
+	"POST /api/connections/probe": {
+		body: []string{"name", "topic"}, cap: probeCap, strs: []string{"name", "topic"}, kinds: probeKinds, text: "name",
+		valid: func(*fixture) map[string]any {
+			return map[string]any{"name": "no-such-connection", "topic": "in.v1"}
+		},
 	},
 	// The working-copy routes (#43). No route stages, so against the fixture
 	// they review nothing and find no revision or snapshot to act on.

@@ -166,16 +166,18 @@ func (j *ConnectionDelete) UnmarshalJSON(value []byte) error {
 // ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection
 // name, a topic and an optional count) and answers a SampleResult: a bounded set
 // of live messages sampled from the topic's latest end, which outcome says how the
-// wait ended. A request that could not be served is answered with a
-// ConnectionsError, and a sample that could not be taken with a SampleError. A
-// connection is kept by the agent in its own configuration directory, never in a
-// pipeline file; a pipeline names it with the same name rule. Credentials
-// (saslPassword, tlsClientKey) are write-only: a request may carry them, and no
-// answer ever does, only whether each is set. The combination rules stated in the
-// descriptions below (which fields a protocol allows and needs, a client
-// certificate and its key going together, no bootstrap server twice) are not JSON
-// Schema keywords, because the Zod generator drops if/then; they are implemented
-// in agent/internal/connections/rules.go and
+// wait ended. POST /api/connections/probe checks one stored connection in a
+// short-lived container without sending any credential and answers a ProbeResult,
+// or a ConnectionsError when no check could run. A request that could not be
+// served is answered with a ConnectionsError, and a sample that could not be taken
+// with a SampleError. A connection is kept by the agent in its own configuration
+// directory, never in a pipeline file; a pipeline names it with the same name
+// rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may
+// carry them, and no answer ever does, only whether each is set. The combination
+// rules stated in the descriptions below (which fields a protocol allows and
+// needs, a client certificate and its key going together, no bootstrap server
+// twice) are not JSON Schema keywords, because the Zod generator drops if/then;
+// they are implemented in agent/internal/connections/rules.go and
 // packages/schema/src/connection-rules.ts and held to the same answers by
 // schema/fixtures/connections.json. This file is the single source of truth for
 // these shapes; the Go structs in the agent and the TypeScript types and Zod
@@ -404,6 +406,31 @@ func (j *ConnectionSummary) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// A Kafka topic name the connectivity probe may ask about, using the characters
+// Kafka itself accepts. schema/pipeline.schema.json $defs/kafkaTopic holds the
+// same rule, and generation fails when the two differ.
+type ConnectionTopic string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ConnectionTopic) UnmarshalJSON(value []byte) error {
+	type Plain ConnectionTopic
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z0-9._-]+$`, string(plain)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "", `^[A-Za-z0-9._-]+$`)
+	}
+	if utf8.RuneCountInString(string(plain)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "", 1)
+	}
+	if utf8.RuneCountInString(string(plain)) > 249 {
+		return fmt.Errorf("field %s length: must be <= %d", "", 249)
+	}
+	*j = ConnectionTopic(plain)
+	return nil
+}
+
 // The body of PUT /api/connections, which changes the connection named current.
 // Every field but the credentials is the connection as it should be, so a field
 // left out is unset. A credential left out is kept, a credential given replaces
@@ -510,7 +537,8 @@ func (j *Connection) UnmarshalJSON(value []byte) error {
 // The answer to a connection request that could not be served: a kind and a fixed
 // sentence for it, and nothing from the underlying error and no credential.
 // invalid carries problems, each naming the field it is about. referenced carries
-// references and unchecked, at least one of them non-empty.
+// references and unchecked, at least one of them non-empty. prerequisites carries
+// one sentence per unavailable prerequisite and nothing else.
 type ConnectionsError struct {
 	// Error corresponds to the JSON schema field "error".
 	Error ConnectionsErrorKind `json:"error" yaml:"error"`
@@ -525,6 +553,10 @@ type ConnectionsError struct {
 	// For referenced, every pipeline block that names the connection.
 	References []ConnectionReference `json:"references,omitempty,omitzero" yaml:"references,omitempty"`
 
+	// For prerequisites, one fixed sentence per unavailable prerequisite, Docker
+	// first; empty for every other kind.
+	Sentences []string `json:"sentences,omitempty,omitzero" yaml:"sentences,omitempty"`
+
 	// For referenced, every pipeline or root that could not be checked.
 	Unchecked []UncheckedPlace `json:"unchecked,omitempty,omitzero" yaml:"unchecked,omitempty"`
 }
@@ -535,6 +567,7 @@ const ConnectionsErrorKindDuplicateName ConnectionsErrorKind = "duplicateName"
 const ConnectionsErrorKindInvalid ConnectionsErrorKind = "invalid"
 const ConnectionsErrorKindIo ConnectionsErrorKind = "io"
 const ConnectionsErrorKindNotFound ConnectionsErrorKind = "notFound"
+const ConnectionsErrorKindPrerequisites ConnectionsErrorKind = "prerequisites"
 const ConnectionsErrorKindReferenced ConnectionsErrorKind = "referenced"
 
 var enumValues_ConnectionsErrorKind = []interface{}{
@@ -543,6 +576,7 @@ var enumValues_ConnectionsErrorKind = []interface{}{
 	"duplicateName",
 	"referenced",
 	"io",
+	"prerequisites",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -639,6 +673,194 @@ func (j *PrivateKeyPem) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be <= %d", "", 65536)
 	}
 	*j = PrivateKeyPem(plain)
+	return nil
+}
+
+// One failed check, in fixed words: the kind a client branches on and a sentence
+// for a person that never quotes broker text, a host, a path or a credential.
+type ProbeFailure struct {
+	// Kind corresponds to the JSON schema field "kind".
+	Kind ProbeFailureKind `json:"kind" yaml:"kind"`
+
+	// A sentence for a person, the same for every check with this kind.
+	Message string `json:"message" yaml:"message"`
+}
+
+type ProbeFailureKind string
+
+const ProbeFailureKindAdvertisedListener ProbeFailureKind = "advertisedListener"
+const ProbeFailureKindAuth ProbeFailureKind = "auth"
+const ProbeFailureKindConnectionValues ProbeFailureKind = "connectionValues"
+const ProbeFailureKindDns ProbeFailureKind = "dns"
+const ProbeFailureKindTimeout ProbeFailureKind = "timeout"
+const ProbeFailureKindTls ProbeFailureKind = "tls"
+const ProbeFailureKindTopicMissing ProbeFailureKind = "topicMissing"
+
+var enumValues_ProbeFailureKind = []interface{}{
+	"dns",
+	"timeout",
+	"tls",
+	"auth",
+	"advertisedListener",
+	"topicMissing",
+	"connectionValues",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProbeFailureKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ProbeFailureKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ProbeFailureKind, v)
+	}
+	*j = ProbeFailureKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProbeFailure) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in ProbeFailure: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in ProbeFailure: required")
+	}
+	type Plain ProbeFailure
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = ProbeFailure(plain)
+	return nil
+}
+
+// The body of POST /api/connections/probe: the stored connection to check, and
+// optionally the topic whose metadata the check asks for. No credential is ever
+// sent: the check uses the connection as stored.
+type ProbeRequest struct {
+	// Name corresponds to the JSON schema field "name".
+	Name ConnectionName `json:"name" yaml:"name"`
+
+	// Topic corresponds to the JSON schema field "topic".
+	Topic *ConnectionTopic `json:"topic,omitempty,omitzero" yaml:"topic,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProbeRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["name"]; raw != nil && !ok {
+		return fmt.Errorf("field name in ProbeRequest: required")
+	}
+	type Plain ProbeRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = ProbeRequest(plain)
+	return nil
+}
+
+// The answer to a connectivity check that ran (whether or not it reached a
+// broker). reachable says a broker answered at the transport level; authenticated
+// says the connection's credentials, or no credentials when the protocol needs
+// none, were accepted. topic is present exactly when the request named one and the
+// broker metadata could be read. failure is present exactly when the check did not
+// fully succeed; a reachable and authenticated check with a missing requested
+// topic carries topicMissing as its failure and topic missing. checkedWith names
+// the client that made the check, because a Python and TypeScript deploy share
+// librdkafka while a Go deploy uses franz-go.
+type ProbeResult struct {
+	// Authenticated corresponds to the JSON schema field "authenticated".
+	Authenticated bool `json:"authenticated" yaml:"authenticated"`
+
+	// The client and versions the check used, for example confluent-kafka 2.16.2
+	// (librdkafka 2.16.0), Python. It never claims the check predicts the Go runtime,
+	// which uses franz-go.
+	CheckedWith string `json:"checkedWith" yaml:"checkedWith"`
+
+	// Failure corresponds to the JSON schema field "failure".
+	Failure *ProbeFailure `json:"failure,omitempty,omitzero" yaml:"failure,omitempty"`
+
+	// Reachable corresponds to the JSON schema field "reachable".
+	Reachable bool `json:"reachable" yaml:"reachable"`
+
+	// Topic corresponds to the JSON schema field "topic".
+	Topic *ProbeTopicState `json:"topic,omitempty,omitzero" yaml:"topic,omitempty"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProbeResult) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["authenticated"]; raw != nil && !ok {
+		return fmt.Errorf("field authenticated in ProbeResult: required")
+	}
+	if _, ok := raw["checkedWith"]; raw != nil && !ok {
+		return fmt.Errorf("field checkedWith in ProbeResult: required")
+	}
+	if _, ok := raw["reachable"]; raw != nil && !ok {
+		return fmt.Errorf("field reachable in ProbeResult: required")
+	}
+	type Plain ProbeResult
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.CheckedWith)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "checkedWith", 1)
+	}
+	*j = ProbeResult(plain)
+	return nil
+}
+
+type ProbeTopicState string
+
+const ProbeTopicStateMissing ProbeTopicState = "missing"
+const ProbeTopicStatePresent ProbeTopicState = "present"
+
+var enumValues_ProbeTopicState = []interface{}{
+	"present",
+	"missing",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ProbeTopicState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ProbeTopicState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ProbeTopicState, v)
+	}
+	*j = ProbeTopicState(v)
 	return nil
 }
 

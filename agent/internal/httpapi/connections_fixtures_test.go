@@ -27,18 +27,20 @@ const (
 
 type connectionsFixtureFile struct {
 	Responses struct {
-		Lists        directoryFixtureSet `json:"lists"`
-		Names        directoryFixtureSet `json:"names"`
-		Updates      directoryFixtureSet `json:"updates"`
-		Deletes      directoryFixtureSet `json:"deletes"`
-		Errors       directoryFixtureSet `json:"errors"`
-		Samples      directoryFixtureSet `json:"samples"`
-		SampleErrors directoryFixtureSet `json:"sampleErrors"`
+		Lists         directoryFixtureSet `json:"lists"`
+		Names         directoryFixtureSet `json:"names"`
+		Updates       directoryFixtureSet `json:"updates"`
+		Deletes       directoryFixtureSet `json:"deletes"`
+		Errors        directoryFixtureSet `json:"errors"`
+		Samples       directoryFixtureSet `json:"samples"`
+		SampleErrors  directoryFixtureSet `json:"sampleErrors"`
+		ProbeRequests directoryFixtureSet `json:"probeRequests"`
+		Probes        directoryFixtureSet `json:"probes"`
 	} `json:"responses"`
 }
 
 type connectionsSchemaSet struct {
-	list, names, summary, update, remove, failure, sample, sampleFailure *jsonschema.Schema
+	list, names, summary, update, remove, failure, sample, sampleFailure, probeRequest, probeResult *jsonschema.Schema
 }
 
 func connectionsSchemas(t *testing.T) connectionsSchemaSet {
@@ -71,6 +73,8 @@ func connectionsSchemas(t *testing.T) connectionsSchemaSet {
 		failure:       compile("#/$defs/connectionsError"),
 		sample:        compile("#/$defs/sampleResult"),
 		sampleFailure: compile("#/$defs/sampleError"),
+		probeRequest:  compile("#/$defs/probeRequest"),
+		probeResult:   compile("#/$defs/probeResult"),
 	}
 }
 
@@ -99,6 +103,8 @@ func TestTheConnectionFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) 
 		{"error", responses.Errors, schemas.failure, func() any { return &ConnectionsError{} }},
 		{"sample", responses.Samples, schemas.sample, func() any { return &SampleResult{} }},
 		{"sample error", responses.SampleErrors, schemas.sampleFailure, func() any { return &SampleError{} }},
+		{"probe request", responses.ProbeRequests, schemas.probeRequest, func() any { return &ProbeRequest{} }},
+		{"probe result", responses.Probes, schemas.probeResult, func() any { return &ProbeResult{} }},
 	} {
 		if len(group.set.Valid) == 0 || len(group.set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures need valid and invalid cases", group.name)

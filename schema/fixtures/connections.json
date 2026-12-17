@@ -627,7 +627,7 @@
       "-kafka",
       ".hidden",
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-      "ünïcode",
+      "\u00fcn\u00efcode",
       "a/b"
     ]
   },
@@ -891,6 +891,15 @@
           "body": {
             "error": "duplicateName",
             "message": "m"
+          }
+        },
+        {
+          "name": "prerequisites",
+          "why": "A probe that could not run says which prerequisite is unavailable, in the report's own words.",
+          "body": {
+            "error": "prerequisites",
+            "message": "m",
+            "sentences": ["Docker is not installed."]
           }
         }
       ],
@@ -1282,6 +1291,236 @@
             "error": "busy",
             "message": "m",
             "references": []
+          }
+        }
+      ]
+    },
+    "probeRequests": {
+      "valid": [
+        {
+          "name": "connection-only",
+          "why": "A check with no topic asks for cluster metadata only.",
+          "body": {
+            "name": "orders-kafka"
+          }
+        },
+        {
+          "name": "with-topic",
+          "why": "A check may ask about one topic.",
+          "body": {
+            "name": "orders-kafka",
+            "topic": "orders.created"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "name": "no-name",
+          "why": "Every check names a stored connection.",
+          "body": {
+            "topic": "orders.created"
+          }
+        },
+        {
+          "name": "unknown-field",
+          "why": "The body has exactly two fields.",
+          "body": {
+            "name": "orders-kafka",
+            "topic": "x",
+            "bootstrapServers": ["b:1"]
+          }
+        },
+        {
+          "name": "bad-topic",
+          "why": "A topic uses the pipeline model's rule.",
+          "body": {
+            "name": "orders-kafka",
+            "topic": "orders/created"
+          }
+        },
+        {
+          "name": "bad-name",
+          "why": "A connection name uses the connection rule.",
+          "body": {
+            "name": "-orders"
+          }
+        }
+      ]
+    },
+    "probes": {
+      "valid": [
+        {
+          "name": "cluster-reachable",
+          "why": "A check that names no topic answers the cluster states.",
+          "body": {
+            "reachable": true,
+            "authenticated": true,
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "topic-present",
+          "why": "A named topic that metadata lists is present.",
+          "body": {
+            "reachable": true,
+            "authenticated": true,
+            "topic": "present",
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "topic-missing",
+          "why": "A reachable authenticated broker that lacks the named topic says missing, never auth.",
+          "body": {
+            "reachable": true,
+            "authenticated": true,
+            "topic": "missing",
+            "failure": {
+              "kind": "topicMissing",
+              "message": "The broker answered, but it has no topic with that name."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "auth-failure",
+          "why": "A rejected SASL login is auth, never topic missing.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "auth",
+              "message": "The broker rejected the connection's SASL credentials."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "dns-failure",
+          "why": "An unresolvable bootstrap host is dns.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "dns",
+              "message": "A bootstrap host name could not be resolved."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "timeout-failure",
+          "why": "No broker answer in time is timeout.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "timeout",
+              "message": "No broker answered within the check's time limit."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "tls-failure",
+          "why": "A failed handshake or certificate check is tls.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "tls",
+              "message": "The TLS handshake with the broker failed."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "advertised-listener",
+          "why": "A reachable seed whose advertised listener is unreachable is advertisedListener, not timeout.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "connection-values",
+          "why": "A stored record the mapping refuses never reaches a container.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "connectionValues",
+              "message": "The stored connection could not be used as it is written."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "name": "unknown-failure-kind",
+          "why": "Failure kinds are a closed set.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "brokerDown",
+              "message": "m"
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "unknown-topic-state",
+          "why": "Topic states are a closed set.",
+          "body": {
+            "reachable": true,
+            "authenticated": true,
+            "topic": "maybe",
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "failure-without-message",
+          "why": "A failure always says what it is in fixed words.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "dns"
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "missing-reachable",
+          "why": "Both cluster states are always answered.",
+          "body": {
+            "authenticated": true,
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python"
+          }
+        },
+        {
+          "name": "no-checked-with",
+          "why": "A result says which client made the check.",
+          "body": {
+            "reachable": true,
+            "authenticated": true
+          }
+        },
+        {
+          "name": "unknown-field",
+          "why": "A result carries exactly the five fields.",
+          "body": {
+            "reachable": true,
+            "authenticated": true,
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "brokers": ["b:1"]
           }
         }
       ]
