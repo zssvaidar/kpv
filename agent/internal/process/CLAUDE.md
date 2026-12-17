@@ -128,8 +128,8 @@ them:
   `--import`)
 
   #32 adds `DockerComposeUp` and `DockerComposeDown`, for
-  `internal/deploy`, the only entries with a template slot and the only
-  ones `Run` refuses: handed one, `Run` answers `invalidProgram`
+  `internal/deploy`; they hold the `{project}` template slot, and `Run`
+  refuses any template holder: handed one, `Run` answers `invalidProgram`
   before anything starts (it tells by the `{project}` slot in the
   entry's arguments), so the slot can be filled only by `RunCompose`
   (see below) — never executed literally. Both are `docker`
@@ -139,14 +139,36 @@ them:
   minutes; builder-pinned, `deploy/CLAUDE.md`), down is the same prefix
   with `down` and 2 minutes
 
+  #25 adds `DockerBuildProbe`, `DockerInspectProbe`, `DockerRunProbe` and
+  `DockerRemoveProbe`, for `internal/probe` (the connectivity probe), through
+  `RunProbe` alone. They are `docker` with `dockerEnv` passthrough and the
+  `{tag}`, `{context}`, `{container}` and `{envfile}` template slots; `Run`
+  refuses them like the compose entries. Build is
+  `build -t {tag} {context}` at 5 minutes (builder-pinned, a base pull can
+  take minutes), inspect `image inspect --format {{.Id}} {tag}` at 30 s
+  (cache check), run `run --rm -i --name {container} --env-file {envfile}
+{tag} python3 -` at 45 s (a backstop behind the engine's own 30 s
+  bound), remove `rm -f {container}` at 30 s. Stdout caps are 8 MiB for build
+  and 4 KiB for the other three. Every slot is validated inside this package
+  before anything starts: `{tag}` is exactly `kpv-probe:<12 lowercase hex>`,
+  `{container}` exactly `kpv-probe-<12 lowercase hex>`, `{context}` is an
+  absolute, clean, existing directory and `{envfile}` an absolute, clean,
+  existing regular file, each capped at 4096 bytes; a missing, extra or
+  repeated slot is `invalidArgument`, and no other argument, executable or
+  environment value can enter. The run's script arrives on stdin. Like
+  `RunCompose`, it answers captured stdout and retained stderr on failure too,
+  because the probe's own answer is that JSON and its diagnosis is retained
+  stderr; `probeArgs` and `substituteProbe` (`probe.go`) do the validation and
+  substitution here, and nothing is filled by the caller
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:
   `TestMain` hands a run whose first argument is the fake's marker to the
   fake (`fake_test.go` here, `internal/parser/fake_test.go`)
-- `RunCompose(ctx, name, project, dir)` (compose.go, #32) is the one
-  entry point besides `Run`, and only `DockerComposeUp` /
-  `DockerComposeDown` may name it — any other name is
+- `RunCompose(ctx, name, project, dir)` (compose.go, #32) is one of the two
+  entry points besides `Run` (`RunProbe` is the other), and only
+  `DockerComposeUp` / `DockerComposeDown` may name it — any other name is
   `invalidArgument` before anything starts. It validates inside this
   package, before starting anything: `project` against
   `^[a-z0-9][a-z0-9_-]*$` capped at 64 bytes (the leading-dash and
@@ -186,6 +208,16 @@ them:
   blocking — a blocked sink is pipe backpressure on the child.
   `RunCompose` passing a nil sink takes the pre-existing path
   untouched, and `Run` byte for byte is unchanged
+- `RunProbe(ctx, name, slots, stdin)` (probe.go, #25) is the other
+  entry point besides `Run`: only the four probe entries may name it, any
+  other name is `invalidArgument` before anything starts. It validates every
+  slot the entry holds (and refuses a slot an entry does not hold, or an
+  unfilled one) inside this package, substitutes the template's whole
+  arguments, runs in `/` with `Run`'s timeout, caps, environment passthrough,
+  group kill and kinds, and writes `stdin` (the probe script) then closes it.
+  `internal/probe` is on `processImporters` for this entry point alone; it
+  accepts `RunProbe`'s four entries (and `process.KindOf`), never `Run`,
+  `RunCompose` or `ForTest`
 - `Run` takes nothing else from its caller. Input reaches the child only as
   `stdin`, written and then closed; a child that exits 0 without reading it
   succeeds
@@ -211,7 +243,7 @@ them:
   `notFound`, `exited` (with `ExitCode`), `signaled` (with `Signal`, the OS's
   description such as `terminated`, not `SIGTERM`), `timedOut`, `canceled`,
   `outputTooLarge`, `unsupported`, `startFailed`, and `invalidArgument`
-  (RunCompose's project/ directory refusal, before anything starts; `Run`
-  never answers it). `Stderr` holds what was kept wherever a child ran
+  (RunCompose's project/ directory refusal and RunProbe's slot refusal, both
+  before anything starts; `Run` never answers it). `Stderr` holds what was kept wherever a child ran
 - `Run` is safe to call concurrently (`TestRunsInParallelDoNotMix` under
   `-race`)

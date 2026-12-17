@@ -93,6 +93,9 @@ type guard struct {
 	// sampler is what the sample endpoints (#26) run through. A nil
 	// sampler answers those routes with the uniform rejection.
 	sampler *sample.Sampler
+	// prober is what the connectivity probe route (#25) runs through. A nil
+	// prober answers that route with the uniform rejection.
+	prober Prober
 }
 
 // wrap returns next behind the checks. Every request, including one that

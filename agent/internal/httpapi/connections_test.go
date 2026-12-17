@@ -174,8 +174,11 @@ func summaryFrom(t *testing.T, answer response) ConnectionSummary {
 	return summary
 }
 
+// connectionPatterns are the connection endpoints behind the checks: #24's
+// five and #25's probe, which refuses before it looks at a body.
 var connectionPatterns = []string{
 	connectionsListPattern, connectionsNamesPattern, connectionsCreatePattern, connectionsUpdatePattern, connectionsDeletePattern,
+	connectionsProbePattern,
 }
 
 func TestTheConnectionEndpointsAreBehindTheChecks(t *testing.T) {

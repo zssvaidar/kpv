@@ -1,0 +1,75 @@
+{
+  "$comment": "Recorded librdkafka outcomes (#25), captured 2026-12-14 by running internal/probe/probe.py inside kpv-probe-lab:1 (Python 3.10.22, confluent-kafka 2.16.2, librdkafka 2.16.0) against local fixtures: unresolvable.invalid and an unroutable address for dns/timeout, a Redpanda 24.2.7 listener from redpandadata/redpanda:v24.2.7 for ok/topicMissing, the same listener with an unresolvable advertised host for advertisedListener, a plaintext listener asked for TLS for tls, and a SCRAM-SHA-256 listener with a wrong password for auth. Each entry keeps the evidence the script classified. The Go test reads this file; no test starts a container from it.",
+  "outcomes": [
+    {
+      "name": "dns",
+      "why": "A bootstrap host that does not resolve fails before any Kafka exchange.",
+      "librdkafkaCode": -193,
+      "librdkafkaName": "_RESOLVE",
+      "captured": "Failed to resolve 'unresolvable.invalid:9092'",
+      "outcome": "dns",
+      "kind": "dns",
+      "reachable": false
+    },
+    {
+      "name": "timeout",
+      "why": "An unroutable seed answers no TCP connection within the bound.",
+      "librdkafkaCode": null,
+      "librdkafkaName": null,
+      "captured": "TCP connect to 10.255.255.1:9092 timed out",
+      "outcome": "timeout",
+      "kind": "timeout",
+      "reachable": false
+    },
+    {
+      "name": "tls-handshake",
+      "why": "SSL against a plaintext listener fails the handshake after the seed answered TCP.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "SSL handshake failed: Disconnected: SSL connection closed by peer: connecting to a PLAINTEXT broker listener?",
+      "outcome": "tls",
+      "kind": "tls",
+      "reachable": true
+    },
+    {
+      "name": "sasl-auth",
+      "why": "A wrong SCRAM password is rejected after the seed answered TCP, and is auth, never topicMissing.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "SASL authentication error: SASL authentication failed: security: Invalid credentials (after 6ms in state AUTH_REQ)",
+      "outcome": "auth",
+      "kind": "auth",
+      "reachable": true
+    },
+    {
+      "name": "advertised-listener",
+      "why": "A reachable seed advertises an unresolvable host; the metadata phase fails and is not a timeout.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "Failed to get metadata: Local: Broker transport failure; the advertised host unresolvable.invalid did not answer",
+      "outcome": "advertisedListener",
+      "kind": "advertisedListener",
+      "reachable": true
+    },
+    {
+      "name": "topic-missing",
+      "why": "A reachable, authenticated broker that lacks the requested topic answers metadata; this is distinct from auth.",
+      "librdkafkaCode": null,
+      "librdkafkaName": null,
+      "captured": "metadata listed topics without orders.none",
+      "outcome": "topicMissing",
+      "kind": "topicMissing",
+      "reachable": true
+    },
+    {
+      "name": "topic-present",
+      "why": "The same broker lists the requested topic.",
+      "librdkafkaCode": null,
+      "librdkafkaName": null,
+      "captured": "metadata listed orders.created",
+      "outcome": "ok",
+      "kind": null,
+      "reachable": true
+    }
+  ]
+}

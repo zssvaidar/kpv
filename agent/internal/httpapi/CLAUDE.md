@@ -81,6 +81,21 @@ The connection endpoints (`connections.go`, #24)
   places that could not be checked, and the request sent again with
   `confirm` goes ahead. `connections_test.go` has the leak test over every
   route and failure, response bodies and log lines
+- `POST /api/connections/probe` (#25, slice 1) takes `{name, topic?}` in the
+  strict body (`maxProbeRequestBytes`, 8192), validates both against the
+  schema's `connectionName` and `connectionTopic` shapes here and again in the
+  engine, and answers a `ProbeResult` at 200 for a check that ran, including a
+  failed one (`reachable`, `authenticated`, `topic` only when requested and
+  metadata was read, `failure` with a fixed kind and sentence, `checkedWith`).
+  It goes through the narrow `Prober` interface in `Options.Probe`
+  (`cmd/agent/main.go` wires `probe.New`); this package converts the result
+  and error kinds, never builds Kafka config or touches Docker. Refusals that
+  never ran answer the connections error vocabulary through `probeFailures`
+  (`notFound`, `invalid`, `prerequisites` with the unavailable tools'
+  sentences, `io`), statuses as there; no message carries an underlying error
+  or credential. `connections_probe_test.go` has the rejection matrix and the
+  route over a fake prober; `internal/probe` holds the engine rules. The
+  route is also a row in the security suite's `routeTable`
 
 The pipeline endpoints (`pipelines.go`, #48, #78)
 

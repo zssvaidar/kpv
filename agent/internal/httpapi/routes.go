@@ -97,6 +97,9 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(connectionsCreatePattern, g.connectionsCreateRoute())
 	mux.Handle(connectionsUpdatePattern, g.connectionsUpdateRoute())
 	mux.Handle(connectionsDeletePattern, g.connectionsDeleteRoute())
+	// The connectivity probe (#25), for the same reason again; see
+	// connectionsProbePattern in connections.go.
+	mux.Handle(connectionsProbePattern, g.connectionsProbeRoute())
 	// The sample endpoint (#26), for the same reason again; see
 	// connectionsSamplePattern in sample.go.
 	mux.Handle(connectionsSamplePattern, g.connectionsSampleRoute())
