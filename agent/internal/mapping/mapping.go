@@ -52,8 +52,11 @@ var blockDefinitions = map[parser.ParserStageType]string{
 
 // Map maps result, parsed from source, onto graph blocks for a pipeline in
 // lang. result must be one parser.Parser.Parse answered for exactly these
-// bytes; a result whose ranges fall outside source, split a character or
-// overlap is refused with an error, because no block could keep its text.
+// bytes; a result whose reported ranges fall outside source, split a
+// character or overlap is refused with an error, because no block could keep
+// their text. The gaps withGaps mints between those ranges are not re-checked:
+// on invalid UTF-8 source (which parser.Parse never hands on to Map) a minted
+// gap range may split a character.
 // A stage whose configuration makes no valid block never fails the mapping: it
 // becomes an opaque block with a warning saying why.
 //
@@ -183,8 +186,12 @@ func orderedRegions(result *parser.Result, source []byte) ([]region, error) {
 // whole, byte for byte, surrounding whitespace included. A gap of whitespace
 // alone becomes no block, so the newlines between stages add nothing.
 //
-// The regions are already ordered and checked, so each gap starts at a
-// character boundary inside the source and ends at one.
+// The regions are already ordered and checked, so each gap's bounds are the
+// checked end of one region and the checked start of the next, or the start
+// and end of the source as minted here; withGaps does not re-check them. On
+// invalid UTF-8 a minted gap range may split a character, though the harness
+// refuses invalid UTF-8 source, so a result from parser.Parse never reaches
+// Map with it.
 func withGaps(regions []region, source []byte) []region {
 	placed := make([]region, 0, 2*len(regions)+1)
 	at := 0

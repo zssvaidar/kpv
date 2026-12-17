@@ -41,6 +41,17 @@ source or a destination and may hold opaque blocks, so it is never a
   Bytes that are not valid UTF-8 decode to U+FFFD, which is not whitespace,
   so such a gap is kept in a block; what its `sourceText` then says is
   #114's rule, not this one's
+- the trim-set invariant behind that rule: every parser's region trim set must
+  be a subset of the runes `unicode.IsSpace` calls whitespace, the same
+  predicate `holdsCode` scans gaps with. Widening any sidecar's trim set past
+  that subset breaks the guarantee that real parsers never produce gap blocks:
+  a real parser would trim away a byte the mapping then mints a spurious
+  `unsupportedCode` block for. The three trim sets today hold it — pythonparser
+  trims `b" \t\r\n\f"`, tsparser trims `0x20, 0x09, 0x0d, 0x0a, 0x0c`, and
+  goparser trims ASCII space, tab, CR, LF and form feed. The demonstrated
+  regression is Python's bare `str.strip()`, which strips `\x1c`–`\x1f` that
+  `unicode.IsSpace` rejects. `trim_set_test.go` reads each sidecar's own trim
+  definition and fails if any trim rune is outside `unicode.IsSpace`
 - blocks are in source order, each with its byte `range` (#97 rewrites only
   that range; #44 compares stage by stage). Ids are `<type>-<n>`, the n-th
   block of that type in source order (`kafkaSource-1`, `unsupportedCode-2`),
