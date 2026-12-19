@@ -58,10 +58,14 @@ func TestDeployStatusAndCancelRoutes(t *testing.T) {
 	tree := newDeployTree(t)
 	tree.plantOrders(t)
 
-	// Before any deploy: idle, empty tail, nothing else.
+	// Before any deploy: idle, empty tail, derived neverDeployed with a
+	// fresh derivedAt, nothing else.
 	status := deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
 	if status.Running || status.Report != nil || status.DeployID != nil || status.Step != nil || len(status.Tail) != 0 {
 		t.Fatalf("status before any deploy is %+v, want idle with an empty tail", status)
+	}
+	if status.State != DeployRuntimeStateNeverDeployed || status.DerivedAt.IsZero() || status.Reason != nil || status.ExitCode != nil {
+		t.Fatalf("status before any deploy has derived %+v, want neverDeployed with derivedAt and no reason/exitCode", status)
 	}
 
 	// Nothing running: cancel answers notFound and does nothing, and a
@@ -81,6 +85,9 @@ func TestDeployStatusAndCancelRoutes(t *testing.T) {
 	}
 	if status.DeployID == nil || *status.DeployID == "" {
 		t.Errorf("the finished status carries no deployId: %+v", status)
+	}
+	if status.State != DeployRuntimeStateStopped || status.DerivedAt.IsZero() || status.ExitCode != nil {
+		t.Errorf("the finished status carries derived %+v, want stopped from the record/compose witness", status)
 	}
 
 	// A nil service is the uniform rejection on both new routes.
@@ -155,5 +162,73 @@ func TestDeployStreamsOverTheRealChannel(t *testing.T) {
 	steps, ok := reportRaw["steps"].([]any)
 	if !ok || len(steps) != 5 {
 		t.Fatalf("the finished report's steps are %v, want five", reportRaw["steps"])
+	}
+}
+
+func TestRuntimeStatusPublishesOverTheRealChannel(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.plantOrders(t)
+
+	ws := tree.server.connect(t, http.DefaultClient)
+	subscribeTo(t, ws, "orders")
+
+	checkPayload := func(message channel.ChannelMessage, state string) map[string]any {
+		t.Helper()
+		if message.Kind != channel.ChannelMessageKindStatus || message.PipelineID != "orders" {
+			t.Fatalf("status push is %+v, want a status message for orders", message)
+		}
+		if message.Payload["state"] != state {
+			t.Fatalf("status payload is %v, want state %s", message.Payload, state)
+		}
+		derivedAt, ok := message.Payload["derivedAt"].(string)
+		if !ok || derivedAt == "" {
+			t.Fatalf("status payload has no derivedAt: %v", message.Payload)
+		}
+		if _, err := time.Parse(time.RFC3339, derivedAt); err != nil {
+			t.Errorf("derivedAt %q is not RFC3339: %v", derivedAt, err)
+		}
+		return message.Payload
+	}
+
+	tree.setMode(t, "running")
+	status := deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
+	if status.State != DeployRuntimeStateRunning || status.DerivedAt.IsZero() || status.Reason != nil || status.ExitCode != nil {
+		t.Fatalf("running status is %+v", status)
+	}
+	message, _ := receiveFrom(t, ws)
+	payload := checkPayload(message, "running")
+	if _, ok := payload["reason"]; ok {
+		t.Errorf("running payload carries a reason: %v", payload)
+	}
+	if _, ok := payload["exitCode"]; ok {
+		t.Errorf("running payload carries an exitCode: %v", payload)
+	}
+
+	tree.setMode(t, "exit7")
+	status = deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
+	if status.State != DeployRuntimeStateFailed || status.ExitCode == nil || *status.ExitCode != 7 || status.Reason != nil {
+		t.Fatalf("failed status is %+v", status)
+	}
+	message, _ = receiveFrom(t, ws)
+	payload = checkPayload(message, "failed")
+	if payload["exitCode"] != float64(7) {
+		t.Errorf("failed payload exitCode is %v, want 7", payload["exitCode"])
+	}
+	if _, ok := payload["reason"]; ok {
+		t.Errorf("failed payload carries a reason: %v", payload)
+	}
+
+	tree.setMode(t, "daemon")
+	status = deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
+	if status.State != DeployRuntimeStateUnknown || status.Reason == nil || *status.Reason != DeployStatusReasonDaemonUnreachable || status.ExitCode != nil {
+		t.Fatalf("unknown status is %+v, want unknown + daemonUnreachable", status)
+	}
+	message, _ = receiveFrom(t, ws)
+	payload = checkPayload(message, "unknown")
+	if payload["reason"] != "daemonUnreachable" {
+		t.Errorf("unknown payload reason is %v, want daemonUnreachable", payload["reason"])
+	}
+	if _, ok := payload["exitCode"]; ok {
+		t.Errorf("unknown payload carries an exitCode: %v", payload)
 	}
 }

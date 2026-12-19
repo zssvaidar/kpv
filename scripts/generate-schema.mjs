@@ -109,6 +109,10 @@ const schemas = [
     rawConst: 'channelJsonSchema',
     goPackage: 'channel',
     goDir: join('agent', 'internal', 'channel'),
+    // The status payload (#35) is a definition the open channelPayload does
+    // not refer to, and a client needs its type as much as the envelope's,
+    // so the TypeScript side is generated for every definition.
+    unreachableDefinitions: true,
   },
   {
     file: 'directory.schema.json',
@@ -662,6 +666,46 @@ const assertTheDeployCopiesMatch = (byFile) => {
 };
 
 /**
+ * The deploy status carries the runtime state and its reason (#35) in the
+ * deploy schema's words, copied from the channel schema's canonical enums
+ * because the files cannot share a `$ref`; this keeps both copies the same,
+ * so a state or reason the channel publishes cannot be one the deploy status
+ * rejects, or the other way round.
+ */
+const assertTheStatusCopiesMatch = (byFile) => {
+  const states = byFile['channel.schema.json']?.$defs?.runtimeState?.enum;
+  const copiedStates =
+    byFile['deploy.schema.json']?.$defs?.deployRuntimeState?.enum;
+  const reasons = byFile['channel.schema.json']?.$defs?.statusReason?.enum;
+  const copiedReasons =
+    byFile['deploy.schema.json']?.$defs?.deployStatusReason?.enum;
+  if (
+    !Array.isArray(states) ||
+    !Array.isArray(copiedStates) ||
+    !Array.isArray(reasons) ||
+    !Array.isArray(copiedReasons)
+  ) {
+    throw new Error(
+      'the channel runtimeState or statusReason, or the deploy deployRuntimeState or deployStatusReason, is gone, so nothing is holding the copies to the same runtime states and reasons',
+    );
+  }
+  if (
+    JSON.stringify(states) !== JSON.stringify(copiedStates) ||
+    JSON.stringify(reasons) !== JSON.stringify(copiedReasons)
+  ) {
+    throw new Error(
+      [
+        'the deploy status and the channel status payload disagree about runtime states or reasons:',
+        `  schema/channel.schema.json $defs/runtimeState/enum        ${JSON.stringify(states)}`,
+        `  schema/deploy.schema.json  $defs/deployRuntimeState/enum  ${JSON.stringify(copiedStates)}`,
+        `  schema/channel.schema.json $defs/statusReason/enum        ${JSON.stringify(reasons)}`,
+        `  schema/deploy.schema.json  $defs/deployStatusReason/enum  ${JSON.stringify(copiedReasons)}`,
+      ].join('\n'),
+    );
+  }
+};
+
+/**
  * The import endpoints (#96) say why a root is unavailable in the open
  * route's words, and the files cannot share a `$ref`; this keeps the copy
  * the same.
@@ -914,6 +958,7 @@ const main = async () => {
   assertTheWorkcopyCopiesMatch(byFile);
   assertTheGeneratedCopiesMatch(byFile);
   assertTheDeployCopiesMatch(byFile);
+  assertTheStatusCopiesMatch(byFile);
   assertTheImportCopiesMatch(byFile);
   const acorn = acornCopy();
 

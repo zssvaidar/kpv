@@ -336,22 +336,29 @@
     "valid": [
       {
         "name": "no deploy yet",
-        "why": "before any deploy in this agent's lifetime: not running, an empty tail, nothing else",
-        "body": { "running": false, "tail": [] }
+        "why": "before any deploy in this agent's lifetime: not running, an empty tail, and the runtime derived neverDeployed",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "neverDeployed",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "a deploy running",
-        "why": "the running deploy's id, its step and its redacted tail so far",
+        "why": "the running deploy's id, its step and its redacted tail so far, beside the runtime state",
         "body": {
           "running": true,
           "deployId": "deploy-1",
           "step": "up",
-          "tail": ["Image orders-abc123:latest Built"]
+          "tail": ["Image orders-abc123:latest Built"],
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       },
       {
         "name": "the last finished deploy",
-        "why": "not running any more: its report and its tail are what a late subscriber reconciles from",
+        "why": "not running any more: its report and its tail are what a late subscriber reconciles from, beside the runtime state",
         "body": {
           "running": false,
           "deployId": "deploy-1",
@@ -364,7 +371,52 @@
               { "step": "up", "status": "ok", "output": "fake-up-ok\n" },
               { "step": "cleanup", "status": "skipped" }
             ]
-          }
+          },
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a restarting container",
+        "why": "restarting is determinable and not unknown; the deploy query itself is not running a deploy",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "restarting",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a failed container with its exit code",
+        "why": "a container exited non-zero: failed carries the exitCode",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "failed",
+          "exitCode": 137,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a stopped container with exit code zero",
+        "why": "a container exited 0: stopped by exit carries exitCode 0",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "stopped",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "unknown because Docker could not be reached",
+        "why": "Docker unreachable is unknown with a reason, never stopped",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "unknown",
+          "reason": "daemonUnreachable",
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       }
     ],
@@ -372,7 +424,11 @@
       {
         "name": "no tail",
         "why": "tail is always present, empty when nothing was written",
-        "body": { "running": false }
+        "body": {
+          "running": false,
+          "state": "stopped",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "an unknown step",
@@ -381,7 +437,9 @@
           "running": true,
           "deployId": "deploy-1",
           "step": "stream",
-          "tail": []
+          "tail": [],
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       },
       {
@@ -390,7 +448,55 @@
         "body": {
           "running": false,
           "tail": [],
-          "path": "/home/user/code/orders"
+          "path": "/home/user/code/orders",
+          "state": "stopped",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "no state",
+        "why": "every status carries the derived runtime state",
+        "body": {
+          "running": false,
+          "tail": [],
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "no derivedAt",
+        "why": "freshness is stated, never implied",
+        "body": { "running": false, "tail": [], "state": "stopped" }
+      },
+      {
+        "name": "an unknown runtime state",
+        "why": "paused is unknown, not one of the six runtime states",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "paused",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an unknown status reason",
+        "why": "the status reasons are the copied enum",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "unknown",
+          "reason": "missing",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exitCode that is not an integer",
+        "why": "a container exit code is an integer",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "failed",
+          "exitCode": "137",
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       }
     ]
@@ -622,23 +728,108 @@
               { "step": "up", "status": "ok" },
               { "step": "cleanup", "status": "skipped" }
             ]
-          }
+          },
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       },
       {
         "name": "running with no step",
         "why": "the step is present exactly while running",
-        "body": { "running": true, "deployId": "deploy-1", "tail": [] }
+        "body": {
+          "running": true,
+          "deployId": "deploy-1",
+          "tail": [],
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "idle with a step",
         "why": "the step is present exactly while running",
-        "body": { "running": false, "step": "up", "tail": [] }
+        "body": {
+          "running": false,
+          "step": "up",
+          "tail": [],
+          "state": "stopped",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "running with no deploy id",
         "why": "the deployId names the running deploy its channel messages carry",
-        "body": { "running": true, "step": "up", "tail": [] }
+        "body": {
+          "running": true,
+          "step": "up",
+          "tail": [],
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a reason on a running state",
+        "why": "reason is present exactly when state is unknown and Docker could not be reached",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "running",
+          "reason": "daemonUnreachable",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a reason on a stopped state",
+        "why": "reason rides only with unknown",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "stopped",
+          "reason": "failed",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exit code on a running state",
+        "why": "exitCode is present exactly when a container exited",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "running",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exit code on an unknown state",
+        "why": "exitCode rides only with failed and stopped by exit",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "unknown",
+          "exitCode": 1,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "failed with no exit code",
+        "why": "failed is an exited container, and exitCode is present exactly then",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "failed",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "stopped with a non-zero exit code",
+        "why": "stopped by exit is exited 0; non-zero is failed",
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "stopped",
+          "exitCode": 1,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       }
     ]
   }

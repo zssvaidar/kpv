@@ -160,9 +160,27 @@ func (g *guard) deployCancelRoute() http.HandlerFunc {
 // uses, so the status a late subscriber reconciles from is the report
 // the finished event carried.
 func deployStatusOf(status *deploy.Status) DeployStatus {
+	state := status.Runtime.State
+	if state == "" {
+		state = deploy.StateUnknown
+	}
+	derivedAt := status.Runtime.DerivedAt
+	if derivedAt.IsZero() {
+		derivedAt = time.Now().UTC()
+	}
 	out := DeployStatus{
-		Running: status.Running,
-		Tail:    append([]string{}, status.Tail...),
+		Running:   status.Running,
+		Tail:      append([]string{}, status.Tail...),
+		State:     DeployRuntimeState(state),
+		DerivedAt: derivedAt,
+	}
+	if status.Runtime.Reason != "" {
+		reason := DeployStatusReason(status.Runtime.Reason)
+		out.Reason = &reason
+	}
+	if status.Runtime.ExitCode != nil {
+		exitCode := *status.Runtime.ExitCode
+		out.ExitCode = &exitCode
 	}
 	if status.DeployID != "" {
 		deployID := status.DeployID
@@ -180,12 +198,14 @@ func deployStatusOf(status *deploy.Status) DeployStatus {
 }
 
 // deployPublisher backs deploy's Publisher seam with the channel hub
-// this server serves (#32, slice 2): every event becomes one deploy
-// message for its pipeline only, payload {event, deployId, seq, step?,
-// status?, stream?, lines?, report?} per channel.schema.json, the
-// report converted by deployReportOf so the finished payload and the
-// POST answer are one shape. Publish never blocks (the hub's
-// contract), which is what keeps the deploy sink non-blocking.
+// this server serves (#32, slice 2; #35 adds status): every event becomes
+// one deploy message for its pipeline only, payload {event, deployId,
+// seq, step?, status?, stream?, lines?, report?} per channel.schema.json,
+// the report converted by deployReportOf so the finished payload and the
+// POST answer are one shape; every changed runtime status becomes one
+// status message with payload {state, reason?, exitCode?, derivedAt}.
+// Publish never blocks (the hub's contract), which is what keeps the
+// deploy sink non-blocking and the derivation tick off the hub's queue.
 type deployPublisher struct {
 	hub *channel.Hub
 }
@@ -213,6 +233,24 @@ func (p deployPublisher) PublishDeploy(pipelineID string, event deploy.Event) {
 	}
 	p.hub.Publish(channel.ChannelMessage{
 		Kind:       channel.ChannelMessageKindDeploy,
+		PipelineID: channel.PipelineID(pipelineID),
+		Payload:    payload,
+	})
+}
+
+func (p deployPublisher) PublishStatus(pipelineID string, status deploy.RuntimeStatus) {
+	payload := channel.ChannelPayload{
+		"state":     string(status.State),
+		"derivedAt": status.DerivedAt.UTC().Format(time.RFC3339),
+	}
+	if status.Reason != "" {
+		payload["reason"] = string(status.Reason)
+	}
+	if status.ExitCode != nil {
+		payload["exitCode"] = *status.ExitCode
+	}
+	p.hub.Publish(channel.ChannelMessage{
+		Kind:       channel.ChannelMessageKindStatus,
 		PipelineID: channel.PipelineID(pipelineID),
 		Payload:    payload,
 	})

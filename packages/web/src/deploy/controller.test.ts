@@ -89,7 +89,12 @@ function setup(): {
 async function goOnline(
   agent: FakeAgent,
   controller: DeployController,
-  statusBody: unknown = { running: false, tail: [] },
+  statusBody: unknown = {
+    running: false,
+    tail: [],
+    state: 'neverDeployed',
+    derivedAt: '2026-12-19T00:00:00Z',
+  },
 ) {
   controller.setOnline(true);
   agent.next('GET', '/api/pipelines/deploy').answer(json(200, statusBody));
@@ -166,6 +171,8 @@ describe('the deploy controller', () => {
       deployId: 'deploy-9',
       step: 'up',
       tail: ['one', 'two'],
+      state: 'unknown',
+      derivedAt: '2026-12-19T00:00:00Z',
     });
     expect(monitor.sent).toEqual([
       { command: 'subscribe', pipelineId: 'orders' },
@@ -277,6 +284,8 @@ describe('the deploy controller', () => {
         deployId: 'd9',
         step: 'generate',
         tail: [],
+        state: 'unknown',
+        derivedAt: '2026-12-19T00:00:00Z',
       }),
     );
     await agent.settle();
@@ -311,7 +320,14 @@ describe('the deploy controller', () => {
     const post = agent.next('POST', '/api/pipelines/deploy/cancel');
     expect(post.body).toEqual(location);
     post.answer(
-      json(200, { running: true, deployId: 'd1', step: 'up', tail: [] }),
+      json(200, {
+        running: true,
+        deployId: 'd1',
+        step: 'up',
+        tail: [],
+        state: 'unknown',
+        derivedAt: '2026-12-19T00:00:00Z',
+      }),
     );
     await agent.settle();
     // Still running, still no report: the cancel's effect is not shown.

@@ -19,6 +19,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -102,6 +103,13 @@ func writeStandIns(t *testing.T, s *scratch) {
 // injections are the values every string input gets.
 var injections = []string{"$(touch M)", "`touch M`", "; touch M", "| touch M", "&& touch M", "x\ntouch M", "--help", "-c"}
 
+// standaloneDashC matches -c as its own token rather than inside a word.
+// The deploy service's compose project name is the pipeline id plus "-"
+// plus a hex hash (#35's status derivation runs compose ps through it);
+// when the hash starts with c the marker holds "-c" as part of that name,
+// which is derived from the request but is not request input.
+var standaloneDashC = regexp.MustCompile(`(?m)(^|[^A-Za-z0-9_-])-c($|[^A-Za-z0-9_])`)
+
 func (f *fixture) noProcess(t *testing.T) {
 	sent := 0
 	for _, route := range f.routes {
@@ -135,7 +143,11 @@ func (f *fixture) noProcess(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, value := range injections {
-			if strings.Contains(string(body), strings.TrimSpace(value)) {
+			matched := strings.Contains(string(body), strings.TrimSpace(value))
+			if value == "-c" {
+				matched = standaloneDashC.Match(body)
+			}
+			if matched {
 				t.Errorf("the marker %s carries the request input %q", marker, value)
 			}
 		}

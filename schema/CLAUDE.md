@@ -181,6 +181,26 @@ What a schema change can break without the change looking wrong
   verbatim (`discarded`, `staleChoice`, `invalidChoice`, …); `generatedPath`
   carries only a minimum length, and `codegen.checkPath` remains the path
   authority whose refusals surface per file in the report
+- `channel.schema.json` (#35, slice 1) adds the runtime-status model for
+  the reserved `status` kind: `$defs/runtimeState`
+  (`neverDeployed|stopped|running|restarting|failed|unknown`),
+  `$defs/statusReason` (mirrors `internal/prereq`'s Docker kinds:
+  `notInstalled|daemonUnreachable|permissionDenied|failed|timedOut|unsupported`)
+  and `$defs/statusPayload` (`{state, reason?, exitCode?, derivedAt}`).
+  The message envelope's payload stays the open object the channel design
+  keeps; `generate-schema.mjs` emits these channel `$defs` with
+  `unreachableDefinitions: true` so Go and TypeScript both get the types
+  and consts even though no `$ref` in the envelope reaches them.
+  `deploy.schema.json` copies the two enums under unique names
+  (`deployRuntimeState`, `deployStatusReason`; generation fails when either
+  copy drifts) and carries the same derived fields on `DeployStatus`:
+  required `state` and `derivedAt`, optional `reason` and `exitCode`. The
+  payload pairings — `reason` present exactly when `state == unknown` and
+  Docker could not be reached, `exitCode` present exactly when a container
+  exited (`failed`, and `stopped`-by-exit), `derivedAt` an RFC3339 stamp of
+  this derivation — are held by `statusPayloads` in `channel-messages.json`
+  and the status cases in `deploy-responses.json`, with pairing violations
+  in both toolchains
 - `deploy.schema.json` (#32) copies `pipelines.schema.json`'s
   `pipelineRootReason` as `deployRootReason`; generation fails when they
   differ. Its pairings (a report lists all five steps in order, `output`
@@ -191,7 +211,8 @@ What a schema change can break without the change looking wrong
   error's `reason` exactly when `rootUnavailable` and `sentences`
   exactly when `prerequisites`, neither with `busy`; a status's `step`
   exactly when running, no `report` while running, a `deployId` while
-  running and with a finished report) are held by
+  running and with a finished report, and the #35 derived fields with
+  the pairings above) are held by
   `deploy-fixtures.test.ts` and `httpapi/deploy_fixtures_test.go` with
   `pairingViolations`. A report never holds a credential value: the up
   output is the bounded redacted tail, redacted by the service before

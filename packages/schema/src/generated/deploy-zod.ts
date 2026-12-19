@@ -114,6 +114,32 @@ export const deployReportSchema = z
     "The answer whenever a deploy ran (200): every step in running order — prerequisites, environment, generate, up, cleanup — with its status, and problem exactly when the deploy did not complete cleanly (some step failed). A report never carries a credential value: the up and cleanup steps' output is redacted before it is returned.",
   );
 
+export const deployRuntimeStateSchema = z
+  .enum([
+    'neverDeployed',
+    'stopped',
+    'running',
+    'restarting',
+    'failed',
+    'unknown',
+  ])
+  .describe(
+    "The derived runtime state of a pipeline (#35), present on every DeployStatus. The same values, with the same meaning, as schema/channel.schema.json's RuntimeState; scripts/generate-schema.mjs holds the copy to the same enum.",
+  );
+
+export const deployStatusReasonSchema = z
+  .enum([
+    'notInstalled',
+    'daemonUnreachable',
+    'permissionDenied',
+    'failed',
+    'timedOut',
+    'unsupported',
+  ])
+  .describe(
+    "Why a pipeline's runtime state is unknown because Docker could not be reached, present exactly when state is unknown for that reason. The same values, with the same meaning, as schema/channel.schema.json's StatusReason; scripts/generate-schema.mjs holds the copy to the same enum.",
+  );
+
 export const deployStatusSchema = z
   .object({
     running: z
@@ -133,10 +159,23 @@ export const deployStatusSchema = z
         'The bounded redacted tail: the last lines the run wrote, in arrival order, each already redacted and length-capped by the service. Always present, empty when nothing was written.',
       ),
     report: deployReportSchema.optional(),
+    state: deployRuntimeStateSchema,
+    reason: deployStatusReasonSchema.optional(),
+    exitCode: z
+      .number()
+      .int()
+      .describe(
+        "The exited container's exit code, present exactly when a container exited (failed, and stopped by exit).",
+      )
+      .optional(),
+    derivedAt: z
+      .string()
+      .datetime({ offset: true })
+      .describe('When this runtime derivation ran, as an RFC3339 timestamp.'),
   })
   .strict()
   .describe(
-    "Where a pipeline's deploy stands, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running.",
+    "Where a pipeline's deploy stands and what its runtime is derived to be, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running. state, reason, exitCode and derivedAt are the runtime derivation (#35), on every answer: state is one of the six RuntimeStates copied from schema/channel.schema.json's runtimeState; reason is present exactly when state is unknown and Docker could not be reached, from the copied status reasons; exitCode is present exactly when a container exited (failed, and stopped by exit); derivedAt is the RFC3339 time of the derivation.",
   );
 
 export const deployErrorKindSchema = z
@@ -206,5 +245,5 @@ export const deployRequestSchema = z
   })
   .strict()
   .describe(
-    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
   );

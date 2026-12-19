@@ -3,8 +3,11 @@
 One WebSocket per client (`github.com/coder/websocket`), the envelope
 generated from `schema/channel.schema.json` on it, and a subscription per
 pipeline. The package comment in `channel.go` gives the reasons for each rule
-below. What goes in the `log` and `status` payloads is #34 and #35;
-the `deploy` kind (#32, slice 2) carries one deploy run's events:
+below. What goes in the `log` payload is #34; the `status` payload
+(#35, slice 1) is `{state, reason?, exitCode?, derivedAt}` per
+`channel.schema.json`'s `statusPayload`, published by the deploy
+service on change only; the `deploy` kind (#32, slice 2) carries one
+deploy run's events:
 `{event, deployId, seq, step?, status?, stream?, lines?, report?}` with
 `event` in started/step/output/finished, `seq` monotonic per deploy
 from 1, output lines redacted and coalesced by the publisher

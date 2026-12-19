@@ -128,16 +128,19 @@ them:
   `--import`)
 
   #32 adds `DockerComposeUp` and `DockerComposeDown`, for
-  `internal/deploy`, the only entries with a template slot and the only
-  ones `Run` refuses: handed one, `Run` answers `invalidProgram`
-  before anything starts (it tells by the `{project}` slot in the
-  entry's arguments), so the slot can be filled only by `RunCompose`
-  (see below) — never executed literally. Both are `docker`
-  with `dockerEnv` passthrough and an 8 MiB stdout cap: up is
-  `compose -f generated/compose.yaml -p {project} up -d --build` with a
-  10-minute timeout (a build that pulls bases legitimately takes
-  minutes; builder-pinned, `deploy/CLAUDE.md`), down is the same prefix
-  with `down` and 2 minutes
+  `internal/deploy`; #35 adds `DockerComposePs` beside them. They are the
+  entries with a template slot and the only ones `Run` refuses: handed
+  one, `Run` answers `invalidProgram` before anything starts (it tells
+  by the `{project}` slot in the entry's arguments), so the slot can be
+  filled only by `RunCompose` (see below) — never executed literally.
+  All three are `docker` with `dockerEnv` passthrough and an 8 MiB
+  stdout cap: up is `compose -f generated/compose.yaml -p {project} up
+-d --build` with a 10-minute timeout (a build that pulls bases
+  legitimately takes minutes; builder-pinned, `deploy/CLAUDE.md`), down
+  is the same prefix with `down` and 2 minutes, and ps is the same
+  prefix with `ps -a --format json` and a 10-second timeout (the parser
+  sidecar scale; its captured stdout is the runtime-status derivation's
+  input, `deploy/CLAUDE.md`)
 
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
@@ -145,9 +148,9 @@ them:
   `TestMain` hands a run whose first argument is the fake's marker to the
   fake (`fake_test.go` here, `internal/parser/fake_test.go`)
 - `RunCompose(ctx, name, project, dir)` (compose.go, #32) is the one
-  entry point besides `Run`, and only `DockerComposeUp` /
-  `DockerComposeDown` may name it — any other name is
-  `invalidArgument` before anything starts. It validates inside this
+  entry point besides `Run`, and only `DockerComposeUp`,
+  `DockerComposeDown` or `DockerComposePs` may name it — any other name
+  is `invalidArgument` before anything starts. It validates inside this
   package, before starting anything: `project` against
   `^[a-z0-9][a-z0-9_-]*$` capped at 64 bytes (the leading-dash and
   separator shapes a flag injection or a path would need are refused by
@@ -167,7 +170,7 @@ them:
   for this entry point alone
 - `RunComposeStreaming(ctx, name, project, dir, sink)` (compose.go +
   stream.go, #32 slice 2) is `RunCompose` with a line sink: the same
-  two entries, the same `composeArgs` validation (a nil sink is
+  three entries, the same `composeArgs` validation (a nil sink is
   `invalidArgument` before anything starts), and the same shared
   `execute` core — still the one `exec.CommandContext` in the package,
   so no boundary allowlist gained an entry. What streaming adds is
