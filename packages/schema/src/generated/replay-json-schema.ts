@@ -280,7 +280,7 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
           type: 'string',
           enum: ['json', 'text'],
           description:
-            "How this payload is spelled, which is the pipeline's own message format.",
+            "How this payload is spelled: the source block's message format, except that a transform step's output is always json.",
         },
         json: {
           type: ['object', 'array', 'string', 'number', 'boolean', 'null'],

@@ -29,7 +29,14 @@
       "description": "One message to replay: the same shape a sampled message has (connection.schema.json's SampledMessage, #26), so a message taken from a topic can be replayed unchanged. key, value, headers, timestamp, partition and offset are required and mean exactly what they mean there; a null key is not an empty key, and a payload is never null (an empty payload is the empty string). truncated and valueBytes are the sampler's honesty fields: they are accepted so a sampled message validates here as it stands, and the replay does not act on them — a truncated JSON payload simply fails to parse, which is reported as a stage failure like any other.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["key", "value", "headers", "timestamp", "partition", "offset"],
+      "required": [
+        "key",
+        "value",
+        "headers",
+        "timestamp",
+        "partition",
+        "offset"
+      ],
       "properties": {
         "key": {
           "type": ["string", "null"],
@@ -205,7 +212,7 @@
         "format": {
           "type": "string",
           "enum": ["json", "text"],
-          "description": "How this payload is spelled, which is the pipeline's own message format."
+          "description": "How this payload is spelled: the source block's message format, except that a transform step's output is always json."
         },
         "json": {
           "type": ["object", "array", "string", "number", "boolean", "null"],

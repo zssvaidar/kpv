@@ -462,7 +462,8 @@ func (j *ReplayOutcome) UnmarshalJSON(value []byte) error {
 // text holds the payload as a string. A payload is a capture, never a published
 // record.
 type ReplayPayload struct {
-	// How this payload is spelled, which is the pipeline's own message format.
+	// How this payload is spelled: the source block's message format, except that a
+	// transform step's output is always json.
 	Format ReplayPayloadFormat `json:"format" yaml:"format"`
 
 	// The parsed payload. Present only with format json, where an absent member means

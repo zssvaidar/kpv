@@ -111,7 +111,7 @@ export const replayPayloadSchema = z
     format: z
       .enum(['json', 'text'])
       .describe(
-        "How this payload is spelled, which is the pipeline's own message format.",
+        "How this payload is spelled: the source block's message format, except that a transform step's output is always json.",
       ),
     json: z
       .union([
