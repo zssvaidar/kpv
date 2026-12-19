@@ -276,6 +276,94 @@ func TestReplayCapturesEveryStageOfASuccessfulChain(t *testing.T) {
 	}
 }
 
+// TestReplayCapturesATextPipelinesTransformAsTheObjectItWrote replays a
+// text pipeline whose transform writes a JSON object. The deployed runtime
+// hands the next step that object (templates/runtime.py.tmpl, class
+// Transform), so the transform's captured output, every later stage's
+// input and output, and the message's output are that object spelled as
+// json — never an empty text. The filter before the transform still sees
+// the message's own text.
+func TestReplayCapturesATextPipelinesTransformAsTheObjectItWrote(t *testing.T) {
+	t.Parallel()
+	tree := newReplayTree(t, replay.Options{})
+	tree.writePipeline(t, "lines", `id: lines
+language: python
+source:
+  id: source
+  type: kafkaSource
+  topic: lines.in
+  messageFormat: text
+destination:
+  id: destination
+  type: kafkaDestination
+  topic: lines.out
+runtimeConfiguration:
+  networkMode: docker
+processingSteps:
+  - id: any-line
+    type: filter
+    configuration:
+      expression: 1 + 2 == 3
+  - id: wrap
+    type: transform
+    configuration:
+      mappings:
+        - targetField: sum
+          expression: 1 + 2
+        - targetField: meta.line
+          expression: status
+  - id: three-only
+    type: filter
+    configuration:
+      expression: sum == 3
+  - id: check
+    type: validate
+    configuration:
+      rules:
+        - field: sum
+          fieldType: number
+      onInvalid: fail
+`)
+
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "lines",
+		"messages": []any{jsonMessage("plain words", 0)},
+	})
+
+	message := result.Messages[0]
+	if got := jsonOf(t, message.Stages[1].Output); got != `{"meta":{"line":null},"sum":3}` {
+		t.Errorf("the transform's output is %s, want the object it wrote", got)
+	}
+	if want := []string{"any-line:ok", "wrap:ok", "three-only:ok", "check:ok"}; !equalStrings(stageSummaries(message), want) {
+		t.Fatalf("the message took %v, want %v", stageSummaries(message), want)
+	}
+	const object = `{"meta":{"line":null},"sum":3}`
+	captures := map[string]*ReplayPayload{
+		"the leading filter's input":  message.Stages[0].Input,
+		"the leading filter's output": message.Stages[0].Output,
+	}
+	for name, captured := range captures {
+		if got := jsonOf(t, captured); got != "text:plain words" {
+			t.Errorf("%s is %s, want the message's own text", name, got)
+		}
+	}
+	captures = map[string]*ReplayPayload{
+		"the next filter's input":  message.Stages[2].Input,
+		"the next filter's output": message.Stages[2].Output,
+		"the validate's input":     message.Stages[3].Input,
+		"the validate's output":    message.Stages[3].Output,
+		"the message's output":     message.Output,
+	}
+	for name, captured := range captures {
+		if got := jsonOf(t, captured); got != object {
+			t.Errorf("%s is %s, want the transform's object %s", name, got, object)
+		}
+	}
+	if got := jsonOf(t, message.Stages[1].Input); got != "text:plain words" {
+		t.Errorf("the transform's input is %s, want the message's own text", got)
+	}
+}
+
 func TestReplayRecordsAFilteredMessageAtItsNamedStageAndLeavesTheNextAlone(t *testing.T) {
 	t.Parallel()
 	tree := newReplayTree(t, replay.Options{})

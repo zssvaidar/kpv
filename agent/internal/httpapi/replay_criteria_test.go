@@ -348,28 +348,23 @@ func containsString(list []string, want string) bool {
 }
 
 // TestReplayCriterionExpressionsAgreeWithTheEvaluateCases replays every
-// #90 evaluate case over a json payload as a one-mapping transform
-// (result = the case's expression, unmapped fields dropped) through the
-// route and judges the captured value with casetest's own
-// JudgeEvaluation, numbers as doubles; an error case must be the
-// transform stage's error with kind expression, the one kind #89 gives
-// every evaluation failure. The three text-payload cases are not run
-// here: a transform writes a JSON object, which a text pipeline does not
-// carry, so a filter-free text expression has no stage to capture its
-// value at.
+// #90 evaluate case as a one-mapping transform (result = the case's
+// expression, unmapped fields dropped) through the route, in a pipeline
+// whose source has the case's message format, and judges the captured
+// value with casetest's own JudgeEvaluation, numbers as doubles; an error
+// case must be the transform stage's error with kind expression, the one
+// kind #89 gives every evaluation failure. A text case's transform still
+// writes a JSON object, which the replay captures as json.
 func TestReplayCriterionExpressionsAgreeWithTheEvaluateCases(t *testing.T) {
 	t.Parallel()
 	tree := newReplayTree(t, replay.Options{})
 	suite := loadReplayCases(t, "python")
 	ran := 0
 	for index, evaluation := range suite.Evaluations {
-		if evaluation.MessageFormat != "json" {
-			continue
-		}
 		directory := fmt.Sprintf("evaluate-%03d", index)
 		document, err := json.Marshal(map[string]any{
 			"id": "orders", "language": "python",
-			"source":               map[string]any{"id": "in", "type": "kafkaSource", "topic": "orders"},
+			"source":               map[string]any{"id": "in", "type": "kafkaSource", "topic": "orders", "messageFormat": evaluation.MessageFormat},
 			"destination":          map[string]any{"id": "out", "type": "kafkaDestination", "topic": "orders-out"},
 			"runtimeConfiguration": map[string]any{"networkMode": "docker"},
 			"processingSteps": []any{map[string]any{
@@ -413,8 +408,8 @@ func TestReplayCriterionExpressionsAgreeWithTheEvaluateCases(t *testing.T) {
 			t.Error(err)
 		}
 	}
-	if ran < 100 {
-		t.Errorf("only %d evaluate cases ran; the file holds over a hundred over json", ran)
+	if ran != len(suite.Evaluations) || ran < 100 {
+		t.Errorf("%d evaluate cases ran of the file's %d, text cases included; every one is replayed", ran, len(suite.Evaluations))
 	}
 }
 

@@ -4,8 +4,9 @@ package replay
 // schema/replay.schema.json's, in the agent's own words; httpapi converts
 // them into the generated structs and adds no field of its own.
 
-// Format is how a payload is spelled, which is the pipeline's own message
-// format. The values are the schema's ReplayPayload format.
+// Format is how a payload is spelled: the pipeline's own message format,
+// except that a transform's result is a JSON object and is json even in a
+// text pipeline. The values are the schema's ReplayPayload format.
 type Format string
 
 const (

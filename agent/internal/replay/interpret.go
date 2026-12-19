@@ -332,7 +332,11 @@ func runFilter(step compiledStep, stage Stage, current Payload) (Stage, Payload,
 // payload, true into an empty object; a payload that is not a JSON object
 // is written into an empty object either way, which is what the Python
 // runtime does (templates/runtime.py.tmpl, class Transform) where the
-// contract leaves it to #107.
+// contract leaves it to #107. The result is a JSON object whatever the
+// pipeline's format, so it is carried as json: in a text pipeline the
+// next step sees that object, as the Python runtime's next step does
+// (message.value is the dict), and the stage captures it rather than an
+// empty text.
 func runTransform(step compiledStep, stage Stage, current Payload) (Stage, Payload, afterStep) {
 	incoming := payloadValue(current)
 	values := make([]any, 0, len(step.mappings))
@@ -361,7 +365,7 @@ func runTransform(step compiledStep, stage Stage, current Payload) (Stage, Paylo
 		}
 		node[mapping.target[len(mapping.target)-1]] = values[index]
 	}
-	next := Payload{Format: current.Format, JSON: result}
+	next := Payload{Format: FormatJSON, JSON: result}
 	stage.Status = StatusOK
 	output := clonePayload(next)
 	stage.Output = &output
