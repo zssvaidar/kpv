@@ -26,6 +26,8 @@ Areas
   record and its rules, the credential store, the reference check
 - `agent/internal/sample/CLAUDE.md` - live-message sampling (#26): the
   agent-side franz-go sampler, its bounds, message fidelity and failure kinds
+- `agent/internal/replay/CLAUDE.md` - the local replay engine (#29): messages
+  run through built-in steps on this machine, with no broker contact
 - `agent/internal/projectfs/CLAUDE.md` - the path guard and authorized project
   roots
 - `agent/internal/workcopy/CLAUDE.md` - the managed working copy: staging the

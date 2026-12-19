@@ -31,6 +31,7 @@ entry in `.prettierignore` and the ESLint ignores (`eslint.config.mjs`).
 | `generated.schema.json`  | `agent/internal/httpapi/generated_models_gen.go`                                                      | `fixtures/generated-responses.json` | `generated-fixtures.test.ts`, `httpapi/generated_fixtures_test.go`                                    |
 | `deploy.schema.json`     | `agent/internal/httpapi/deploy_models_gen.go`                                                         | `fixtures/deploy-responses.json`    | `deploy-fixtures.test.ts`, `httpapi/deploy_fixtures_test.go`                                          |
 | `import.schema.json`     | `agent/internal/httpapi/import_models_gen.go`                                                         | `fixtures/import-responses.json`    | `import-fixtures.test.ts`, `httpapi/import_fixtures_test.go`                                          |
+| `replay.schema.json`     | `agent/internal/httpapi/replay_models_gen.go`, and a schema copy in `agent/internal/httpapi/replay.schema.json` | none yet                  | none yet (`httpapi/replay_test.go` is behaviour, not fixtures)                                        |
 
 The generators are pinned: `go-jsonschema` as a `tool` directive in
 `agent/go.mod`, `json-schema-to-typescript` and `json-schema-to-zod` as root
