@@ -17,3 +17,19 @@ import is in `agent/CLAUDE.md` (`source_test.go`).
   `notRun` with `customCodeNotRun`, and the divergence says so.
 - Its semaphore is separate from deploy's, so a long replay answers `busy`
   instead of starving a deploy.
+
+## Bounds (builder-pinned, `replay.go`)
+
+- At most `MaxMessages` (100) messages; more is refused `invalid`, never
+  clamped. Messages are required; a saved-set `setName` is not part of slice 1
+  and is refused `invalid` as an unknown field.
+- One payload at most `MaxPayloadBytes` (64 KiB decoded), the stored-message
+  cap: #28's saved sets have not landed, so it is #26's sampled payload cap,
+  held equal by `TestReplayPayloadCapIsTheSampledMessageCap` in httpapi.
+- The whole replay is bounded by `DefaultDeadline` (60 s): it still answers
+  200, and every message that never started is outcome `timeout` with its
+  stages `notRun`/`deadline`.
+- A custom-code invocation is bounded by its `timeoutMs`, else
+  `DefaultStageTimeout` (10 s). The bound holds even against an executor that
+  ignores its context: the call is abandoned and the stage is `timeout`.
+- At most `DefaultMaxConcurrent` (2) replays at once; the excess is `busy`.

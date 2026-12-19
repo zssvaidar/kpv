@@ -21,6 +21,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/replay"
+	"github.com/zssvaidar/kpv/agent/internal/sample"
 	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
@@ -438,6 +439,11 @@ func TestReplayReportsAPayloadThatIsNotTheDeclaredFormat(t *testing.T) {
 	if result.Messages[0].Stages[0].Input != nil {
 		t.Error("the first stage records an input, but no payload could be made from the message's bytes")
 	}
+	// No step saw a payload, so no expression was evaluated and that
+	// divergence is absent.
+	if got := divergenceKinds(result); !equalStrings(got, []string{"destinationSuppressed", "timestamps"}) {
+		t.Errorf("the divergences are %v", got)
+	}
 }
 
 func TestReplayAnswersAnEmptyResultForNoMessages(t *testing.T) {
@@ -695,6 +701,75 @@ func TestReplayAnswersBusyBeyondItsOwnSemaphore(t *testing.T) {
 	}
 }
 
+// deafExecutor never returns and never looks at its context, which is
+// the worst an executor can do: the stage's bound still holds.
+type deafExecutor struct{ release chan struct{} }
+
+func (e *deafExecutor) Execute(context.Context, replay.Invocation) (replay.Payload, bool, error) {
+	<-e.release
+	return replay.Payload{}, false, nil
+}
+
+func TestReplayBoundsAStageWhoseExecutorIgnoresItsContext(t *testing.T) {
+	t.Parallel()
+	executor := &deafExecutor{release: make(chan struct{})}
+	t.Cleanup(func() { close(executor.release) })
+	tree := newReplayTree(t, replay.Options{StageTimeout: 50 * time.Millisecond, Executor: executor})
+	tree.writePipeline(t, "orders", customCodeYAML("python", "py"))
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"keep":true}`, 0), jsonMessage(`{"keep":true}`, 1)},
+	})
+	want := []string{"shape:ok", "enrich:timeout", "after:notRun/upstreamTimeout"}
+	for _, message := range result.Messages {
+		if got := stageSummaries(message); !equalStrings(got, want) {
+			t.Errorf("message %d took %v, want %v", message.Index, got, want)
+		}
+		if message.Outcome != ReplayOutcomeTimeout {
+			t.Errorf("message %d is %s, want timeout", message.Index, message.Outcome)
+		}
+	}
+}
+
+func TestReplayRunsTwoAtOnceByDefaultAndAnswersBusyBeyond(t *testing.T) {
+	t.Parallel()
+	if replay.DefaultMaxConcurrent != 2 {
+		t.Fatalf("the default concurrency is %d, the issue pins 2", replay.DefaultMaxConcurrent)
+	}
+	executor := &blockingExecutor{entered: make(chan struct{}), release: make(chan struct{})}
+	tree := newReplayTree(t, replay.Options{StageTimeout: time.Minute, Executor: executor})
+	tree.writePipeline(t, "orders", customCodeYAML("python", "py"))
+	body := map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"keep":true}`, 0)},
+	}
+	running := make(chan response, 2)
+	for range 2 {
+		go func() { running <- tree.post(t, body) }()
+		<-executor.entered
+	}
+	if third := tree.post(t, body); third.Status != http.StatusConflict || !strings.Contains(third.Body, `"busy"`) {
+		t.Errorf("a third concurrent replay answered %d: %s", third.Status, third.Body)
+	}
+	close(executor.release)
+	for range 2 {
+		if answer := <-running; answer.Status != http.StatusOK {
+			t.Errorf("a running replay answered %d: %s", answer.Status, answer.Body)
+		}
+	}
+}
+
+// The per-message cap is the stored-message cap: #28's saved sets have
+// not landed, so that is #26's sampled payload cap, and a sampled message
+// is never too large to replay. replay cannot import sample (it holds a
+// broker client), so the two numbers are held equal here.
+func TestReplayPayloadCapIsTheSampledMessageCap(t *testing.T) {
+	t.Parallel()
+	if replay.MaxPayloadBytes != sample.DefaultMaxPayloadBytes {
+		t.Errorf("replay caps a payload at %d bytes, a sampled message at %d", replay.MaxPayloadBytes, sample.DefaultMaxPayloadBytes)
+	}
+}
+
 func TestReplayRefusesABodyBeyondItsBounds(t *testing.T) {
 	t.Parallel()
 	tree := newReplayTree(t, replay.Options{})
@@ -756,6 +831,10 @@ func TestReplayRejectionMatrix(t *testing.T) {
 		{"messages that are not an array", map[string]any{"root": tree.root, "messages": "one"}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"an empty directory", map[string]any{"root": tree.root, "directory": "", "messages": one}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"an extra field", map[string]any{"root": tree.root, "directory": "orders", "messages": one, "produce": true}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		// Saved sets are out of slice 1: a setName is an unknown field,
+		// beside messages or in place of them, and messages is required.
+		{"a setName beside messages", map[string]any{"root": tree.root, "directory": "orders", "messages": one, "setName": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"a setName instead of messages", map[string]any{"root": tree.root, "directory": "orders", "setName": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"a message with no value", map[string]any{"root": tree.root, "directory": "orders", "messages": []any{
 			map[string]any{"key": nil, "headers": []any{}, "timestamp": "2026-12-17T09:00:00.000Z", "partition": 0, "offset": 0},
 		}}, http.StatusBadRequest, ReplayErrorKindInvalid},

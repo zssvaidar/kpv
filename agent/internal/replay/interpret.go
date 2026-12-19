@@ -453,12 +453,13 @@ func (s *Store) runCustomCode(ctx context.Context, p *plan, step compiledStep, s
 	}
 	stepCtx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
-	output, dropped, err := s.executor.Execute(stepCtx, Invocation{
+	answer, finished := s.execute(stepCtx, Invocation{
 		StepID: step.id, Language: p.language, Entrypoint: step.entrypoint,
 		Path: step.path, Message: message, Payload: clonePayload(current),
 	})
+	output, dropped, err := answer.payload, answer.dropped, answer.err
 	switch {
-	case err != nil && stepCtx.Err() != nil:
+	case !finished, err != nil && stepCtx.Err() != nil:
 		stage.Status = StatusTimeout
 		return stage, current, endTimedOut
 	case err != nil:
@@ -473,6 +474,34 @@ func (s *Store) runCustomCode(ctx context.Context, p *plan, step compiledStep, s
 	captured := clonePayload(output)
 	stage.Output = &captured
 	return stage, output, carryOn
+}
+
+// executed is what one executor call answered.
+type executed struct {
+	payload Payload
+	dropped bool
+	err     error
+}
+
+// execute calls the executor and waits for it at most until ctx ends, so
+// the stage's bound and the replay's deadline hold even against an
+// executor that never returns and never looks at its context: the bound
+// is a safety property, not a courtesy the executor extends. finished
+// false is the bound having expired first; the call is then abandoned,
+// its goroutine left to finish into a buffered channel nobody reads, and
+// the stage is a timeout like any other.
+func (s *Store) execute(ctx context.Context, invocation Invocation) (executed, bool) {
+	done := make(chan executed, 1)
+	go func() {
+		payload, dropped, err := s.executor.Execute(ctx, invocation)
+		done <- executed{payload: payload, dropped: dropped, err: err}
+	}()
+	select {
+	case answer := <-done:
+		return answer, true
+	case <-ctx.Done():
+		return executed{}, false
+	}
 }
 
 // executorFailure reads how an executor says a step failed; anything it
@@ -549,6 +578,9 @@ func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) [
 			case stage.Status == StatusNotRun:
 			case step.typ == StepCustomCode:
 				executed[stage.StepID] = true
+			case stage.ErrorKind == FailureInvalidPayload:
+				// The payload was not the declared format, so no step
+				// saw it and no expression was evaluated against it.
 			case step.expressionBearing():
 				ranExpression = true
 			}
