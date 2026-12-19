@@ -29,6 +29,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/pythonparser"
+	"github.com/zssvaidar/kpv/agent/internal/replay"
 	"github.com/zssvaidar/kpv/agent/internal/sample"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
 	"github.com/zssvaidar/kpv/agent/internal/tsparser"
@@ -148,10 +149,20 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
+	// Replay (#29, slice 1) runs through the same catalog: it opens the
+	// pipeline, interprets its built-in steps over internal/expression in
+	// this process and reaches no broker, no file and no process. No
+	// custom-code executor is wired in this slice, so every custom-code
+	// step answers notRun and the response's divergences say so.
+	replayer, err := replay.New(pipelines, logger, replay.Options{})
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
 	// Sample (#26, slice 1) runs through the same connection store, reading
 	// the stored credentials in-process so no HTTP handler ever holds them.
 	sampler := sample.New(store, logger, sample.Options{})
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler})
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler, Replay: replayer})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

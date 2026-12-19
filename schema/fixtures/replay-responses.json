@@ -1,0 +1,302 @@
+{
+  "divergenceKinds": {
+    "all": [
+      "expressionEvaluation",
+      "customCodeExecution",
+      "customCodeNotRun",
+      "deadLetterSuppressed",
+      "destinationSuppressed",
+      "timestamps"
+    ],
+    "unreachableInSlice1": [
+      {
+        "kind": "customCodeExecution",
+        "why": "it is present only when a custom-code step ran, and slice 1 wires no executor, so no custom code runs; the code keeps the branch for slice 2"
+      }
+    ]
+  },
+  "stages": {
+    "valid": [
+      {
+        "name": "a transform step that ran in a json pipeline",
+        "why": "ok carries an output and no errorKind or notRunReason; a transform's output is always json",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "output": { "format": "json", "json": { "id": 7, "kind": "order" } }
+        }
+      },
+      {
+        "name": "a filter step in a text pipeline",
+        "why": "a text pipeline's input and output are text, with the text member present and no json member",
+        "body": {
+          "stepId": "nonEmpty",
+          "stepType": "filter",
+          "status": "ok",
+          "input": { "format": "text", "text": "hello" },
+          "output": { "format": "text", "text": "hello" }
+        }
+      },
+      {
+        "name": "a json null payload",
+        "why": "with format json an absent json member means JSON null, so a stage over null has no json member",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "input": { "format": "json" },
+          "output": { "format": "json", "json": "done" }
+        }
+      },
+      {
+        "name": "a validate step that dropped the message with deadLetter",
+        "why": "a validate step is ok at its own stage with its action recorded; the dead-letter is recorded and never published",
+        "body": {
+          "stepId": "check",
+          "stepType": "validate",
+          "status": "ok",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "output": { "format": "json", "json": { "id": 7 } },
+          "validationAction": "deadLetter"
+        }
+      },
+      {
+        "name": "a filter step that dropped the message",
+        "why": "filtered is terminal at its stage: the input is present, no output",
+        "body": {
+          "stepId": "keepOrders",
+          "stepType": "filter",
+          "status": "filtered",
+          "input": { "format": "json", "json": { "kind": "refund" } }
+        }
+      },
+      {
+        "name": "an expression that could not be evaluated",
+        "why": "error with errorKind expression, the input present and no output",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "error",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "errorKind": "expression"
+        }
+      },
+      {
+        "name": "a validate step that failed the message",
+        "why": "error with errorKind validationFailed and validationAction fail, which is this stage's error",
+        "body": {
+          "stepId": "check",
+          "stepType": "validate",
+          "status": "error",
+          "input": { "format": "json", "json": {} },
+          "errorKind": "validationFailed",
+          "validationAction": "fail"
+        }
+      },
+      {
+        "name": "the message's own bytes are not the declared format",
+        "why": "invalidPayload is the first step's error, with no input because the payload never parsed",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "error",
+          "errorKind": "invalidPayload"
+        }
+      },
+      {
+        "name": "a stage that timed out",
+        "why": "timeout carries neither errorKind nor notRunReason",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "timeout",
+          "input": { "format": "json", "json": { "id": 7 } }
+        }
+      },
+      {
+        "name": "a stage not run because an earlier stage failed",
+        "why": "notRun carries notRunReason upstreamError and no errorKind",
+        "body": {
+          "stepId": "keepOrders",
+          "stepType": "filter",
+          "status": "notRun",
+          "notRunReason": "upstreamError"
+        }
+      },
+      {
+        "name": "a stage not run because an earlier stage timed out",
+        "why": "notRun with notRunReason upstreamTimeout",
+        "body": {
+          "stepId": "keepOrders",
+          "stepType": "filter",
+          "status": "notRun",
+          "notRunReason": "upstreamTimeout"
+        }
+      },
+      {
+        "name": "a custom-code step the local replay does not execute",
+        "why": "notRun with notRunReason customCodeNotRun, the reason the customCodeNotRun divergence names",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "notRun",
+          "notRunReason": "customCodeNotRun"
+        }
+      },
+      {
+        "name": "a stage not run because the replay's deadline expired",
+        "why": "notRun with notRunReason deadline",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "notRun",
+          "notRunReason": "deadline"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "a status that is not in the enum",
+        "why": "a stage status is one of ok, filtered, error, timeout, notRun",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "failed"
+        }
+      },
+      {
+        "name": "an errorKind outside the failure words",
+        "why": "errorKind is one of the five step-failure words of the runtime contract",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "error",
+          "errorKind": "crashed"
+        }
+      },
+      {
+        "name": "a notRunReason outside the reasons",
+        "why": "notRunReason is one of the five reasons a stage is not run",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "notRun",
+          "notRunReason": "skipped"
+        }
+      },
+      {
+        "name": "a step type that is not a processing step",
+        "why": "stepType is filter, transform, validate or customCode",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "kafkaSource",
+          "status": "ok"
+        }
+      },
+      {
+        "name": "an empty step id",
+        "why": "stepId is the processing step's id as pipeline.yaml spells it, never empty",
+        "body": { "stepId": "", "stepType": "transform", "status": "ok" }
+      },
+      {
+        "name": "a missing status",
+        "why": "status is required",
+        "body": { "stepId": "reshape", "stepType": "transform" }
+      },
+      {
+        "name": "a payload format that is not json or text",
+        "why": "format is one of json or text",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "output": { "format": "bytes", "text": "x" }
+        }
+      }
+    ],
+    "pairingViolations": [
+      {
+        "name": "an ok stage carrying an errorKind",
+        "why": "errorKind is present exactly when the status is error; the schema cannot say so, the tests do",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "errorKind": "expression"
+        }
+      },
+      {
+        "name": "an error stage without an errorKind",
+        "why": "every error names how it failed",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "error"
+        }
+      },
+      {
+        "name": "an error stage carrying a notRunReason",
+        "why": "notRunReason is present exactly when the status is notRun",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "error",
+          "errorKind": "raised",
+          "notRunReason": "deadline"
+        }
+      },
+      {
+        "name": "a notRun stage without a notRunReason",
+        "why": "every stage not run says why",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "notRun"
+        }
+      },
+      {
+        "name": "a notRun stage carrying an errorKind",
+        "why": "errorKind is present exactly when the status is error",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "notRun",
+          "notRunReason": "upstreamError",
+          "errorKind": "expression"
+        }
+      },
+      {
+        "name": "a timeout stage carrying an errorKind",
+        "why": "a stage still running at its bound is timeout, not error",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "timeout",
+          "errorKind": "raised"
+        }
+      },
+      {
+        "name": "a text payload also carrying a json member",
+        "why": "text is present exactly when format is text, and json only with format json",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "output": { "format": "text", "text": "x", "json": "x" }
+        }
+      },
+      {
+        "name": "a json payload also carrying a text member",
+        "why": "text is present exactly when format is text",
+        "body": {
+          "stepId": "reshape",
+          "stepType": "transform",
+          "status": "ok",
+          "output": { "format": "json", "json": {}, "text": "{}" }
+        }
+      }
+    ]
+  }
+}
