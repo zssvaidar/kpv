@@ -10,11 +10,13 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -624,6 +626,37 @@ processingSteps:
 `
 }
 
+// customCodeFirstYAML is customCodeYAML with the custom-code step first,
+// so no built-in step runs before it.
+func customCodeFirstYAML(language, extension string) string {
+	return `id: orders
+language: ` + language + `
+source:
+  id: source
+  type: kafkaSource
+  topic: orders.in
+destination:
+  id: destination
+  type: kafkaDestination
+  topic: orders.out
+runtimeConfiguration:
+  networkMode: docker
+processingSteps:
+  - id: enrich
+    type: customCode
+    configuration:
+      entrypoint: Enrich
+    customCode:
+      path: src/enrich.` + extension + `
+  - id: after
+    type: transform
+    configuration:
+      mappings:
+        - targetField: done
+          expression: "true"
+`
+}
+
 func TestReplayDoesNotRunCustomCodeAndNamesTheStep(t *testing.T) {
 	t.Parallel()
 	for _, language := range []struct{ name, extension string }{
@@ -666,6 +699,149 @@ func TestReplayDoesNotRunCustomCodeAndNamesTheStep(t *testing.T) {
 				t.Errorf("the filter stage's output in %s is %s", language.name, got)
 			}
 		})
+	}
+}
+
+func TestReplayNamesAFirstCustomCodeStepNotRunWhenThePayloadIsInvalid(t *testing.T) {
+	t.Parallel()
+	// No executor is wired, as cmd/agent wires it. The payload does not
+	// parse as JSON, so the first step never sees it and never runs.
+	tree := newReplayTree(t, replay.Options{})
+	tree.writePipeline(t, "orders", customCodeFirstYAML("python", "py"))
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"status":`, 0)},
+	})
+	message := result.Messages[0]
+	want := []string{"enrich:error/invalidPayload", "after:notRun/upstreamError"}
+	if got := stageSummaries(message); !equalStrings(got, want) {
+		t.Errorf("a payload that does not parse took %v, want %v", got, want)
+	}
+	if message.Outcome != ReplayOutcomeError {
+		t.Errorf("the message is %s, want error", message.Outcome)
+	}
+	kinds := divergenceKinds(result)
+	for _, kind := range kinds {
+		if kind == string(ReplayDivergenceKindCustomCodeExecution) {
+			t.Errorf("a custom-code step that never ran is reported as executed: %v", kinds)
+		}
+		if kind == string(ReplayDivergenceKindExpressionEvaluation) {
+			t.Errorf("no expression was evaluated, yet expressionEvaluation is reported: %v", kinds)
+		}
+	}
+	named := false
+	for _, divergence := range result.Divergences {
+		if divergence.Kind != ReplayDivergenceKindCustomCodeNotRun {
+			continue
+		}
+		named = true
+		if !equalStrings(divergence.StepIds, []string{"enrich"}) {
+			t.Errorf("the customCodeNotRun divergence names %v, want [enrich]", divergence.StepIds)
+		}
+	}
+	if !named {
+		t.Errorf("no customCodeNotRun divergence: %v", kinds)
+	}
+}
+
+// countingExecutor is an Executor that counts its calls and answers fail
+// as an error when it is set, or the payload it was handed otherwise.
+type countingExecutor struct {
+	calls atomic.Int32
+	fail  bool
+}
+
+func (e *countingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Payload, bool, error) {
+	e.calls.Add(1)
+	if e.fail {
+		return replay.Payload{}, false, errors.New("the executor was called")
+	}
+	return invocation.Payload, false, nil
+}
+
+// stepIDsOf is the stepIds of the result's divergence of kind, and
+// whether there is one.
+func stepIDsOf(result ReplayResult, kind ReplayDivergenceKind) ([]string, bool) {
+	for _, divergence := range result.Divergences {
+		if divergence.Kind == kind {
+			return divergence.StepIds, true
+		}
+	}
+	return nil, false
+}
+
+func TestReplayNeverCallsTheExecutorForAFirstCustomCodeStepWhenThePayloadIsInvalid(t *testing.T) {
+	t.Parallel()
+	// An executor is wired, so a custom-code step the code ran would show
+	// as a call and as customCodeExecution. The payload does not parse,
+	// so the executor is never handed it.
+	executor := &countingExecutor{fail: true}
+	tree := newReplayTree(t, replay.Options{StageTimeout: time.Minute, Executor: executor})
+	tree.writePipeline(t, "orders", customCodeFirstYAML("python", "py"))
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"status":`, 0)},
+	})
+	want := []string{"enrich:error/invalidPayload", "after:notRun/upstreamError"}
+	if got := stageSummaries(result.Messages[0]); !equalStrings(got, want) {
+		t.Errorf("a payload that does not parse took %v, want %v", got, want)
+	}
+	if got := divergenceKinds(result); !equalStrings(got, []string{"customCodeNotRun", "destinationSuppressed", "timestamps"}) {
+		t.Errorf("the divergences are %v", got)
+	}
+	if ids, _ := stepIDsOf(result, ReplayDivergenceKindCustomCodeNotRun); !equalStrings(ids, []string{"enrich"}) {
+		t.Errorf("the customCodeNotRun divergence names %v, want [enrich]", ids)
+	}
+	if calls := executor.calls.Load(); calls != 0 {
+		t.Errorf("the executor was called %d times, want never", calls)
+	}
+}
+
+func TestReplayDoesNotNameADownstreamCustomCodeStepWhenThePayloadIsInvalid(t *testing.T) {
+	t.Parallel()
+	// The built-in step is first, so it carries invalidPayload. A
+	// custom-code step only downstream of the error is notRun with
+	// upstreamError and is not named, as before: no custom-code
+	// divergence at all.
+	tree := newReplayTree(t, replay.Options{})
+	tree.writePipeline(t, "orders", customCodeYAML("python", "py"))
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"status":`, 0)},
+	})
+	want := []string{"shape:error/invalidPayload", "enrich:notRun/upstreamError", "after:notRun/upstreamError"}
+	if got := stageSummaries(result.Messages[0]); !equalStrings(got, want) {
+		t.Errorf("a payload that does not parse took %v, want %v", got, want)
+	}
+	if got := divergenceKinds(result); !equalStrings(got, []string{"destinationSuppressed", "timestamps"}) {
+		t.Errorf("the divergences are %v", got)
+	}
+}
+
+func TestReplayNamesAFirstCustomCodeStepTheExecutorRanAsExecuted(t *testing.T) {
+	t.Parallel()
+	// The same custom-first pipeline with a valid payload: the executor
+	// is called, so the step is executed, not not run.
+	executor := &countingExecutor{}
+	tree := newReplayTree(t, replay.Options{StageTimeout: time.Minute, Executor: executor})
+	tree.writePipeline(t, "orders", customCodeFirstYAML("python", "py"))
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(`{"keep":true}`, 0)},
+	})
+	message := result.Messages[0]
+	if len(message.Stages) == 0 || message.Stages[0].StepID != "enrich" || message.Stages[0].Status != ReplayStageStatusOk {
+		t.Fatalf("the custom-code step took %v, want enrich:ok first", stageSummaries(message))
+	}
+	ids, executed := stepIDsOf(result, ReplayDivergenceKindCustomCodeExecution)
+	if !executed || !equalStrings(ids, []string{"enrich"}) {
+		t.Errorf("customCodeExecution names %v (present %t), want [enrich]: %v", ids, executed, divergenceKinds(result))
+	}
+	if _, notRun := stepIDsOf(result, ReplayDivergenceKindCustomCodeNotRun); notRun {
+		t.Errorf("a custom-code step the executor ran is named not run: %v", divergenceKinds(result))
+	}
+	if calls := executor.calls.Load(); calls != 1 {
+		t.Errorf("the executor was called %d times, want once", calls)
 	}
 }
 
@@ -899,6 +1075,36 @@ func TestReplayRefusesABodyBeyondItsBounds(t *testing.T) {
 	})
 	if len(result.Messages) != replay.MaxMessages {
 		t.Errorf("a replay exactly at the cap answered %d entries", len(result.Messages))
+	}
+}
+
+func TestReplayAcceptsAPayloadExactlyAtTheCap(t *testing.T) {
+	t.Parallel()
+	tree := newReplayTree(t, replay.Options{})
+	tree.writePipeline(t, "orders", replayChainYAML)
+	// A JSON string of exactly MaxPayloadBytes bytes, quotes included.
+	atCap := `"` + strings.Repeat("x", replay.MaxPayloadBytes-2) + `"`
+	result := tree.replayOf(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(atCap, 0)},
+	})
+	if len(result.Messages) != 1 {
+		t.Fatalf("a payload exactly at the cap answered %d entries", len(result.Messages))
+	}
+	overCap := `"` + strings.Repeat("x", replay.MaxPayloadBytes-1) + `"`
+	answer := tree.post(t, map[string]any{
+		"root": tree.root, "directory": "orders",
+		"messages": []any{jsonMessage(overCap, 0)},
+	})
+	if answer.Status != http.StatusBadRequest {
+		t.Fatalf("a payload one byte over the cap answered %d: %s", answer.Status, answer.Body)
+	}
+	var failure ReplayError
+	if err := json.Unmarshal([]byte(answer.Body), &failure); err != nil {
+		t.Fatal(err)
+	}
+	if failure.Error != ReplayErrorKindInvalid {
+		t.Errorf("the answer is %s, want invalid", failure.Error)
 	}
 }
 

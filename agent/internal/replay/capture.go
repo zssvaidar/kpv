@@ -178,8 +178,9 @@ const (
 	// short-lived subprocess, one per message, so module-level state did
 	// not survive between messages.
 	DivergenceCustomCodeExecution DivergenceKind = "customCodeExecution"
-	// DivergenceCustomCodeNotRun is custom-code steps that were not
-	// executed at all, named in StepIDs.
+	// DivergenceCustomCodeNotRun is custom-code steps not executed,
+	// including a custom step the message's invalid payload never
+	// reached, named in StepIDs.
 	DivergenceCustomCodeNotRun DivergenceKind = "customCodeNotRun"
 	// DivergenceDeadLetterSuppressed is a validate step's dead-letter
 	// action having fired and been recorded, never published.
@@ -189,7 +190,8 @@ const (
 	DivergenceDestinationSuppressed DivergenceKind = "destinationSuppressed"
 	// DivergenceTimestamps is input timestamps having been carried
 	// through unchanged, there being no broker or publish timestamp
-	// locally.
+	// locally. It is present whenever a message carries a timestamp,
+	// which the request requires, so every replay that ran lists it.
 	DivergenceTimestamps DivergenceKind = "timestamps"
 )
 

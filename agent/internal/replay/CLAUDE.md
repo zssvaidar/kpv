@@ -14,7 +14,13 @@ import is in `agent/CLAUDE.md` (`source_test.go`).
 - This package never constructs a Kafka client. `source_test.go` holds that
   line: no franz-go, Kafka or sarama name is reachable from it.
 - Custom code is not executed in slice 1: every custom-code step reports
-  `notRun` with `customCodeNotRun`, and the divergence says so.
+  `notRun` with `customCodeNotRun`, and the divergence says so. A first
+  custom-code step that an invalid payload never reached reports
+  `error`/`invalidPayload` and is named in `customCodeNotRun` too, never in
+  `customCodeExecution`.
+- The `timestamps` divergence is present whenever a message carries a
+  timestamp, which the request requires (`internal/httpapi/replay.go` refuses
+  an empty one), so every replay that ran lists it.
 - Its semaphore is separate from deploy's, so a long replay answers `busy`
   instead of starving a deploy.
 

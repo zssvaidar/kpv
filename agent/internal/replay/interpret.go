@@ -59,9 +59,14 @@ type compiledStep struct {
 
 // expressionBearing reports whether this step's behaviour comes from an
 // expression or a field path, which is what the expressionEvaluation
-// divergence is about.
+// divergence is about. A transform with no mappings has nothing to
+// evaluate, so it bears none; one whose mapping did not parse still
+// counts, as the evaluator's parser judged it.
 func (c compiledStep) expressionBearing() bool {
-	return c.typ == StepFilter || c.typ == StepTransform || c.typ == StepValidate
+	if c.typ == StepTransform {
+		return len(c.mappings) > 0 || c.parseFailed
+	}
+	return c.typ == StepFilter || c.typ == StepValidate
 }
 
 // plan is one pipeline ready to replay: its payload format, its language
@@ -208,7 +213,10 @@ func (p *plan) payloadOf(raw []byte) (Payload, bool) {
 // failedBeforeAnyStep is the entry for a message whose payload is not the
 // declared format: the first step is the error, every later one notRun.
 // A pipeline with no processing steps has no stage to attribute it to,
-// and says so by answering an error outcome with no stages.
+// and says so by answering an error outcome with no stages. The
+// attribution is to the first step whatever its type. For a custom-code
+// step it means the executor was not called, and divergencesFor names it
+// customCodeNotRun.
 func (p *plan) failedBeforeAnyStep(index int) MessageResult {
 	if len(p.steps) == 0 {
 		return MessageResult{Index: index, Stages: []Stage{}, Outcome: OutcomeError}
@@ -561,6 +569,13 @@ func deepCopy(value any) any {
 // which of them ran, and the inputs say what was carried through. The
 // list is in DivergenceKinds order, and every kind it can hold is in that
 // list.
+//
+// Each stage is classified by its own evidence, first match wins: an
+// invalidPayload stage ran nothing, so it names a custom-code step not
+// run and counts for nothing else; a custom-code step notRun with
+// customCodeNotRun is not run; any other notRun stage counts for nothing;
+// a custom-code stage left is one the executor was called on, so it is
+// executed; and an expression-bearing step left evaluated an expression.
 func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) []Divergence {
 	if len(results) == 0 {
 		return []Divergence{}
@@ -577,14 +592,19 @@ func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) [
 		for _, stage := range result.Stages {
 			step := byID[stage.StepID]
 			switch {
+			case stage.ErrorKind == FailureInvalidPayload:
+				// The payload was not the declared format, so no step
+				// saw it and no expression was evaluated against it. A
+				// custom-code step carrying this stage was never handed
+				// to the executor: it is named not run, never executed.
+				if step.typ == StepCustomCode {
+					notRun[stage.StepID] = true
+				}
 			case stage.Status == StatusNotRun && stage.NotRunReason == ReasonCustomCodeNotRun && step.typ == StepCustomCode:
 				notRun[stage.StepID] = true
 			case stage.Status == StatusNotRun:
 			case step.typ == StepCustomCode:
 				executed[stage.StepID] = true
-			case stage.ErrorKind == FailureInvalidPayload:
-				// The payload was not the declared format, so no step
-				// saw it and no expression was evaluated against it.
 			case step.expressionBearing():
 				ranExpression = true
 			}
