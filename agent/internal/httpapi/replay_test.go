@@ -457,10 +457,13 @@ func TestReplayAnswersAnEmptyResultForNoMessages(t *testing.T) {
 		t.Errorf("an empty replay answered %d messages and %d divergences, want none of either",
 			len(result.Messages), len(result.Divergences))
 	}
-	if !strings.Contains(tree.post(t, map[string]any{
+	// The decided rule for empty input: both lists empty, even
+	// destinationSuppressed, because nothing ran to diverge.
+	body := tree.post(t, map[string]any{
 		"root": tree.root, "directory": "orders", "messages": []any{},
-	}).Body, `"messages":[]`) {
-		t.Error("an empty replay does not spell its messages as an empty array")
+	}).Body
+	if !strings.Contains(body, `"messages":[]`) || !strings.Contains(body, `"divergences":[]`) {
+		t.Errorf("an empty replay does not spell both lists as empty arrays: %s", body)
 	}
 }
 
