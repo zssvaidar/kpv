@@ -157,7 +157,7 @@ export const replayPayloadSchema = z
   })
   .strict()
   .describe(
-    "A message payload as a stage saw it. format is the source block's message format: with json, the member json holds the parsed payload, and an absent json member means the payload is JSON's null; with text, the member text holds the payload as a string. A payload is a capture, never a published record.",
+    "A message payload as a stage saw it. format is the format of the value as captured: the source block's message format, except that a transform step's output is always json; with json, the member json holds the parsed payload, and an absent json member means the payload is JSON's null; with text, the member text holds the payload as a string. A payload is a capture, never a published record.",
   );
 
 export const replayStageFailureSchema = z
