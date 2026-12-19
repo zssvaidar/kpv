@@ -67,10 +67,12 @@ type Event struct {
 	Report   *Report
 }
 
-// Publisher receives deploy events for one pipeline. It must not block
-// (the hub's Publish is its model) and must be safe for concurrent use.
+// Publisher receives deploy events and runtime status changes for one
+// pipeline. It must not block (the hub's Publish is its model) and must be
+// safe for concurrent use.
 type Publisher interface {
 	PublishDeploy(pipelineID string, event Event)
+	PublishStatus(pipelineID string, status RuntimeStatus)
 }
 
 // Status is a pipeline's deploy state for the status query: the running
@@ -82,6 +84,7 @@ type Status struct {
 	Step     StepName
 	Tail     []string
 	Report   *Report
+	Runtime  RuntimeStatus
 }
 
 // runState is one location's deploy state for the status query and the
@@ -145,21 +148,25 @@ func (s *Store) release(location catalog.Location, state *runState) {
 
 // Status answers the status query for location: the pipeline is opened
 // so wrong, unauthorized and unavailable roots map exactly as a deploy's
-// location failures do, then the in-memory state says the rest. Opening
-// writes nothing and needs no generator wired.
+// location failures do, the runtime state is derived on demand and noted
+// (publishing only a change), and the in-memory deploy state says the
+// rest. Opening writes nothing and needs no generator wired.
 func (s *Store) Status(location catalog.Location) (*Status, error) {
-	if _, err := s.catalog.Open(location); err != nil {
+	document, err := s.catalog.Open(location)
+	if err != nil {
 		fault := fromCatalog(err)
 		s.logger.Debug("a deploy status was not opened", "kind", string(fault.Kind))
 		return nil, fault
 	}
+	runtime := s.deriveStatus(context.Background(), location, document)
+	s.noteStatus(location, string(document.Pipeline.ID), runtime)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	state, known := s.states[location]
 	if !known {
-		return &Status{Tail: []string{}}, nil
+		return &Status{Tail: []string{}, Runtime: runtime}, nil
 	}
-	status := &Status{DeployID: state.deployID, Tail: append([]string{}, state.tail...)}
+	status := &Status{DeployID: state.deployID, Tail: append([]string{}, state.tail...), Runtime: runtime}
 	if state.running {
 		status.Running = true
 		status.Step = state.step
@@ -169,7 +176,7 @@ func (s *Store) Status(location catalog.Location) (*Status, error) {
 		status.Report = state.report
 		return status, nil
 	}
-	return &Status{Tail: append([]string{}, state.tail...)}, nil
+	return status, nil
 }
 
 // Cancel cancels the deploy running at location, if any, and answers its
@@ -194,6 +201,7 @@ func (s *Store) Cancel(location catalog.Location) (*Status, error) {
 	s.mu.Unlock()
 	if running {
 		cancel()
+		snapshot.Runtime = s.deriveForLocation(context.Background(), location)
 		s.logger.Debug("a running deploy was cancelled", "step", string(snapshot.Step))
 		return snapshot, nil
 	}

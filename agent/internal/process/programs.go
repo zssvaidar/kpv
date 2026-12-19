@@ -35,6 +35,10 @@ const (
 	// same validated slot. Deploy's cleanup after a failed up, never a
 	// user operation of its own (#33 owns that).
 	DockerComposeDown Name = "dockerComposeDown"
+	// DockerComposePs reads the project's container states (#35): compose
+	// ps -a --format json with the same validated slot. Deploy's runtime
+	// status derivation runs it; it reads only.
+	DockerComposePs Name = "dockerComposePs"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -49,9 +53,9 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // #38, #39, #51 and #32 each add their own entries here, as a reviewed edit
 // to this one file, with a Name constant above it. The four #51 entries are
 // internal/prereq's probes; PythonParser is internal/pythonparser's (#38),
-// NodeParser internal/tsparser's (#39); the two DockerCompose entries are
-// internal/deploy's (#32), the only entries with a {project} slot, run
-// only through RunCompose (compose.go), never through Run.
+// NodeParser internal/tsparser's (#39); the DockerCompose entries are
+// internal/deploy's (#32, #35), the only entries with a {project} slot,
+// run only through RunCompose (compose.go), never through Run.
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
 // timeout or stdout cap is not positive.
@@ -79,6 +83,11 @@ var programs = map[Name]Program{
 	DockerComposeDown: newProgram("docker",
 		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "down"}, dockerEnv,
 		Limits{Timeout: 2 * time.Minute, MaxStdout: 8 << 20}),
+	// #35's status read: a short read of container state, 10 s (the same
+	// bound as the parser sidecars) and the same 8 MiB stdout cap.
+	DockerComposePs: newProgram("docker",
+		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "ps", "-a", "--format", "json"}, dockerEnv,
+		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
 }
 
 // Lookup answers the table's entry for name.

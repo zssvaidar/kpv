@@ -1164,7 +1164,12 @@ describe('the deploy methods (#32)', () => {
       { step: 'cleanup', status: 'skipped' },
     ],
   };
-  const status = { running: false, tail: [] as string[] };
+  const status = {
+    running: false,
+    tail: [] as string[],
+    state: 'unknown',
+    derivedAt: '2026-12-19T00:00:00Z',
+  };
 
   it('deploys and cancels with POST and exactly the location fields, directory omitted when absent', async () => {
     const { api, sent } = client(() => json(200, report));

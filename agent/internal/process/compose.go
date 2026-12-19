@@ -19,8 +19,8 @@ import (
 // stdout and retained stderr on failure too, so deploy can report the
 // bounded output of a failed build; Run's own answers are unchanged.
 
-// projectSlot is the one template slot in DockerComposeUp's and
-// DockerComposeDown's argument lists. It must appear as a whole argument
+// projectSlot is the one template slot in the compose entries' argument
+// lists. It must appear as a whole argument
 // exactly once; substitute refuses any other shape rather than guess.
 const projectSlot = "{project}"
 
@@ -30,11 +30,12 @@ const projectSlot = "{project}"
 // an argument list. Builder-pinned (#32, deploy/CLAUDE.md).
 const maxProjectLength = 64
 
-// RunCompose runs name — DockerComposeUp or DockerComposeDown and no
-// other table entry — as
+// RunCompose runs name — DockerComposeUp, DockerComposeDown or
+// DockerComposePs and no other table entry — as
 //
 //	docker compose -f generated/compose.yaml -p <project> up -d --build
 //	docker compose -f generated/compose.yaml -p <project> down
+//	docker compose -f generated/compose.yaml -p <project> ps -a --format json
 //
 // from dir, with the table entry's timeout, stdout cap, retained stderr
 // (MaxStderr) and dockerEnv passthrough. project must match
@@ -52,14 +53,14 @@ func RunCompose(ctx context.Context, name Name, project, dir string) (Output, er
 	return execute(ctx, program, args, dir, nil, nil)
 }
 
-// composeArgs is the validation both entry points share: only the two
-// compose entries, a project matching the pattern and a directory that is
+// composeArgs is the validation both entry points share: only the compose
+// entries, a project matching the pattern and a directory that is
 // absolute, present and a directory, all refused as KindInvalidArgument
 // before anything starts, and the template's one slot substituted. It
 // answers the argument list only; the caller re-looks-up its entry, found
 // whenever this answers nil error, so no Program is built here.
 func composeArgs(name Name, project, dir string) ([]string, error) {
-	if name != DockerComposeUp && name != DockerComposeDown {
+	if name != DockerComposeUp && name != DockerComposeDown && name != DockerComposePs {
 		return nil, &Error{Kind: KindInvalidArgument}
 	}
 	program, found := Lookup(name)
@@ -77,8 +78,8 @@ func composeArgs(name Name, project, dir string) ([]string, error) {
 }
 
 // RunComposeStreaming is RunCompose with its output delivered linewise to
-// sink as the child writes it (#32, slice 2): the same two entries, the
-// same project and directory validation inside this package, the same
+// sink as the child writes it (#32, slice 2): the same compose entries,
+// the same project and directory validation inside this package, the same
 // timeout, stdout cap (counted here, before any redaction the caller
 // does), retained stderr in the returned Output, group kill and error
 // kinds — only the delivery differs. Lines arrive without their newline,

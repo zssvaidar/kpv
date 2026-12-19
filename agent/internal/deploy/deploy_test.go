@@ -198,15 +198,36 @@ func (tree *deployTree) project() string {
 // beside), echopem (cat $HOME/pem-canary), sleep (30s), faildown (down fails), faildownup (up and down
 // both fail), straddle (up writes MaxStderr-10 padding bytes and then
 // $HOME/straddle-canary to stderr, then fails), straddledown (up fails
-// plainly and down does the straddle).
+// plainly and down does the straddle), and for #35's compose ps:
+// psdaemon/pspermission/psfail (ps fails with a recognized daemon,
+// permission or generic error), prereqdaemon/allfail (ps fails generically
+// and the prereq probes report Docker daemonUnreachable/failed). A ps
+// success prints $HOME/fake-ps when present, empty otherwise.
 func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$*\" >> \"$HOME/docker-calls\"\n" +
 		"mode=ok; if [ -f \"$HOME/fake-mode\" ]; then read mode < \"$HOME/fake-mode\"; fi\n" +
-		"if [ \"$1\" = info ]; then echo 29.0; exit 0; fi\n" +
-		"if [ \"$1 $2\" = 'compose version' ]; then echo 'Docker Compose version v5.0'; exit 0; fi\n" +
+		"if [ \"$1\" = info ]; then\n" +
+		"  if [ \"$mode\" = allfail ]; then echo 'info failed: planted' >&2; exit 1; fi\n" +
+		"  if [ \"$mode\" = prereqdaemon ]; then echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2; exit 1; fi\n" +
+		"  echo 29.0; exit 0;\n" +
+		"fi\n" +
+		"if [ \"$1 $2\" = 'compose version' ]; then\n" +
+		"  if [ \"$mode\" = allfail ] || [ \"$mode\" = prereqdaemon ]; then echo 'compose version failed: planted' >&2; exit 1; fi\n" +
+		"  echo 'Docker Compose version v5.0'; exit 0;\n" +
+		"fi\n" +
+		"case \"$*\" in\n" +
+		"  *' ps -a --format json'*)\n" +
+		"    case \"$mode\" in\n" +
+		"      psdaemon) echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2; exit 1;;\n" +
+		"      pspermission) echo 'permission denied while trying to connect to the docker daemon socket at unix:///var/run/docker.sock' >&2; exit 1;;\n" +
+		"      psfail|allfail|prereqdaemon) echo 'compose ps failed: planted' >&2; exit 1;;\n" +
+		"    esac\n" +
+		"    if [ -f \"$HOME/fake-ps\" ]; then cat \"$HOME/fake-ps\"; fi\n" +
+		"    exit 0;;\n" +
+		"esac\n" +
 		"case \"$*\" in\n" +
 		"  *' up -d --build'*) up=1;;\n" +
 		"  *' down'*) up=0;;\n" +
@@ -253,6 +274,21 @@ func (tree *deployTree) setMode(t *testing.T, mode string) {
 func (tree *deployTree) clearCalls(t *testing.T) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(tree.home, "docker-calls"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// setPs sets the fake docker's compose ps stdout. It writes a sibling and
+// renames, so a running derivation tick reads either the old or the new
+// document, never a truncated one.
+func (tree *deployTree) setPs(t *testing.T, content string) {
+	t.Helper()
+	path := filepath.Join(tree.home, "fake-ps")
+	temp := filepath.Join(tree.home, "fake-ps.tmp")
+	if err := os.WriteFile(temp, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(temp, path); err != nil {
 		t.Fatal(err)
 	}
 }

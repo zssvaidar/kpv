@@ -1,4 +1,4 @@
-// RunCompose (#32): the template entry point's validation at its real
+// RunCompose (#32, #35): the template entry point's validation at its real
 // surface, and the one substituted argument list it runs. The fake docker
 // is a script this test puts on PATH in a scratch directory; it records
 // its argv and working directory into the directory it was run from, so a
@@ -108,7 +108,7 @@ func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
 	for _, name := range []Name{DockerInfo, DockerComposeVersion, Python3Version, NodeVersion, PythonParser, NodeParser, "noSuchProgram"} {
 		_, err := RunCompose(context.Background(), name, "orders-abc123", dir)
 		if KindOf(err) != KindInvalidArgument {
-			t.Errorf("name %q: kind is %s, want invalidArgument (only the two compose entries may use RunCompose)", name, KindOf(err))
+			t.Errorf("name %q: kind is %s, want invalidArgument (only the compose entries may use RunCompose)", name, KindOf(err))
 		}
 	}
 	if calls := dockerCalls(t, dir); calls != "" {
@@ -116,12 +116,12 @@ func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
 	}
 }
 
-// N2: the two compose entries run only through RunCompose, never
+// N2: the compose entries run only through RunCompose, never
 // through Run — Run refuses a template entry before anything starts,
 // rather than executing it with a literal {project} argument.
 func TestRunRefusesTheComposeTemplateEntries(t *testing.T) {
 	dir := fakeDocker(t)
-	for _, name := range []Name{DockerComposeUp, DockerComposeDown} {
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs} {
 		program, found := Lookup(name)
 		if !found {
 			t.Fatalf("%s is not in the program table", name)
@@ -160,6 +160,14 @@ func TestRunComposeSubstitutesTheOneSlotAndRunsInTheDirectory(t *testing.T) {
 	wantDown := "/docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <down>\n" + dir + "\n"
 	if calls := dockerCalls(t, dir); !strings.HasSuffix(calls, wantDown) {
 		t.Fatalf("the down run was not appended as:\n%s\nall calls:\n%s", wantDown, calls)
+	}
+
+	if _, err := RunCompose(context.Background(), DockerComposePs, "orders-abc123", dir); err != nil {
+		t.Fatal(err)
+	}
+	wantPs := "/docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <ps> <-a> <--format> <json>\n" + dir + "\n"
+	if calls := dockerCalls(t, dir); !strings.HasSuffix(calls, wantPs) {
+		t.Fatalf("the ps run was not appended as:\n%s\nall calls:\n%s", wantPs, calls)
 	}
 }
 

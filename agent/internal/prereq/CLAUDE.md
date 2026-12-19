@@ -37,6 +37,12 @@ Each stdout cap is 4 KiB. Stdout is never read.
 
 ## Kinds and sentences
 
+`DockerFailure(err)` exposes that same Docker mapping for another bounded
+Docker CLI entry (#35's `compose ps`): a nil error is `available`, and a
+failure maps by `process`'s kind and Docker's recognized stderr exactly as
+the `DockerInfo` probe does. Deploy's runtime-status derivation uses it to
+decide when `unknown` carries a reason.
+
 The process outcome maps the same way for every tool: exit 0 is `available`,
 `notFound` is `notInstalled`, `timedOut` and `canceled` (the caller's context
 ended) are `timedOut`, `unsupported` (off unix, until #95) is `unsupported`.

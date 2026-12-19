@@ -11,6 +11,7 @@ package deploy
 
 import (
 	"context"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strings"
@@ -175,5 +176,63 @@ func TestDeployDockerCancelMidBuildLeavesNothing(t *testing.T) {
 	networks := runDocker(t, tree.pipe, "network", "ls", "--filter", "name="+tree.project()+"-net", "-q")
 	if strings.TrimSpace(networks) != "" {
 		t.Errorf("the project network remains after the cancel: %s", networks)
+	}
+}
+
+func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
+	requireDocker(t)
+	tree := newDeployTree(t, "FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n")
+	cleanupProject(t, tree)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	// Never deployed: real compose ps cannot read a generated compose
+	// file that does not exist yet, and the derivation still answers
+	// neverDeployed rather than unknown or stopped.
+	status, err := tree.deploy.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Runtime.State != StateNeverDeployed {
+		t.Fatalf("before deploy runtime is %+v, want neverDeployed", status.Runtime)
+	}
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("deploy problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
+	status, err = tree.deploy.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Runtime.State != StateRunning || status.Runtime.Reason != "" || status.Runtime.ExitCode != nil {
+		t.Fatalf("after deploy runtime is %+v, want running", status.Runtime)
+	}
+
+	// Real compose down (#33's Down operation is not landed yet, so the
+	// service records the outcome through the same seam Down calls).
+	runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down")
+	tree.deploy.RecordOperation(tree.location(), OperationDown, true)
+	status, err = tree.deploy.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Runtime.State != StateStopped || status.Runtime.ExitCode != nil {
+		t.Fatalf("after down runtime is %+v, want stopped without exitCode", status.Runtime)
+	}
+
+	// Post-restart: a fresh service with no operation record still reads
+	// stopped from the generated compose file on disk.
+	logger := slog.New(slog.NewTextHandler(tree.logs, nil))
+	fresh := newStore(t, tree.pipelines, tree.guard, tree.mapping, logger, fixtureRuntime(), fixtureImage("FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n"))
+	status, err = fresh.Status(tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Runtime.State != StateStopped || status.Runtime.ExitCode != nil {
+		t.Fatalf("after restart runtime is %+v, want stopped without exitCode", status.Runtime)
 	}
 }

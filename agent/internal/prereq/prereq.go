@@ -173,6 +173,15 @@ var (
 	}
 )
 
+// DockerFailure maps one Docker CLI failure — a probe's, or another
+// bounded Docker entry's such as #35's compose ps — to the finding it
+// indicates for Docker. A nil error is KindAvailable. Recognized daemon
+// and permission messages map to those kinds; anything else that exited
+// is failed, as classify decides for the Docker probe.
+func DockerFailure(err error) Kind {
+	return classify(Docker, err)
+}
+
 // classify maps one probe's outcome to a kind of tool. Only an exit 0 is
 // available; a failure whose stderr is not recognized is failed.
 func classify(tool Tool, err error) Kind {

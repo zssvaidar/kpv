@@ -180,6 +180,7 @@ type Server struct {
 	channel  *channel.Hub
 	http     *http.Server
 	logger   *slog.Logger
+	deploy   *deploy.Store
 }
 
 // New mints a session token, binds the loopback listener on an ephemeral port
@@ -236,6 +237,10 @@ func New(options Options) (*Server, error) {
 	// nothing, as it serves no deploy route.
 	if options.Deploy != nil {
 		options.Deploy.SetPublisher(deployPublisher{hub: hub})
+		// #35: the derivation tick runs for the server's lifetime over the
+		// locations the deploy service watches, and stops in Close and
+		// Shutdown below.
+		options.Deploy.Start()
 	}
 	server := &Server{
 		token:    token,
@@ -244,6 +249,7 @@ func New(options Options) (*Server, error) {
 		origins:  origins,
 		channel:  hub,
 		logger:   logger,
+		deploy:   options.Deploy,
 		http: &http.Server{
 			Handler: newHandler(g, apiRoutes()),
 			// net/http answers OPTIONS * itself, from its own
@@ -336,6 +342,9 @@ func (s *Server) Serve() error {
 // Shutdown stops the server gracefully: no new connections, and in-flight
 // requests get until ctx is done to finish.
 func (s *Server) Shutdown(ctx context.Context) error {
+	if s.deploy != nil {
+		s.deploy.Close()
+	}
 	// The channel first, and not as a courtesy: a hijacked connection is one
 	// net/http has forgotten about, so http.Shutdown neither closes a
 	// WebSocket nor waits for one. Without this a shut-down agent would keep
@@ -351,6 +360,9 @@ func (s *Server) Shutdown(ctx context.Context) error {
 // Close stops the server at once, dropping anything in flight. It is what a
 // test defers and what a failed startup path uses.
 func (s *Server) Close() error {
+	if s.deploy != nil {
+		s.deploy.Close()
+	}
 	// As in Shutdown: http.Close does not know about a hijacked connection,
 	// so the channel is closed here or not at all.
 	s.channel.Close()

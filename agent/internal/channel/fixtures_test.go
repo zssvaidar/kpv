@@ -29,6 +29,12 @@ const sharedFixtures = "../../../schema/fixtures/channel-messages.json"
 // URL.
 const schemaID = "https://github.com/zssvaidar/kpv/schema/channel.schema.json"
 
+type payloadCase struct {
+	Name string          `json:"name"`
+	Why  string          `json:"why"`
+	Body json.RawMessage `json:"body"`
+}
+
 type fixtureFile struct {
 	Valid []struct {
 		Name    string          `json:"name"`
@@ -40,6 +46,11 @@ type fixtureFile struct {
 		Why     string          `json:"why"`
 		Message json.RawMessage `json:"message"`
 	} `json:"invalid"`
+	StatusPayloads struct {
+		Valid             []payloadCase `json:"valid"`
+		Invalid           []payloadCase `json:"invalid"`
+		PairingViolations []payloadCase `json:"pairingViolations"`
+	} `json:"statusPayloads"`
 }
 
 func loadFixtures(t *testing.T) fixtureFile {
@@ -55,6 +66,12 @@ func loadFixtures(t *testing.T) fixtureFile {
 	if len(loaded.Valid) == 0 || len(loaded.Invalid) == 0 {
 		t.Fatalf("the fixtures have %d valid and %d invalid cases, want some of each", len(loaded.Valid), len(loaded.Invalid))
 	}
+	if len(loaded.StatusPayloads.Valid) == 0 || len(loaded.StatusPayloads.Invalid) == 0 {
+		t.Fatalf("the status payload fixtures have %d valid and %d invalid cases, want some of each", len(loaded.StatusPayloads.Valid), len(loaded.StatusPayloads.Invalid))
+	}
+	if len(loaded.StatusPayloads.PairingViolations) == 0 {
+		t.Fatal("there are no status payload pairing violations, so the pairings are not tested")
+	}
 	return loaded
 }
 
@@ -62,6 +79,11 @@ func loadFixtures(t *testing.T) fixtureFile {
 // agent ships, so it is what is tested; `pnpm run generate:check` is what
 // keeps it the same bytes as schema/channel.schema.json.
 func compiled(t *testing.T) *jsonschema.Schema {
+	t.Helper()
+	return compiledAt(t, "")
+}
+
+func compiledAt(t *testing.T, location string) *jsonschema.Schema {
 	t.Helper()
 	document, err := jsonschema.UnmarshalJSON(bytes.NewReader(channel.SchemaJSON()))
 	if err != nil {
@@ -71,9 +93,9 @@ func compiled(t *testing.T) *jsonschema.Schema {
 	if err := compiler.AddResource(schemaID, document); err != nil {
 		t.Fatalf("add the embedded envelope schema: %v", err)
 	}
-	schema, err := compiler.Compile(schemaID)
+	schema, err := compiler.Compile(schemaID + location)
 	if err != nil {
-		t.Fatalf("compile the embedded envelope schema: %v", err)
+		t.Fatalf("compile the embedded envelope schema at %q: %v", location, err)
 	}
 	return schema
 }
@@ -162,6 +184,128 @@ func TestTheGeneratedStructRefusesWhatItCan(t *testing.T) {
 		}
 		var message channel.ChannelMessage
 		err := json.Unmarshal(fixture.Message, &message)
+		if want && err == nil {
+			t.Errorf("the generated struct accepted %s (%s)", fixture.Name, fixture.Why)
+		}
+		if !want && err != nil {
+			t.Errorf("the generated struct refused %s, which this test says is the schema's job alone; update the list: %v", fixture.Name, err)
+		}
+	}
+}
+
+// statusPayloadPaired reports whether a payload keeps the pairings the schema
+// states in words: reason only with unknown, exitCode exactly when a container
+// exited (failed, and stopped by exit zero).
+func statusPayloadPaired(payload channel.StatusPayload) bool {
+	switch payload.State {
+	case channel.RuntimeStateFailed:
+		if payload.ExitCode == nil {
+			return false
+		}
+	case channel.RuntimeStateStopped:
+		if payload.ExitCode != nil && *payload.ExitCode != 0 {
+			return false
+		}
+	default:
+		if payload.ExitCode != nil {
+			return false
+		}
+	}
+	return payload.Reason == nil || payload.State == channel.RuntimeStateUnknown
+}
+
+// A valid status payload validates against the statusPayload definition and
+// the generated struct, survives a round trip through it, and keeps every
+// pairing the schema states in words.
+func TestValidStatusPayloadFixturesValidateRoundTripAndKeepTheirPairings(t *testing.T) {
+	t.Parallel()
+	schema := compiledAt(t, "#/$defs/statusPayload")
+	for _, fixture := range loadFixtures(t).StatusPayloads.Valid {
+		t.Run(fixture.Name, func(t *testing.T) {
+			t.Parallel()
+			if err := schema.Validate(decode(t, fixture.Body)); err != nil {
+				t.Fatalf("%s should be valid (%s): %v", fixture.Name, fixture.Why, err)
+			}
+			var payload channel.StatusPayload
+			if err := json.Unmarshal(fixture.Body, &payload); err != nil {
+				t.Fatalf("%s does not parse into the generated struct: %v", fixture.Name, err)
+			}
+			if !statusPayloadPaired(payload) {
+				t.Fatalf("%s breaks a pairing the schema states: %+v", fixture.Name, payload)
+			}
+			again, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatalf("%s does not marshal back: %v", fixture.Name, err)
+			}
+			if err := schema.Validate(decode(t, again)); err != nil {
+				t.Fatalf("%s is not valid after a round trip through the generated struct (%s): %v", fixture.Name, again, err)
+			}
+			var roundTripped channel.StatusPayload
+			if err := json.Unmarshal(again, &roundTripped); err != nil || !statusPayloadPaired(roundTripped) {
+				t.Fatalf("%s lost a pairing in a round trip: %+v (%v)", fixture.Name, roundTripped, err)
+			}
+		})
+	}
+}
+
+// An invalid status payload is refused by the statusPayload definition.
+func TestInvalidStatusPayloadFixturesAreRefusedByTheSchema(t *testing.T) {
+	t.Parallel()
+	schema := compiledAt(t, "#/$defs/statusPayload")
+	for _, fixture := range loadFixtures(t).StatusPayloads.Invalid {
+		t.Run(fixture.Name, func(t *testing.T) {
+			t.Parallel()
+			if err := schema.Validate(decode(t, fixture.Body)); err == nil {
+				t.Fatalf("%s should be invalid (%s), and the schema accepted it", fixture.Name, fixture.Why)
+			}
+		})
+	}
+}
+
+// A payload that passes the schema can still break a pairing that is stated
+// in words; these cases are what holds the predicate above to them.
+func TestStatusPayloadPairingViolationsPassTheSchemaAndBreakAPairing(t *testing.T) {
+	t.Parallel()
+	schema := compiledAt(t, "#/$defs/statusPayload")
+	for _, fixture := range loadFixtures(t).StatusPayloads.PairingViolations {
+		t.Run(fixture.Name, func(t *testing.T) {
+			t.Parallel()
+			if err := schema.Validate(decode(t, fixture.Body)); err != nil {
+				t.Fatalf("%s should pass the schema so the pairing check is what catches it: %v", fixture.Name, err)
+			}
+			var payload channel.StatusPayload
+			if err := json.Unmarshal(fixture.Body, &payload); err != nil {
+				t.Fatalf("%s does not parse into the generated struct: %v", fixture.Name, err)
+			}
+			if statusPayloadPaired(payload) {
+				t.Fatalf("%s keeps every pairing (%s)", fixture.Name, fixture.Why)
+			}
+		})
+	}
+}
+
+// The generated StatusPayload struct refuses what it can of the invalid
+// payload fixtures: a missing required field and a value outside a closed
+// enum. The schema decides the rest.
+func TestTheGeneratedStatusPayloadStructRefusesWhatItCan(t *testing.T) {
+	t.Parallel()
+	refused := map[string]bool{
+		"no state":                        true,
+		"no derivedAt":                    true,
+		"a state outside the six":         true,
+		"a reason outside the six":        true,
+		"exitCode that is not an integer": true,
+		"derivedAt that is not a string":  true,
+		"an extra field":                  false,
+	}
+	for _, fixture := range loadFixtures(t).StatusPayloads.Invalid {
+		want, known := refused[fixture.Name]
+		if !known {
+			t.Errorf("the fixture %s is not listed here, so nobody has said whether the generated struct refuses it", fixture.Name)
+			continue
+		}
+		var payload channel.StatusPayload
+		err := json.Unmarshal(fixture.Body, &payload)
 		if want && err == nil {
 			t.Errorf("the generated struct accepted %s (%s)", fixture.Name, fixture.Why)
 		}

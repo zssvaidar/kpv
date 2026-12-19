@@ -679,16 +679,26 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
       graphFixtures['every-block-type']?.id ?? 'orders',
     );
     deploy.setOnline(true);
-    agent
-      .next('GET', '/api/pipelines/deploy')
-      .answer(
-        json(
-          200,
-          running
-            ? { running: true, deployId: 'd1', step: 'up', tail: [] }
-            : { running: false, tail: [] },
-        ),
-      );
+    agent.next('GET', '/api/pipelines/deploy').answer(
+      json(
+        200,
+        running
+          ? {
+              running: true,
+              deployId: 'd1',
+              step: 'up',
+              tail: [],
+              state: 'unknown',
+              derivedAt: '2026-12-19T00:00:00Z',
+            }
+          : {
+              running: false,
+              tail: [],
+              state: 'neverDeployed',
+              derivedAt: '2026-12-19T00:00:00Z',
+            },
+      ),
+    );
     await agent.settle();
     const sources = createSourcesController(agent.client, location);
     return renderToStaticMarkup(

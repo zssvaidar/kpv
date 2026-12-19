@@ -13,13 +13,13 @@ export const pipelineIdSchema = z
 export const channelMessageKindSchema = z
   .enum(['subscribed', 'unsubscribed', 'error', 'log', 'status', 'deploy'])
   .describe(
-    "The kinds of message the channel carries. subscribed and unsubscribed acknowledge a client's own command, so a client knows when a subscription is in force rather than having to wait and hope. error reports that a command could not be honoured, and never quotes back what the client sent. log and status are the two streams the channel exists for; what goes in their payloads is #34 and #35. deploy carries one deploy run's progress (#32, slice 2): started, step, output and finished events for a single deployId, sequenced monotonically per deploy.",
+    "The kinds of message the channel carries. subscribed and unsubscribed acknowledge a client's own command, so a client knows when a subscription is in force rather than having to wait and hope. error reports that a command could not be honoured, and never quotes back what the client sent. log and status are the two streams the channel exists for; #34 defines the log payload and #35 defines the status payload (statusPayload below). deploy carries one deploy run's progress (#32, slice 2): started, step, output and finished events for a single deployId, sequenced monotonically per deploy.",
   );
 
 export const channelPayloadSchema = z
   .record(z.string(), z.any())
   .describe(
-    "A message body, as an open object. It is deliberately unconstrained here: the channel's job is delivery, and what a log, a status or a deploy message contains is defined by #34, #35 and #32 respectively. Nothing that authorizes a client ever appears in it: the session token reaches the agent on the handshake and the code that builds a payload cannot see it. A deploy payload is {event, deployId, seq, step?, status?, stream?, lines?, report?}: event is started, step, output or finished; seq is monotonic per deploy from 1; a step event carries step and its status (running, ok, failed or skipped); an output event carries step, stream (stdout or stderr) and redacted coalesced lines; a finished event carries the final DeployReport. The channel has no replay: a late subscriber reconciles through GET /api/pipelines/deploy instead.",
+    "A message body, as an open object. It is deliberately unconstrained here: the channel's job is delivery, and what a log, a status or a deploy message contains is defined by #34, #35 and #32 respectively. Nothing that authorizes a client ever appears in it: the session token reaches the agent on the handshake and the code that builds a payload cannot see it. A status payload is statusPayload below: {state, reason?, exitCode?, derivedAt}. A deploy payload is {event, deployId, seq, step?, status?, stream?, lines?, report?}: event is started, step, output or finished; seq is monotonic per deploy from 1; a step event carries step and its status (running, ok, failed or skipped); an output event carries step, stream (stdout or stderr) and redacted coalesced lines; a finished event carries the final DeployReport. The channel has no replay: a late subscriber reconciles through GET /api/pipelines/deploy instead.",
   );
 
 export const channelCommandNameSchema = z
@@ -31,6 +31,55 @@ export const channelCommandSchema = z
   .strict()
   .describe(
     'The one thing a client may send the agent on the channel: which pipeline it wants messages for. There is no command that reads, writes or starts anything, so the channel stays a push channel.',
+  );
+
+export const runtimeStateSchema = z
+  .enum([
+    'neverDeployed',
+    'stopped',
+    'running',
+    'restarting',
+    'failed',
+    'unknown',
+  ])
+  .describe(
+    "The derived runtime state of a pipeline (#35). running: a container for the project exists with State.Status running. restarting: a container exists with State.Status restarting (determinable, not unknown). failed: a container exists, exited with ExitCode != 0, or OOMKilled true regardless of the exit code. stopped: a container exited 0, or no container exists but the deploy service's record or the generated compose.yaml file shows it was deployed before (including after down). neverDeployed: no container, no deploy-service record and no generated compose.yaml on disk — distinct from stopped and never conflated with it. unknown: anything determinable only as not known — transitional container states (created, paused, removing, dead), Docker unreachable, or unparseable/absent derivation inputs. Never coerced to running or stopped.",
+  );
+
+export const statusReasonSchema = z
+  .enum([
+    'notInstalled',
+    'daemonUnreachable',
+    'permissionDenied',
+    'failed',
+    'timedOut',
+    'unsupported',
+  ])
+  .describe(
+    "Why a pipeline's runtime state is unknown because Docker could not be reached. The values mirror the kinds internal/prereq reports for Docker (its available and missing kinds excluded), and schema/deploy.schema.json's DeployStatusReason copies this enum with generation equality held by scripts/generate-schema.mjs.",
+  );
+
+export const statusPayloadSchema = z
+  .object({
+    state: runtimeStateSchema,
+    reason: statusReasonSchema.optional(),
+    exitCode: z
+      .number()
+      .int()
+      .describe(
+        "The exited container's exit code. Present exactly when a container exited (failed, and stopped by exit).",
+      )
+      .optional(),
+    derivedAt: z
+      .string()
+      .datetime({ offset: true })
+      .describe(
+        'When this derivation ran, as an RFC3339 timestamp. Freshness is stated, never implied.',
+      ),
+  })
+  .strict()
+  .describe(
+    'The payload of a channel status message (#35), the shape that keeps the UI current without polling. state is the derived RuntimeState. reason is present exactly when state is unknown because Docker could not be reached, and never otherwise. exitCode is present exactly when a container exited: failed, and stopped by exit; a stopped pipeline with no container carries no exitCode. derivedAt is the RFC3339 time of this derivation, so freshness is stated and never implied.',
   );
 
 export const channelMessageSchema = z

@@ -162,9 +162,16 @@ type Store struct {
 	environment *connectionenv.Mapping
 	logger      *slog.Logger
 
-	mu        sync.Mutex
-	publisher Publisher
-	states    map[catalog.Location]*runState
+	mu         sync.Mutex
+	publisher  Publisher
+	states     map[catalog.Location]*runState
+	records    map[catalog.Location]*locationRecord
+	published  map[string]RuntimeStatus
+	interval   time.Duration
+	started    bool
+	closed     bool
+	tickCancel context.CancelFunc
+	tickDone   chan struct{}
 }
 
 // SetPublisher wires where deploy events go (#32, slice 2). httpapi
@@ -202,7 +209,12 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
-	return &Store{catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn, projectName: projectName, environment: environment, logger: logger, states: map[catalog.Location]*runState{}}, nil
+	return &Store{
+		catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn,
+		projectName: projectName, environment: environment, logger: logger,
+		states: map[catalog.Location]*runState{}, records: map[catalog.Location]*locationRecord{},
+		published: map[string]RuntimeStatus{}, interval: statusInterval,
+	}, nil
 }
 
 // located is one opened pipeline ready to deploy: its document, the
@@ -301,6 +313,10 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	s.mu.Lock()
 	state.pipelineID = string(found.document.Pipeline.ID)
 	s.mu.Unlock()
+	// The deploy outcome puts this location on the derivation tick; the
+	// Service also watches it now so a status queried during the run is
+	// kept current afterwards.
+	s.watch(location, string(found.document.Pipeline.ID))
 
 	// Streaming starts once the run will produce a report: prerequisites
 	// and the location are settled (slice 1's order, unchanged), so the
@@ -382,6 +398,7 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	up := setStatus(StepUp, StatusOK)
 	up.Output = sess.stepOutput(StepUp)
 	if err != nil {
+		s.RecordOperation(location, OperationDeploy, false)
 		up.Status = StatusFailed
 		report.Problem = &Problem{Kind: ProblemUpFailed, ProcessKind: string(process.KindOf(err))}
 		s.logger.Debug("a deploy's up failed", "step", string(StepUp), "kind", string(process.KindOf(err)))
@@ -389,6 +406,7 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 		s.cleanup(found, setStatus, sess)
 		return finish()
 	}
+	s.RecordOperation(location, OperationDeploy, true)
 	sess.emitStep(StepUp, string(StatusOK))
 	sess.emitStep(StepCleanup, string(StatusSkipped))
 	s.logger.Debug("a pipeline was deployed", "step", string(StepUp))
@@ -410,11 +428,13 @@ func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *St
 	_, err := process.RunComposeStreaming(ctx, process.DockerComposeDown, found.project, found.document.Dir, sess.sinkFor(StepCleanup, found.plan))
 	cleanup.Output = sess.stepOutput(StepCleanup)
 	if err != nil {
+		s.RecordOperation(found.document.Location, OperationDown, false)
 		cleanup.Status = StatusFailed
 		s.logger.Debug("a deploy's cleanup down failed", "step", string(StepCleanup), "kind", string(process.KindOf(err)))
 		sess.emitStep(StepCleanup, string(StatusFailed))
 		return
 	}
+	s.RecordOperation(found.document.Location, OperationDown, true)
 	sess.emitStep(StepCleanup, string(StatusOK))
 }
 
