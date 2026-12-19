@@ -35,6 +35,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/replay"
 	"github.com/zssvaidar/kpv/agent/internal/sample"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -165,6 +166,10 @@ type Options struct {
 	// it. A nil Import serves none of those routes, and they answer the
 	// uniform rejection.
 	Import *importer.Store
+	// Replay is what the replay endpoint (#29) runs through, built over
+	// the same catalog. The caller owns it. A nil Replay serves no
+	// replay route, and it answers the uniform rejection.
+	Replay *replay.Store
 	// Sampler is what the sample endpoints (#26) run through, built over
 	// the same connection store. The caller owns it. A nil Sampler serves
 	// none of those routes, and they answer the uniform rejection.
@@ -229,7 +234,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay}
 	// Deploy progress publishes on this same hub (#32, slice 2): the
 	// instance serving channel subscriptions is the one a deploy emits
 	// on, wired here because the hub is built here. A nil Deploy wires

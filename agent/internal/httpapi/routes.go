@@ -85,6 +85,9 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(deployPattern, g.deployRoute())
 	mux.Handle(deployStatusPattern, g.deployStatusRoute())
 	mux.Handle(deployCancelPattern, g.deployCancelRoute())
+	// The replay endpoint (#29), for the same reason again; see
+	// replayPattern in replay.go.
+	mux.Handle(replayPattern, g.replayRoute())
 	// The import endpoints (#96), for the same reason again; see
 	// importsListPattern in importer.go.
 	mux.Handle(importsListPattern, g.importsListRoute())
