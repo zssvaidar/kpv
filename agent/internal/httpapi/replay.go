@@ -396,7 +396,26 @@ func replayResultOf(result *replay.Result) ReplayResult {
 			Output:  replayPayloadOf(message.Output),
 		}
 		for _, stage := range message.Stages {
-			converted.Stages = append(converted.Stages, replayStageOf(stage))
+			entry := ReplayStage{
+				StepID:   stage.StepID,
+				StepType: ReplayStepType(stage.StepType),
+				Status:   ReplayStageStatus(stage.Status),
+				Input:    replayPayloadOf(stage.Input),
+				Output:   replayPayloadOf(stage.Output),
+			}
+			if stage.ErrorKind != "" {
+				kind := ReplayStageFailure(stage.ErrorKind)
+				entry.ErrorKind = &kind
+			}
+			if stage.NotRunReason != "" {
+				reason := ReplayNotRunReason(stage.NotRunReason)
+				entry.NotRunReason = &reason
+			}
+			if stage.ValidationAction != "" {
+				action := ReplayValidationAction(stage.ValidationAction)
+				entry.ValidationAction = &action
+			}
+			converted.Stages = append(converted.Stages, entry)
 		}
 		out.Messages = append(out.Messages, converted)
 	}
@@ -408,29 +427,6 @@ func replayResultOf(result *replay.Result) ReplayResult {
 		})
 	}
 	return out
-}
-
-func replayStageOf(stage replay.Stage) ReplayStage {
-	converted := ReplayStage{
-		StepID:   stage.StepID,
-		StepType: ReplayStepType(stage.StepType),
-		Status:   ReplayStageStatus(stage.Status),
-		Input:    replayPayloadOf(stage.Input),
-		Output:   replayPayloadOf(stage.Output),
-	}
-	if stage.ErrorKind != "" {
-		kind := ReplayStageFailure(stage.ErrorKind)
-		converted.ErrorKind = &kind
-	}
-	if stage.NotRunReason != "" {
-		reason := ReplayNotRunReason(stage.NotRunReason)
-		converted.NotRunReason = &reason
-	}
-	if stage.ValidationAction != "" {
-		action := ReplayValidationAction(stage.ValidationAction)
-		converted.ValidationAction = &action
-	}
-	return converted
 }
 
 // replayPayloadOf spells one captured payload. A json payload whose
