@@ -17,6 +17,7 @@ import (
 	codegenimage "github.com/zssvaidar/kpv/agent/internal/codegen/image"
 	codegenpython "github.com/zssvaidar/kpv/agent/internal/codegen/python"
 	codegentypescript "github.com/zssvaidar/kpv/agent/internal/codegen/typescript"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
@@ -159,10 +160,25 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
+	// Conflict detection (#44, slice 1) runs through the same catalog with
+	// one parser per pipeline language — Python's sidecar (#38),
+	// TypeScript's (#39) and Go's in-process parser (#40) — so the reparse
+	// at each trigger goes through the same harness the import does. It
+	// keeps its snapshots in memory for this process only and writes
+	// nothing, so there is no store of its own to open.
+	conflictStore, err := conflicts.New(pipelines, []conflicts.LanguageParser{
+		{Language: pipeline.LanguagePython, Parser: pythonparser.New(parser.Options{})},
+		{Language: pipeline.LanguageTypescript, Parser: tsparser.New(parser.Options{})},
+		{Language: pipeline.LanguageGo, Parser: goparser.New(parser.Options{})},
+	}, logger)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
 	// Sample (#26, slice 1) runs through the same connection store, reading
 	// the stored credentials in-process so no HTTP handler ever holds them.
 	sampler := sample.New(store, logger, sample.Options{})
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler, Replay: replayer})
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler, Replay: replayer, Conflicts: conflictStore})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

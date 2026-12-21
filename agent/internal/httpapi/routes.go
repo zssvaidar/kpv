@@ -93,6 +93,10 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(importsListPattern, g.importsListRoute())
 	mux.Handle(importsDetectPattern, g.importsDetectRoute())
 	mux.Handle(importsPattern, g.importsRoute())
+	// The conflict endpoints (#44), for the same reason again; see
+	// conflictsQueryPattern in conflicts.go.
+	mux.Handle(conflictsQueryPattern, g.conflictsQueryRoute())
+	mux.Handle(conflictsResolvePattern, g.conflictsResolveRoute())
 	// The connection endpoints (#24), for the same reason again; see
 	// connectionsListPattern in connections.go.
 	mux.Handle(connectionsListPattern, g.connectionsListRoute())

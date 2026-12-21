@@ -1,0 +1,927 @@
+// Package conflicts detects where a pipeline's graph state and its source
+// disagree (#44, slice 1): it keeps, per opened pipeline location, the
+// snapshot each representation was derived from, reparses and remaps the
+// affected files at the agent's trigger points, compares stage by stage, and
+// answers a structured report with both versions for everything it may not
+// synchronize on its own.
+//
+// Detection is never live. There is no file watcher and none is added, so an
+// external edit is observed at the next trigger and not before. The triggers
+// are the three the agent has:
+//
+//  1. a (re)open derivation, which Derive runs: the first one for a file
+//     establishes its snapshot and finds nothing by definition, and a later
+//     one reparses and compares;
+//  2. a staged graph edit, which Check runs after the write-back stages it
+//     (#97, not landed; see the seam on Resolve);
+//  3. the apply pre-check, which Check runs before internal/workcopy's Apply
+//     (the gate itself is in internal/httpapi, so no workcopy -> conflicts
+//     import exists and workcopy is unchanged).
+//
+// Snapshots are session state, kept in memory in this process and nowhere
+// else, exactly as #96's imported model is kept nowhere between sessions:
+// Forget drops a pipeline's, an agent restart drops all of them, and the next
+// derivation rebuilds what it is asked for.
+//
+// Synchronization is limited to what maps reliably. Reliability is read from
+// internal/mapping's outcome and never judged again here: a stage is reliable
+// when the mapping made it the typed block of its type, and unreliable when it
+// became an opaque unsupportedCode block (an invalid configuration, a region
+// no parser recognized, or a gap holding code). A reliable stage that matched
+// and whose source changed is auto-updated; everything else — either side
+// unreliable, no match for a block id, or a graph version the user chose to
+// keep whose source has changed again — is a conflict carrying both versions.
+//
+// Nothing here writes to the project. It reads source files through the
+// catalog's guarded reads only, and no path in it rewrites or deletes an
+// opaque block's source text; no file bytes ride the report either, because an
+// unreliable stage's version is the SHA-256 of its block text and not the text
+// (opaqueVersion).
+package conflicts
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/mapping"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
+	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+)
+
+// LanguageParser is one wired parser for one pipeline language, paired
+// explicitly as internal/importer pairs its parsers, so this package imports
+// no parser package and internal/httpapi imports none either.
+type LanguageParser struct {
+	Language pipeline.Language
+	Parser   *parser.Parser
+}
+
+// Outcome is what the compare made of one stage.
+type Outcome string
+
+// The outcomes, schema/conflicts.schema.json's conflictOutcome.
+const (
+	// AutoUpdated is a reliable matched stage whose source changed: the
+	// graph block took the source configuration and the snapshot advanced.
+	AutoUpdated Outcome = "autoUpdated"
+	// Conflict is a stage that may not be synchronized on a guess; both
+	// versions are kept and the apply is blocked until it is resolved.
+	Conflict Outcome = "conflict"
+	// Warning blocks nothing; today it is only an edit next to an opaque
+	// block.
+	Warning Outcome = "warning"
+	// ParseFailed is pipeline-level: the file no longer parses, or is gone.
+	ParseFailed Outcome = "parseFailed"
+)
+
+// Reason is why a finding is what it is.
+type Reason string
+
+// The reasons, schema/conflicts.schema.json's conflictReason.
+const (
+	ReasonUpdated          Reason = "updated"
+	ReasonUnreliableSource Reason = "unreliableSource"
+	ReasonUnreliableGraph  Reason = "unreliableGraph"
+	ReasonUnmatched        Reason = "unmatched"
+	ReasonKeptGraph        Reason = "keptGraph"
+	ReasonOpaqueAdjacent   Reason = "opaqueAdjacent"
+	ReasonParseFailed      Reason = "parseFailed"
+	ReasonMissing          Reason = "missing"
+)
+
+// Messages is the one sentence each reason answers with. They name no path
+// and no file bytes, as every other failure table in the agent does.
+var Messages = map[Reason]string{
+	ReasonUpdated:          "The source changed and this stage maps reliably on both sides, so the graph block took the source configuration.",
+	ReasonUnreliableSource: "This stage is not readable as a typed block in the source as it now reads, so it is not synchronized and both versions are kept.",
+	ReasonUnreliableGraph:  "The version the graph holds for this stage is not a typed block, so it is not synchronized and both versions are kept.",
+	ReasonUnmatched:        "No stage of this block id is on the other side, so a match would be a guess; both sides are kept as they are.",
+	ReasonKeptGraph:        "This is the version you chose to keep, and the source has changed again since, so it was not overwritten.",
+	ReasonOpaqueAdjacent:   "This change is next to a block the tool cannot read, so it may affect that block.",
+	ReasonParseFailed:      "This file no longer parses, so the graph keeps its last good state and nothing was compared.",
+	ReasonMissing:          "This file is no longer there, so the graph keeps its last good state and nothing was compared.",
+}
+
+// Reliability is whether the mapping made the stage a typed block.
+type Reliability string
+
+// The two reliabilities, schema/conflicts.schema.json's conflictReliability.
+const (
+	Reliable   Reliability = "reliable"
+	Unreliable Reliability = "unreliable"
+)
+
+// FileState is what the last trigger found a tracked file to be.
+type FileState string
+
+// The file states, schema/conflicts.schema.json's conflictFileState.
+const (
+	Parsed       FileState = "parsed"
+	ParseFailure FileState = "parseFailed"
+	Missing      FileState = "missing"
+)
+
+// Choice is one resolution's choice.
+type Choice string
+
+// The two choices, schema/conflicts.schema.json's conflictChoice. There is no
+// field-level merge: two edits to the same stage are never merged here.
+const (
+	KeepGraph  Choice = "keepGraph"
+	KeepSource Choice = "keepSource"
+)
+
+// Resolution is one stage resolved: the file it is in, its block id and the
+// choice.
+type Resolution struct {
+	Path    string
+	BlockID string
+	Choice  Choice
+}
+
+// Finding is one thing the compare found. Graph is set exactly when the graph
+// side holds a version of the stage and Source exactly when the source as it
+// now reads does, so an inserted or a deleted stage carries one of them, and
+// a pipeline-level finding or an adjacency warning carries neither. Both are
+// plain stage-configuration objects, the block's own properties without type
+// and id, which BlockID already says.
+type Finding struct {
+	Outcome     Outcome
+	Reason      Reason
+	Reliability Reliability
+	Message     string
+	// BlockID is set for every finding about one stage, and empty for a
+	// pipeline-level one.
+	BlockID string
+	// OpaqueBlockID is the neighbouring opaque block, set exactly with
+	// ReasonOpaqueAdjacent.
+	OpaqueBlockID string
+	Graph         map[string]any
+	HasGraph      bool
+	Source        map[string]any
+	HasSource     bool
+}
+
+// File is one tracked source file in a report.
+type File struct {
+	Path  string
+	State FileState
+	// SHA256 is the hash of the exact bytes the last trigger read, set
+	// unless the file was gone.
+	SHA256 string
+	// Findings are in source order with the pipeline-level ones first.
+	Findings []Finding
+	// Messages are the parser's warnings for a file that no longer parses.
+	Messages []string
+}
+
+// Report is what the last detection made of one pipeline.
+type Report struct {
+	catalog.Location
+	// Files are sorted by path in byte order; empty for a pipeline nothing
+	// has been derived for in this session.
+	Files []File
+	// Blocked is true exactly when a file is not parsed or a finding is a
+	// conflict or a parse failure, which is what stops the apply. The block
+	// is pipeline-scoped because an apply is atomic per working copy.
+	Blocked bool
+}
+
+// stage is one stage of one file in the snapshot: the mapping's block id, the
+// range it was last seen at, the version each side holds and whether each is
+// reliable. standing marks a graph version the user chose to keep, and
+// settled the source version at that resolution, which is what keeps the same
+// divergence from reporting again.
+type stage struct {
+	blockID        string
+	start, end     int
+	graph          map[string]any
+	hasGraph       bool
+	graphReliable  bool
+	source         map[string]any
+	hasSource      bool
+	sourceReliable bool
+	standing       bool
+	settled        map[string]any
+	hasSettled     bool
+}
+
+// snapshot is one tracked source file's session state: the hash of the bytes
+// it was last derived from, what the parser made of them, the stages in
+// source order and the findings the last trigger left standing.
+type snapshot struct {
+	path     string
+	sha256   string
+	state    FileState
+	messages []string
+	stages   []*stage
+	findings []Finding
+}
+
+// Store keeps the snapshots of every pipeline opened in this agent session.
+// It is safe for concurrent use; every method holds the one mutex for the
+// whole of its work, so two triggers on one pipeline are serialized and
+// neither reads a half-updated snapshot.
+type Store struct {
+	catalog *catalog.Catalog
+	parsers map[pipeline.Language]*parser.Parser
+	logger  *slog.Logger
+
+	mutex    sync.Mutex
+	sessions map[string]map[string]*snapshot
+}
+
+// New returns the store over the catalog source files are read through and
+// the language-parser pairs reparsing runs. Nil or duplicated wiring is a
+// startup failure (kind invalid), as importer.New refuses its wiring. A
+// language with no pair answers unavailable when a derivation names it. A nil
+// logger discards everything.
+func New(pipelines *catalog.Catalog, languages []LanguageParser, logger *slog.Logger) (*Store, error) {
+	if pipelines == nil || len(languages) == 0 {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	parsers := make(map[pipeline.Language]*parser.Parser, len(languages))
+	for _, pair := range languages {
+		if pair.Language == "" || pair.Parser == nil {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		if _, duplicate := parsers[pair.Language]; duplicate {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		parsers[pair.Language] = pair.Parser
+	}
+	if logger == nil {
+		logger = slog.New(slog.DiscardHandler)
+	}
+	return &Store{catalog: pipelines, parsers: parsers, sessions: map[string]map[string]*snapshot{}, logger: logger}, nil
+}
+
+// key identifies one pipeline's session state. The location's root and
+// directory are the identity everywhere in the agent, never the pipeline id,
+// and a NUL cannot be in either, so it separates them unambiguously.
+func key(location catalog.Location) string {
+	return location.Root + "\x00" + location.Directory
+}
+
+// Derive runs the (re)open derivation trigger for one source file of the
+// pipeline at location: it reads the file through the catalog, parses it with
+// the pipeline's language's parser and maps the result. The first derivation
+// of a path establishes its snapshot and finds nothing, by definition; a later
+// one compares stage by stage against the snapshot, auto-updates what maps
+// reliably on both sides and reports everything else.
+//
+// It answers the pipeline's whole report, so a caller sees the other tracked
+// files' standing findings beside this one's. Nothing is written.
+func (s *Store) Derive(ctx context.Context, location catalog.Location, path string) (*Report, error) {
+	if kind := catalog.CheckStagedPath(path); kind != "" {
+		return nil, &Error{Kind: ErrorKind(kind)}
+	}
+	if catalog.IsPipelineFile(path) {
+		return nil, &Error{Kind: KindReserved}
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	language, fault := s.languageOf(location)
+	if fault != nil {
+		return nil, fault
+	}
+	files := s.sessions[key(location)]
+	_, tracked := files[path]
+	if fault := s.visit(ctx, location, language, path, tracked); fault != nil {
+		return nil, fault
+	}
+	return s.reportLocked(location), nil
+}
+
+// Check runs the staged-edit and apply-gate triggers: every file already
+// tracked for the pipeline is reparsed, remapped and compared again. A
+// pipeline nothing has been derived for is checked without reading anything,
+// and answers an empty report — which is not a claim that there is no
+// divergence, only that nothing was derived here to compare with.
+func (s *Store) Check(ctx context.Context, location catalog.Location) (*Report, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	files := s.sessions[key(location)]
+	if len(files) == 0 {
+		return s.reportLocked(location), nil
+	}
+	language, fault := s.languageOf(location)
+	if fault != nil {
+		return nil, fault
+	}
+	for _, path := range sortedPaths(files) {
+		if fault := s.visit(ctx, location, language, path, true); fault != nil {
+			return nil, fault
+		}
+	}
+	return s.reportLocked(location), nil
+}
+
+// Report answers the pipeline's standing report, from the last trigger, with
+// nothing reparsed and nothing read.
+func (s *Store) Report(location catalog.Location) *Report {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.reportLocked(location)
+}
+
+// Forget drops a pipeline's session state, which is what closing a pipeline
+// does; the next derivation rebuilds it from disk. An agent restart drops
+// every pipeline's the same way, because nothing here is persisted.
+func (s *Store) Forget(location catalog.Location) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	delete(s.sessions, key(location))
+}
+
+// Resolve records one choice per stage and answers the report as it then
+// stands. Every resolution has to name a stage the standing report holds a
+// conflict for, or the whole request is KindInvalid and none of them is
+// recorded: a resolve either applies all of them or applies none.
+//
+//   - keepGraph keeps the graph version. The stage's snapshot advances to the
+//     source as it now reads, with the graph version recorded as the standing
+//     version and the source version it was resolved against settled, so the
+//     same divergence does not report again and a later change to that stage
+//     in the source is a fresh conflict.
+//   - keepSource gives the graph block the source configuration, so the next
+//     compare finds the two sides equal.
+//
+// The seam against #97 and #43: a resolution's effect on a *staged* change is
+// #97's write-back path, which has not landed. Until it does, keepGraph
+// records the snapshot standing version only, and keepSource has no staged
+// change to drop — nothing in slice 1 stages, which internal/workcopy's own
+// source test holds for internal/httpapi. Whether dropping one stage's staged
+// text needs a new workcopy operation or reuses Stage with the source text is
+// #97's to settle; nothing here guesses at it, and nothing here writes.
+func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*Report, error) {
+	if len(resolutions) == 0 {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	files := s.sessions[key(location)]
+	type target struct {
+		file  *snapshot
+		stage *stage
+	}
+	targets := make([]target, 0, len(resolutions))
+	seen := map[string]bool{}
+	for _, resolution := range resolutions {
+		if resolution.Choice != KeepGraph && resolution.Choice != KeepSource {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		at := resolution.Path + "\x00" + resolution.BlockID
+		if seen[at] {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		seen[at] = true
+		file := files[resolution.Path]
+		if file == nil || !hasConflictFor(file, resolution.BlockID) {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		found := stageOf(file, resolution.BlockID)
+		if found == nil {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		targets = append(targets, target{file: file, stage: found})
+	}
+	for index, resolution := range resolutions {
+		apply(targets[index].file, targets[index].stage, resolution.Choice)
+	}
+	s.logger.Debug("conflicts were resolved", "stages", len(resolutions))
+	return s.reportLocked(location), nil
+}
+
+// apply records one choice on one stage and clears the finding it resolved.
+func apply(file *snapshot, found *stage, choice Choice) {
+	switch choice {
+	case KeepGraph:
+		found.standing = true
+		found.settled, found.hasSettled = copyOf(found.source), found.hasSource
+	case KeepSource:
+		found.graph, found.hasGraph = copyOf(found.source), found.hasSource
+		found.graphReliable = found.sourceReliable
+		found.standing, found.settled, found.hasSettled = false, nil, false
+		if !found.hasSource {
+			// The stage is gone from the source and the source wins, so the
+			// graph drops it rather than keeping a block nothing maps to.
+			remaining := make([]*stage, 0, len(file.stages))
+			for _, other := range file.stages {
+				if other != found {
+					remaining = append(remaining, other)
+				}
+			}
+			file.stages = remaining
+		}
+	}
+	kept := make([]Finding, 0, len(file.findings))
+	for _, finding := range file.findings {
+		if finding.Outcome == Conflict && finding.BlockID == found.blockID {
+			continue
+		}
+		kept = append(kept, finding)
+	}
+	file.findings = kept
+}
+
+func hasConflictFor(file *snapshot, blockID string) bool {
+	for _, finding := range file.findings {
+		if finding.Outcome == Conflict && finding.BlockID == blockID {
+			return true
+		}
+	}
+	return false
+}
+
+func stageOf(file *snapshot, blockID string) *stage {
+	for _, found := range file.stages {
+		if found.blockID == blockID {
+			return found
+		}
+	}
+	return nil
+}
+
+// languageOf is the pipeline's declared language, which selects the parser
+// reparsing runs. It opens the pipeline through the catalog, so a pipeline
+// that is not listed, or whose root is not authorized or available, answers
+// as every other guarded read does; a pipeline.yaml that does not parse or
+// does not validate is KindIO here, because this package has no words for a
+// document problem and does not describe one.
+func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error) {
+	document, err := s.catalog.Open(location)
+	if err != nil {
+		fault := fromCatalog(err)
+		s.logger.Debug("a pipeline was not opened for a conflict check", "kind", string(fault.Kind))
+		return "", fault
+	}
+	if document.Pipeline == nil {
+		return "", &Error{Kind: KindIO}
+	}
+	language := document.Pipeline.Language
+	if _, wired := s.parsers[language]; !wired {
+		s.logger.Debug("no parser is wired for a pipeline's language", "kind", string(KindUnavailable))
+		return "", &Error{Kind: KindUnavailable}
+	}
+	return language, nil
+}
+
+// visit reads, parses, maps and compares one file. tracked says whether a
+// snapshot for it already exists: a file that is gone is KindNotFound for a
+// first derivation, which derived nothing, and the missing state for one that
+// was tracked, whose last good state stands.
+func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked bool) *Error {
+	file, err := s.catalog.ReadSource(location, path)
+	if err != nil {
+		fault := fromCatalog(err)
+		if fault.Kind == KindNotFound && tracked {
+			s.markMissing(location, path)
+			return nil
+		}
+		s.logger.Debug("a source file was not read for a conflict check", "kind", string(fault.Kind))
+		return fault
+	}
+	source := []byte(file.Text)
+	result, parseErr := s.parsers[language].Parse(ctx, source)
+	if parseErr != nil {
+		s.markParseFailed(location, path, file.SHA256, []string{parserSentence(parseErr)})
+		return nil
+	}
+	mapped, mapErr := mapping.Map(result, source, language)
+	if mapErr != nil {
+		s.logger.Debug("a reparse could not be mapped", "kind", string(KindIO))
+		return &Error{Kind: KindIO}
+	}
+	if result.Status == parser.ParserStatusUnparseable {
+		s.markParseFailed(location, path, file.SHA256, warningsOf(mapped))
+		return nil
+	}
+	s.compare(location, path, file.SHA256, blocksOf(mapped, source), source)
+	return nil
+}
+
+// parserSentence is the one sentence a harness refusal rides into the report
+// as. It names the refusal's kind and nothing else: no path, no stderr and no
+// file bytes.
+func parserSentence(err error) string {
+	return fmt.Sprintf("The parser did not run clean (%s), so nothing was compared.", parser.KindOf(err))
+}
+
+// warningsOf is a mapped pipeline's warning messages, in order. A warning's
+// range and block id are not carried: the message is what is shown.
+func warningsOf(mapped *pipeline.MappedPipeline) []string {
+	out := make([]string, 0, len(mapped.Warnings))
+	for _, warning := range mapped.Warnings {
+		out = append(out, warning.Message)
+	}
+	return out
+}
+
+// block is one mapped block as the compare reads it: its id, its range, and
+// the version that rides the report.
+type block struct {
+	blockID    string
+	start, end int
+	reliable   bool
+	version    map[string]any
+}
+
+// blocksOf is the mapped pipeline's blocks in source order, each with the
+// version of it that may ride a report: a reliable block's own properties
+// without type and id (the blockId says both), and an unreliable one's
+// opaqueVersion, which holds the hash of its text and never the text.
+func blocksOf(mapped *pipeline.MappedPipeline, source []byte) []block {
+	out := make([]block, 0, len(mapped.Blocks))
+	for _, mappedBlock := range mapped.Blocks {
+		object := objectOf(mappedBlock.Block)
+		id, _ := object["id"].(string)
+		reliable := object["type"] != mapping.UnsupportedCode
+		entry := block{blockID: id, start: mappedBlock.Range.Start, end: mappedBlock.Range.End, reliable: reliable}
+		if reliable {
+			delete(object, "id")
+			delete(object, "type")
+			entry.version = object
+		} else {
+			entry.version = opaqueVersion(source[mappedBlock.Range.Start:mappedBlock.Range.End], object)
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// opaqueVersion is what an opaque block's side of a finding carries: the
+// SHA-256 of its exact source text, so a change to it is seen, and the reason
+// the mapping or the parser gave when there was one. The text itself never
+// rides the report, and nothing here rewrites or deletes it.
+func opaqueVersion(text []byte, object map[string]any) map[string]any {
+	sum := sha256.Sum256(text)
+	version := map[string]any{"sha256": hex.EncodeToString(sum[:])}
+	if reason, ok := object["reason"].(string); ok && reason != "" {
+		version["reason"] = reason
+	}
+	return version
+}
+
+// objectOf is a mapped block as a plain object, with its numbers kept by
+// value: the mapping hands a map for a typed block and a struct for an opaque
+// one, and json.Number keeps a parser's literal rather than turning 3 into 3.0.
+func objectOf(value pipeline.GraphBlock) map[string]any {
+	encoded, err := json.Marshal(value)
+	if err != nil {
+		return map[string]any{}
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(encoded)))
+	decoder.UseNumber()
+	var object map[string]any
+	if err := decoder.Decode(&object); err != nil || object == nil {
+		return map[string]any{}
+	}
+	return object
+}
+
+// markMissing records that a tracked file is gone: its last good stages
+// stand, the graph is not emptied, and the pipeline's apply is blocked.
+func (s *Store) markMissing(location catalog.Location, path string) {
+	file := s.snapshotFor(location, path)
+	file.state, file.sha256, file.messages = Missing, "", nil
+	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonMissing, Reliability: Unreliable, Message: Messages[ReasonMissing]}}
+	s.logger.Debug("a tracked source file is gone", "state", string(Missing))
+}
+
+// markParseFailed records a file that no longer parses: the last good stages
+// are kept and still drawn, the parser's own warnings are carried as the
+// messages, and stage, save and apply are blocked for the pipeline until a
+// clean reparse. No stage compare is attempted, so nothing is auto-updated
+// from a failed parse and the graph is never emptied.
+func (s *Store) markParseFailed(location catalog.Location, path, sha string, messages []string) {
+	file := s.snapshotFor(location, path)
+	file.state, file.sha256 = ParseFailure, sha
+	file.messages = append([]string{}, messages...)
+	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonParseFailed, Reliability: Unreliable, Message: Messages[ReasonParseFailed]}}
+	s.logger.Debug("a tracked source file no longer parses", "state", string(ParseFailure), "warnings", len(messages))
+}
+
+// snapshotFor is the snapshot of one file, created empty when the pipeline or
+// the file is not tracked yet. The caller holds the mutex.
+func (s *Store) snapshotFor(location catalog.Location, path string) *snapshot {
+	at := key(location)
+	files := s.sessions[at]
+	if files == nil {
+		files = map[string]*snapshot{}
+		s.sessions[at] = files
+	}
+	file := files[path]
+	if file == nil {
+		file = &snapshot{path: path, stages: []*stage{}, findings: []Finding{}}
+		files[path] = file
+	}
+	return file
+}
+
+// compare is the stage-by-stage compare of one file's reparse against its
+// snapshot. Stages are matched by the mapping's block id, which is the block's
+// type and its ordinal in source order, so an insertion or a deletion that
+// shifts the ordinals leaves ids without a match and fails closed into a
+// conflict rather than a guessed match. Configurations are compared as mapped
+// structures, numbers by value.
+//
+// A file nothing was tracked for is established rather than compared: its
+// stages become the snapshot with both sides holding the source version, and
+// there are no findings, by definition.
+func (s *Store) compare(location catalog.Location, path, sha string, blocks []block, source []byte) {
+	file := s.snapshotFor(location, path)
+	established := file.state == ""
+	file.state, file.sha256, file.messages = Parsed, sha, nil
+	if established {
+		file.stages = make([]*stage, 0, len(blocks))
+		for _, entry := range blocks {
+			file.stages = append(file.stages, &stage{
+				blockID: entry.blockID, start: entry.start, end: entry.end,
+				graph: copyOf(entry.version), hasGraph: true, graphReliable: entry.reliable,
+				source: copyOf(entry.version), hasSource: true, sourceReliable: entry.reliable,
+			})
+		}
+		file.findings = []Finding{}
+		s.logger.Debug("a source file's conflict snapshot was established", "stages", len(file.stages))
+		return
+	}
+
+	byID := make(map[string]block, len(blocks))
+	order := make(map[string]int, len(blocks))
+	for index, entry := range blocks {
+		byID[entry.blockID] = entry
+		order[entry.blockID] = index
+	}
+	// Whether the block ids themselves moved. An insertion or a deletion
+	// renumbers the ordinals a block id is made of, so the same id can name
+	// a different stage after it; matching by id would then be a guessed
+	// match, and auto-updating on it would overwrite one stage from another.
+	// So when the set of ids is not the one the snapshot holds, nothing is
+	// auto-updated in this file: every stage that differs fails closed into
+	// a conflict carrying both versions, and the user chooses.
+	shifted := !sameIDs(file.stages, blocks)
+
+	matched := map[string]bool{}
+	findings := []Finding{}
+	for _, found := range file.stages {
+		entry, present := byID[found.blockID]
+		if !present {
+			found.source, found.hasSource, found.sourceReliable = nil, false, false
+			if settledOn(found, nil, false) {
+				continue
+			}
+			findings = append(findings, findingFor(found, ReasonUnmatched))
+			continue
+		}
+		matched[found.blockID] = true
+		found.start, found.end = entry.start, entry.end
+		found.source, found.hasSource, found.sourceReliable = copyOf(entry.version), true, entry.reliable
+		switch {
+		case settledOn(found, entry.version, true):
+		case found.hasGraph && found.graphReliable == entry.reliable && sameValue(found.graph, entry.version):
+		case !found.graphReliable || !entry.reliable:
+			reason := ReasonUnreliableGraph
+			if !entry.reliable {
+				reason = ReasonUnreliableSource
+			}
+			findings = append(findings, findingFor(found, reason))
+		case found.standing:
+			findings = append(findings, findingFor(found, ReasonKeptGraph))
+		case shifted:
+			findings = append(findings, findingFor(found, ReasonUnmatched))
+		default:
+			found.graph, found.hasGraph, found.graphReliable = copyOf(entry.version), true, entry.reliable
+			findings = append(findings, findingFor(found, ReasonUpdated))
+		}
+	}
+	for _, entry := range blocks {
+		if matched[entry.blockID] {
+			continue
+		}
+		added := &stage{
+			blockID: entry.blockID, start: entry.start, end: entry.end,
+			source: copyOf(entry.version), hasSource: true, sourceReliable: entry.reliable,
+		}
+		file.stages = append(file.stages, added)
+		findings = append(findings, findingFor(added, ReasonUnmatched))
+	}
+	sort.SliceStable(file.stages, func(i, j int) bool { return file.stages[i].start < file.stages[j].start })
+	file.findings = withAdjacency(findings, blocks, order, source)
+	s.logger.Debug("a source file was compared", "findings", len(file.findings))
+}
+
+// sameIDs reports whether the reparse holds exactly the block ids the
+// snapshot does. The snapshot's stages are the ids the graph knows of,
+// including one the source has already dropped, which is itself a shift.
+func sameIDs(stages []*stage, blocks []block) bool {
+	if len(stages) != len(blocks) {
+		return false
+	}
+	present := make(map[string]bool, len(blocks))
+	for _, entry := range blocks {
+		present[entry.blockID] = true
+	}
+	for _, found := range stages {
+		if !present[found.blockID] {
+			return false
+		}
+	}
+	return true
+}
+
+// settledOn reports whether a standing graph version was resolved against
+// exactly this source version, in which case the divergence the user settled
+// is not reported again. A later change to the stage in the source does not
+// match the settled version, so it is a fresh conflict.
+func settledOn(found *stage, version map[string]any, present bool) bool {
+	return found.standing && found.hasSettled == present && sameValue(found.settled, version)
+}
+
+// findingFor is the finding for one stage and reason: the outcome the reason
+// belongs to, the reliability of the two sides together, and both versions as
+// each side holds them.
+func findingFor(found *stage, reason Reason) Finding {
+	outcome := Conflict
+	if reason == ReasonUpdated {
+		outcome = AutoUpdated
+	}
+	reliability := Reliable
+	if (found.hasGraph && !found.graphReliable) || (found.hasSource && !found.sourceReliable) {
+		reliability = Unreliable
+	}
+	return Finding{
+		Outcome: outcome, Reason: reason, Reliability: reliability, Message: Messages[reason],
+		BlockID: found.blockID,
+		Graph:   copyOf(found.graph), HasGraph: found.hasGraph,
+		Source: copyOf(found.source), HasSource: found.hasSource,
+	}
+}
+
+// withAdjacency adds the opaque-adjacency warning: a changed stage whose
+// range abuts an opaque block's, with only whitespace between them, may
+// affect code the tool cannot read, so it is warned about — never blocked and
+// never silent. Adjacency is the mapping's ranges (#42, #96 slice A): the two
+// blocks are neighbours in source order and every rune between them is
+// whitespace. Nothing on this path rewrites or deletes the opaque block's
+// text.
+func withAdjacency(findings []Finding, blocks []block, order map[string]int, source []byte) []Finding {
+	out := make([]Finding, 0, len(findings)*2)
+	for _, finding := range findings {
+		out = append(out, finding)
+		if finding.Reliability != Reliable || finding.BlockID == "" {
+			continue
+		}
+		index, known := order[finding.BlockID]
+		if !known {
+			continue
+		}
+		for _, neighbour := range []int{index - 1, index + 1} {
+			if neighbour < 0 || neighbour >= len(blocks) || blocks[neighbour].reliable {
+				continue
+			}
+			if !whitespaceBetween(source, blocks[index], blocks[neighbour]) {
+				continue
+			}
+			out = append(out, Finding{
+				Outcome: Warning, Reason: ReasonOpaqueAdjacent, Reliability: Unreliable,
+				Message: Messages[ReasonOpaqueAdjacent], BlockID: finding.BlockID,
+				OpaqueBlockID: blocks[neighbour].blockID,
+			})
+		}
+	}
+	return out
+}
+
+// whitespaceBetween reports whether every rune between two blocks is
+// whitespace, which is what pins adjacency. The mapping already makes an
+// opaque block of any gap holding code, so two neighbouring blocks have only
+// whitespace between them; the check is written out rather than assumed.
+func whitespaceBetween(source []byte, one, other block) bool {
+	start, end := one.end, other.start
+	if other.end <= one.start {
+		start, end = other.end, one.start
+	}
+	if start > end || end > len(source) {
+		return false
+	}
+	gap := source[start:end]
+	for len(gap) > 0 {
+		character, width := utf8.DecodeRune(gap)
+		if !unicode.IsSpace(character) {
+			return false
+		}
+		gap = gap[width:]
+	}
+	return true
+}
+
+// reportLocked is the pipeline's report from the snapshots as they stand. The
+// caller holds the mutex.
+func (s *Store) reportLocked(location catalog.Location) *Report {
+	files := s.sessions[key(location)]
+	report := &Report{Location: location, Files: make([]File, 0, len(files))}
+	for _, path := range sortedPaths(files) {
+		file := files[path]
+		entry := File{
+			Path: file.path, State: file.state, SHA256: file.sha256,
+			Findings: append([]Finding{}, file.findings...), Messages: append([]string{}, file.messages...),
+		}
+		if entry.State != Parsed {
+			report.Blocked = true
+		}
+		for _, finding := range entry.Findings {
+			if finding.Outcome == Conflict || finding.Outcome == ParseFailed {
+				report.Blocked = true
+			}
+		}
+		report.Files = append(report.Files, entry)
+	}
+	return report
+}
+
+func sortedPaths(files map[string]*snapshot) []string {
+	paths := make([]string, 0, len(files))
+	for path := range files {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	return paths
+}
+
+// copyOf is a shallow-immutable copy of a configuration object: the snapshot
+// and every report hold their own, so nothing a caller is handed can change
+// what the next compare reads. Values inside are only read.
+func copyOf(object map[string]any) map[string]any {
+	if object == nil {
+		return nil
+	}
+	out := make(map[string]any, len(object))
+	for name, value := range object {
+		out[name] = value
+	}
+	return out
+}
+
+// sameValue compares two mapped structures by value: objects by their keys,
+// arrays by order, and numbers by their numeric value, so a parser's 3 and
+// another's 3.0 are the same configuration while 3 and 4 are not. It is the
+// deep compare the per-stage match uses; nothing here compares file bytes.
+func sameValue(one, other any) bool {
+	switch left := one.(type) {
+	case map[string]any:
+		right, ok := other.(map[string]any)
+		if !ok || len(left) != len(right) {
+			return false
+		}
+		for name, value := range left {
+			counterpart, present := right[name]
+			if !present || !sameValue(value, counterpart) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		right, ok := other.([]any)
+		if !ok || len(left) != len(right) {
+			return false
+		}
+		for index := range left {
+			if !sameValue(left[index], right[index]) {
+				return false
+			}
+		}
+		return true
+	case nil:
+		return other == nil
+	}
+	if leftNumber, ok := numberOf(one); ok {
+		rightNumber, alsoNumber := numberOf(other)
+		return alsoNumber && leftNumber == rightNumber
+	}
+	return one == other
+}
+
+// numberOf is a JSON number's value, whichever way it was decoded.
+func numberOf(value any) (float64, bool) {
+	switch typed := value.(type) {
+	case json.Number:
+		number, err := typed.Float64()
+		return number, err == nil
+	case float64:
+		return typed, true
+	case int:
+		return float64(typed), true
+	}
+	return 0, false
+}
