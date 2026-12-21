@@ -331,6 +331,7 @@ var (
 	importKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
 	sampleKinds       = []string{"invalid", "notFound", "topicMissing", "dns", "tls", "auth", "advertisedListener", "timeout", "busy", "io"}
 	replayKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "busy", "io"}
+	messagesKinds     = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "changed", "exists", "tooLarge", "io"}
 	workcopyKinds     = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 	conflictKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed",
@@ -361,6 +362,9 @@ const (
 	replayCap    = 100*(128<<10) + 65536
 	workcopyCap  = 8192
 	conflictsCap = 262144
+	// The saved message set bodies carry a whole-file set
+	// (maxMessagesRequestBytes in internal/httpapi/messages.go).
+	messagesCap = 6*(1<<20) + 16384
 )
 
 // A revision and a snapshot id of the shapes the working-copy routes take,
@@ -564,6 +568,37 @@ var routeTable = map[string]routeRow{
 		paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path", "text"}, kinds: sourceKinds, text: "path",
 		valid: func(f *fixture) map[string]any {
 			return map[string]any{"root": f.root, "directory": f.directory, "path": "src/attack.go", "text": "package main\n", "expectedAbsent": true}
+		},
+	},
+	// The saved message set routes (#28). The valid save creates the
+	// fixture pipeline's kpv-messages.json, or once it exists answers
+	// exists; the valid delete names a hash no file has and a set no file
+	// holds, so it deletes nothing (notFound, or changed once a save made
+	// the file).
+	"GET /api/pipelines/messages": {
+		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: messagesKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	"GET /api/pipelines/messages/set": {
+		query: []string{"root", "directory", "name"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory", "name"},
+		kinds: messagesKinds, text: "name",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "name": "attack"}
+		},
+	},
+	"PUT /api/pipelines/messages/set": {
+		body: []string{"root", "directory", "name", "messages", "expectedAbsent", "expectedSha256"}, cap: messagesCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "name"}, kinds: messagesKinds, text: "name",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "name": "attack", "messages": []any{}, "expectedAbsent": true}
+		},
+	},
+	"DELETE /api/pipelines/messages/set": {
+		body: []string{"root", "directory", "name", "expectedSha256"}, cap: messagesCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "name"}, kinds: messagesKinds, text: "name",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "name": "no-such-set",
+				"expectedSha256": "0000000000000000000000000000000000000000000000000000000000000000"}
 		},
 	},
 	"POST /api/connections": {
