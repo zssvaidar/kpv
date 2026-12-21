@@ -95,8 +95,8 @@ func loadDeployFixtures(t *testing.T) deployFixtureFile {
 
 // deployStepOrder is the order a report lists its steps.
 var deployStepOrder = []DeployStepName{
-	DeployStepNamePrerequisites, DeployStepNameEnvironment, DeployStepNameGenerate,
-	DeployStepNameUp, DeployStepNameCleanup,
+	DeployStepNamePrerequisites, DeployStepNameValidation, DeployStepNameEnvironment,
+	DeployStepNameGenerate, DeployStepNameUp, DeployStepNameCleanup,
 }
 
 // deployPairingsHold reports whether a shape keeps the pairings the
@@ -121,6 +121,26 @@ func deployPairingsHold(value any) bool {
 			if step.Status == DeployStepStatusFailed {
 				failed = true
 			}
+		}
+		validationFailed := typed.Steps[1].Status == DeployStepStatusFailed
+		hasError := false
+		for _, finding := range typed.Findings {
+			if (finding.Kind == DeployFindingKindSyntaxUnchecked) != (finding.Level == DeployFindingLevelWarning) {
+				return false
+			}
+			if finding.Level == DeployFindingLevelError {
+				hasError = true
+			}
+		}
+		if hasError != validationFailed {
+			return false
+		}
+		if validationFailed {
+			if typed.Problem == nil || typed.Problem.Kind != DeployProblemKindValidationFailed {
+				return false
+			}
+		} else if typed.Problem != nil && typed.Problem.Kind == DeployProblemKindValidationFailed {
+			return false
 		}
 		if (typed.Problem != nil) != failed {
 			return false

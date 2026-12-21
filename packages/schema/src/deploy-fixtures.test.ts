@@ -91,6 +91,7 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
 
 const stepOrder = [
   'prerequisites',
+  'validation',
   'environment',
   'generate',
   'up',
@@ -110,7 +111,8 @@ const problemPaired = (problem: DeployProblem): boolean =>
       problem.blockId === undefined &&
       problem.connection === undefined));
 
-/** Whether a report keeps its step order, output and problem pairings. */
+/** Whether a report keeps its step order, output, findings and problem
+ * pairings. */
 const reportPaired = (report: DeployReport): boolean => {
   if (report.steps.length !== stepOrder.length) return false;
   let failed = false;
@@ -124,6 +126,21 @@ const reportPaired = (report: DeployReport): boolean => {
       return false;
     }
     if (step.status === 'failed') failed = true;
+  }
+  const validationFailed = report.steps[1].status === 'failed';
+  let hasError = false;
+  for (const finding of report.findings) {
+    if (
+      (finding.kind === 'syntaxUnchecked') !==
+      (finding.level === 'warning')
+    ) {
+      return false;
+    }
+    if (finding.level === 'error') hasError = true;
+  }
+  if (hasError !== validationFailed) return false;
+  if ((report.problem?.kind === 'validationFailed') !== validationFailed) {
+    return false;
   }
   if ((report.problem !== undefined) !== failed) return false;
   return report.problem === undefined || problemPaired(report.problem);
