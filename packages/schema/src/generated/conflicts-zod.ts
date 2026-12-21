@@ -22,7 +22,7 @@ export const conflictBlockIdSchema = z
 export const conflictChoiceSchema = z
   .enum(['keepGraph', 'keepSource'])
   .describe(
-    "keepGraph: the graph version stands. The stage's snapshot advances to the source as it now reads, with the graph version recorded as the standing version, so the same divergence does not report again; a later change to that stage in the source is a fresh conflict. keepSource: the graph block takes the source configuration and any staged change for that stage is dropped.",
+    "keepGraph: the graph version stands. The stage's snapshot advances to the source as it now reads, with the graph version recorded as the standing version, so the same divergence does not report again; a later change to that stage in the source is a fresh conflict. keepGraph needs a graph version: on a stage only the source has (an added stage) it is invalid, because there is nothing to keep. keepSource: the graph block takes the source configuration and any staged change for that stage is dropped.",
   );
 
 export const conflictResolutionSchema = z
@@ -33,7 +33,7 @@ export const conflictResolutionSchema = z
   })
   .strict()
   .describe(
-    "One stage's resolution. There are two choices and no field-level merge: two edits to the same stage are never merged by the tool.",
+    "One stage's resolution. There are two choices and no field-level merge: two edits to the same stage are never merged by the tool. keepGraph needs a graph version of the stage to keep, so keepGraph on a stage only the source has is invalid.",
   );
 
 export const conflictFileStateSchema = z
@@ -176,7 +176,7 @@ export const conflictErrorKindSchema = z
     'io',
   ])
   .describe(
-    "Why a conflicts request never ran; a client branches on this, not on the message. invalid: the request is not well formed, or it named a stage the report holds no conflict for. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline there, or no such source file. reserved: pipeline.yaml is the pipeline itself and is not a graph source. generated: files under generated/ belong to the tool and are never a graph source. link: a symbolic link on the way to the file, or the file itself, is never followed. changed: a directory on the way was swapped while it was pinned. notRegularFile: the path names a directory, FIFO, socket or device. tooLarge: the source file is over 1 MiB. notText: the source file is not UTF-8 text without a NUL. unreadable: the agent may not read the file or a directory on its path. unavailable: the pipeline's language has no parser available here, so nothing could be parsed. conflict: an unresolved conflict blocks this pipeline's apply; the report rides with it. io: anything else.",
+    "Why a conflicts request never ran; a client branches on this, not on the message. invalid: the request is not well formed, or a resolve chose keepGraph for a stage the graph holds no version of. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline there, or no such source file, or a resolve names a stage the report holds no conflict for. reserved: pipeline.yaml is the pipeline itself and is not a graph source. generated: files under generated/ belong to the tool and are never a graph source. link: a symbolic link on the way to the file, or the file itself, is never followed. changed: a directory on the way was swapped while it was pinned. notRegularFile: the path names a directory, FIFO, socket or device. tooLarge: the source file is over 1 MiB. notText: the source file is not UTF-8 text without a NUL. unreadable: the agent may not read the file or a directory on its path. unavailable: the pipeline's language has no parser available here, so nothing could be parsed. conflict: an unresolved conflict blocks this pipeline's apply; the report rides with it. io: anything else.",
   );
 
 export const conflictRootReasonSchema = z
@@ -225,7 +225,7 @@ export const conflictResolveRequestSchema = z
       .array(conflictResolutionSchema)
       .min(1)
       .describe(
-        'One choice per stage to resolve, each naming the file and the block id the report gave it. A stage the report holds no conflict for is refused and nothing is resolved.',
+        'One choice per stage to resolve, each naming the file and the block id the report gave it. A resolution naming a stage the standing report holds no conflict for is refused as notFound, and nothing is resolved.',
       ),
   })
   .strict()

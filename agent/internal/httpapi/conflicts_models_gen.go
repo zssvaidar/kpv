@@ -501,7 +501,9 @@ func (j *ConflictReport) UnmarshalJSON(value []byte) error {
 }
 
 // One stage's resolution. There are two choices and no field-level merge: two
-// edits to the same stage are never merged by the tool.
+// edits to the same stage are never merged by the tool. keepGraph needs a graph
+// version of the stage to keep, so keepGraph on a stage only the source has is
+// invalid.
 type ConflictResolution struct {
 	// BlockID corresponds to the JSON schema field "blockId".
 	BlockID ConflictBlockID `json:"blockId" yaml:"blockId"`
@@ -558,8 +560,8 @@ type ConflictResolveRequest struct {
 	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
 
 	// One choice per stage to resolve, each naming the file and the block id the
-	// report gave it. A stage the report holds no conflict for is refused and nothing
-	// is resolved.
+	// report gave it. A resolution naming a stage the standing report holds no
+	// conflict for is refused as notFound, and nothing is resolved.
 	Resolutions []ConflictResolution `json:"resolutions" yaml:"resolutions"`
 
 	// The root the pipeline is in, as listed.
