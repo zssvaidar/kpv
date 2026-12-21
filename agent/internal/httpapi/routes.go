@@ -111,6 +111,12 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(workcopyRestorePattern, g.workcopyRestoreRoute())
 	mux.Handle(workcopyDiscardPattern, g.workcopyDiscardRoute())
 	mux.Handle(workcopySnapshotPattern, g.workcopySnapshotRoute())
+	// The saved message set endpoints (#28), for the same reason again; see
+	// messagesListPattern in messages.go.
+	mux.Handle(messagesListPattern, g.messagesListRoute())
+	mux.Handle(messagesSetReadPattern, g.messagesSetReadRoute())
+	mux.Handle(messagesSetWritePattern, g.messagesSetWriteRoute())
+	mux.Handle(messagesSetDeletePattern, g.messagesSetDeleteRoute())
 	return g.wrap(mux)
 }
 

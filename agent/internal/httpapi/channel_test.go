@@ -742,7 +742,8 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// held to it in generated_test.go. The deploy pattern is #32's, held
 	// to it in deploy_test.go. The three import patterns are #96's, held
 	// to it in imports_test.go. The replay pattern is #29's, held to it in
-	// replay_test.go.
+	// replay_test.go. The four saved message set patterns are #28's, held to
+	// it in messages_test.go.
 	want := map[string]bool{
 		"r.pattern": true, "channelPattern": true, "directoriesPattern": true,
 		"rootsListPattern": true, "rootsAuthorizePattern": true, "rootsRevokePattern": true,
@@ -756,6 +757,8 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"importsListPattern": true, "importsDetectPattern": true, "importsPattern": true,
 		"workcopiesListPattern": true, "workcopyReviewPattern": true, "workcopyApplyPattern": true,
 		"workcopyRestorePattern": true, "workcopyDiscardPattern": true, "workcopySnapshotPattern": true,
+		"messagesListPattern": true, "messagesSetReadPattern": true, "messagesSetWritePattern": true,
+		"messagesSetDeletePattern": true,
 	}
 	if len(registered) != len(want) {
 		t.Fatalf("newHandler registers %v; this test and the rejection table above know about %v, so one of them needs updating", registered, want)
