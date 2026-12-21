@@ -248,16 +248,18 @@ func TestEachSourceRefusalIsItsKind(t *testing.T) {
 		t.Fatal(err)
 	}
 	for path, kind := range map[string]SourceErrorKind{
-		"src/gone.py":   SourceErrorKindNotFound,
-		"pipeline.yaml": SourceErrorKindReserved,
-		"Pipeline.YAML": SourceErrorKindReserved,
-		"link.py":       SourceErrorKindLink,
-		"src":           SourceErrorKindNotRegularFile,
-		"big.py":        SourceErrorKindTooLarge,
-		"latin1.py":     SourceErrorKindNotText,
-		"src/../x":      SourceErrorKindInvalid,
-		"src/.env":      SourceErrorKindInvalid,
-		"src/":          SourceErrorKindInvalid,
+		"src/gone.py":       SourceErrorKindNotFound,
+		"pipeline.yaml":     SourceErrorKindReserved,
+		"Pipeline.YAML":     SourceErrorKindReserved,
+		"kpv-messages.json": SourceErrorKindReserved,
+		"KPV-Messages.json": SourceErrorKindReserved,
+		"link.py":           SourceErrorKindLink,
+		"src":               SourceErrorKindNotRegularFile,
+		"big.py":            SourceErrorKindTooLarge,
+		"latin1.py":         SourceErrorKindNotText,
+		"src/../x":          SourceErrorKindInvalid,
+		"src/.env":          SourceErrorKindInvalid,
+		"src/":              SourceErrorKindInvalid,
 	} {
 		failure := sourceFailureOf(t, tree.readSource(t, path), kind)
 		if failure.Sha256 != nil || failure.Reason != nil {

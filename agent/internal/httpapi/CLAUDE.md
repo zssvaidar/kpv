@@ -144,7 +144,9 @@ The source file endpoints (`sources.go`, #87)
   whether it is under `generated/`. `PUT /api/pipelines/source` writes it,
   with exactly one of `expectedSha256` and `expectedAbsent: true`, and answers
   the new hash. Both call `ReadSource`/`WriteSource` on `Options.Pipelines`;
-  `internal/catalog/CLAUDE.md` has the rules
+  `internal/catalog/CLAUDE.md` has the rules. `pipeline.yaml` and
+  `kpv-messages.json` at the top, ignoring case, are `reserved` (`403`): the
+  pipeline's own files, not source files
 - the `PUT` body is read token by token like the others, at most
   `maxSourceRequestBytes` (six times 1 MiB, the most JSON escaping makes of
   a 1 MiB text, plus 16384); over that is `invalid`, and a decoded text over

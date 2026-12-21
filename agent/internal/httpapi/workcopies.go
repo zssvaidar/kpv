@@ -63,7 +63,7 @@ var workcopyFailures = map[WorkcopyErrorKind]sourceFailure{
 	WorkcopyErrorKindGenerated: {http.StatusForbidden,
 		"files under generated/ belong to the tool and are never staged"},
 	WorkcopyErrorKindReserved: {http.StatusForbidden,
-		"pipeline.yaml is the pipeline itself and is never deleted"},
+		"pipeline.yaml is the pipeline itself and is never deleted, and kpv-messages.json is the saved message sets and is never staged"},
 	WorkcopyErrorKindNotRegularFile: {http.StatusUnprocessableEntity,
 		"a staged path names a directory, FIFO, socket or device, not a file"},
 	WorkcopyErrorKindTooLarge: {http.StatusRequestEntityTooLarge,

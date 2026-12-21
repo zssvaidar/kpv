@@ -34,7 +34,7 @@ export type SourceRootReason =
   | 'overlaps'
   | 'io';
 /**
- * Why a source request failed; a client branches on this, not on the message. invalid: the request is not well formed, or the path is not a single relative path inside the pipeline directory (an empty, . or .. segment, a segment starting with ., a backslash, a NUL, a trailing /, or anything the path pattern refuses). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory, the file is not there, or a write with expectedSha256 finds no file. reserved: the path is the pipeline's own pipeline.yaml. generated: a write to a path under generated/, which belongs to the tool. link: the pipeline directory, a directory on the path or the file is a symbolic link, which is never followed. changed: a directory on the path changed while it was being opened, or the file no longer has expectedSha256 (sha256 then says what it has); nothing was written. exists: a write with expectedAbsent finds the file there. notRegularFile: the path names a directory, FIFO, socket or device. tooLarge: the file or the text is over 1 MiB. notText: the bytes are not UTF-8 or hold a NUL. unreadable: the agent may not read or search the file or a directory on its path. io: anything else.
+ * Why a source request failed; a client branches on this, not on the message. invalid: the request is not well formed, or the path is not a single relative path inside the pipeline directory (an empty, . or .. segment, a segment starting with ., a backslash, a NUL, a trailing /, or anything the path pattern refuses). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory, the file is not there, or a write with expectedSha256 finds no file. reserved: the path is the pipeline's own pipeline.yaml, or kpv-messages.json, the saved message sets, which only the messages routes write. generated: a write to a path under generated/, which belongs to the tool. link: the pipeline directory, a directory on the path or the file is a symbolic link, which is never followed. changed: a directory on the path changed while it was being opened, or the file no longer has expectedSha256 (sha256 then says what it has); nothing was written. exists: a write with expectedAbsent finds the file there. notRegularFile: the path names a directory, FIFO, socket or device. tooLarge: the file or the text is over 1 MiB. notText: the bytes are not UTF-8 or hold a NUL. unreadable: the agent may not read or search the file or a directory on its path. io: anything else.
  *
  * This interface was referenced by `SourceFile`'s JSON-Schema
  * via the `definition` "sourceErrorKind".
@@ -190,7 +190,7 @@ export interface SourceFiles {
   hiddenCount: number;
 }
 /**
- * One entry of a listed pipeline directory, described without following it: a link is listed as a link, whatever it points at, and is never followed. An entry under generated/ (the path's first segment is generated, ignoring letter case), and generated itself, is marked generated; pipeline.yaml at the top of the pipeline directory is marked reserved, as the source endpoints refuse it. size is present exactly when kind is file, and is a file's size in bytes.
+ * One entry of a listed pipeline directory, described without following it: a link is listed as a link, whatever it points at, and is never followed. An entry under generated/ (the path's first segment is generated, ignoring letter case), and generated itself, is marked generated; pipeline.yaml and kpv-messages.json at the top of the pipeline directory are marked reserved, as the source endpoints refuse them. size is present exactly when kind is file, and is a file's size in bytes.
  *
  * This interface was referenced by `SourceFile`'s JSON-Schema
  * via the `definition` "sourceFileEntry".
@@ -210,7 +210,7 @@ export interface SourceFileEntry {
    */
   generated: boolean;
   /**
-   * True when the entry is pipeline.yaml at the top of the pipeline directory, compared ignoring letter case: it is the pipeline itself, and a source read or write of it is refused.
+   * True when the entry is pipeline.yaml or kpv-messages.json at the top of the pipeline directory, compared ignoring letter case: it is the pipeline itself or the saved message sets, and a source read or write of it is refused.
    */
   reserved: boolean;
 }
