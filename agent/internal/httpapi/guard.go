@@ -8,6 +8,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/channel"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
@@ -103,6 +104,11 @@ type guard struct {
 	// prober is what the connectivity probe route (#25) runs through. A nil
 	// prober answers that route with the uniform rejection.
 	prober Prober
+	// conflicts is what the conflict query and resolve endpoints (#44) run
+	// through, and what the apply gate in workcopies.go pre-checks with. A
+	// nil conflicts answers those routes with the uniform rejection and
+	// gates no apply.
+	conflicts *conflicts.Store
 }
 
 // wrap returns next behind the checks. Every request, including one that

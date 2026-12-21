@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
 
@@ -175,6 +176,29 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 		if !ok {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
+		}
+		// The conflict gate (#44): the third detection trigger. Every file
+		// tracked for this pipeline is reparsed, remapped and compared
+		// before workcopy.Apply is called at all, so the race window between
+		// a staged edit and an external one is closed with a stage-level
+		// snapshot compare, as #43's own file-level drift check closes it at
+		// file level. An unresolved conflict is the ConflictError kind
+		// conflict (409) with the report, and nothing is written; the gate
+		// is pipeline-scoped because an apply is atomic per working copy.
+		// #43's own KindDrift remains its own outcome when no stage report
+		// explains it. A nil service gates nothing.
+		if g.conflicts != nil {
+			blocking, err := g.conflicts.Check(r.Context(), location)
+			if err != nil {
+				g.logger.Debug("an apply's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
+				writeConflictError(w, err)
+				return
+			}
+			if blocking.Blocked {
+				g.logger.Debug("an apply was blocked by an unresolved conflict", "kind", string(conflicts.KindConflict))
+				writeConflictBlocked(w, blocking)
+				return
+			}
 		}
 		report, err := g.workcopies.Apply(location, revision)
 		if err != nil {
