@@ -701,8 +701,11 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 		case shifted:
 			findings = append(findings, findingFor(found, ReasonUnmatched))
 		default:
+			// The finding is taken before the graph advances, so it carries
+			// the graph version as it stood and the source version it took.
+			finding := findingFor(found, ReasonUpdated)
 			found.graph, found.hasGraph, found.graphReliable = copyOf(entry.version), true, entry.reliable
-			findings = append(findings, findingFor(found, ReasonUpdated))
+			findings = append(findings, finding)
 		}
 	}
 	for _, entry := range blocks {

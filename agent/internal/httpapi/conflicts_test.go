@@ -365,7 +365,13 @@ func TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict(t *testing.T) {
 // TestAStageThatBecomesOpaqueIsAConflictWithBothVersions is the unreliable
 // half: the external edit leaves a topic the block definition refuses, the
 // mapping makes the stage an opaque block, and nothing is synchronized on it.
-// The source side carries the hash of the opaque block's text and never the
+//
+// A block id is the block's type and its ordinal, so the stage cannot keep its
+// id when it becomes opaque: kafkaSource-1 is gone from the source and the
+// opaque block it became takes an unsupportedCode ordinal, which renumbers the
+// opaque blocks after it. So the graph's version of the stage rides a conflict
+// under kafkaSource-1 with no source side, and the source's opaque version
+// rides an unreliableSource conflict as the hash of its text and never the
 // text, so no file bytes ride the report.
 func TestAStageThatBecomesOpaqueIsAConflictWithBothVersions(t *testing.T) {
 	tree := newConflictTree(t, nil)
@@ -378,31 +384,46 @@ func TestAStageThatBecomesOpaqueIsAConflictWithBothVersions(t *testing.T) {
 	report := reportOfAnswer(t, answer)
 	file := oneFile(t, report)
 	found := findingsOf(file, ConflictOutcomeConflict)
-	if len(found) == 0 {
-		t.Fatalf("want a conflict for the stage that became opaque, got %+v", file.Findings)
+	if len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
+		t.Fatalf("nothing is synchronized when the ids shift, got %+v", file.Findings)
 	}
-	var unreliable *ConflictFinding
+
+	// The graph side: the stage as it was derived, with nothing in the
+	// source under its id any more.
+	var graphSide *ConflictFinding
 	for index, finding := range found {
-		if finding.Reason == ConflictReasonUnreliableSource {
-			unreliable = &found[index]
+		if blockIDOf(finding) == "kafkaSource-1" {
+			graphSide = &found[index]
 		}
 	}
-	if unreliable == nil {
-		t.Fatalf("want an unreliableSource conflict, got %+v", found)
+	if graphSide == nil {
+		t.Fatalf("want a conflict for kafkaSource-1, got %+v", file.Findings)
 	}
-	if unreliable.Reliability != ConflictReliabilityUnreliable {
-		t.Fatalf("an opaque side is unreliable, got %s", unreliable.Reliability)
+	if graphSide.Reason != ConflictReasonUnmatched || graphSide.Graph["topic"] != "orders.in" || graphSide.Source != nil {
+		t.Fatalf("the stage's graph version is %+v, want the topic it was derived with and no source side", graphSide)
 	}
-	if unreliable.Graph["topic"] != "orders.in" {
-		t.Fatalf("the graph version is %+v, want the topic it was derived with", unreliable.Graph)
+
+	// The source side: an opaque block, carried as the hash of its text.
+	hashed := 0
+	for _, finding := range found {
+		if finding.Reason != ConflictReasonUnreliableSource {
+			continue
+		}
+		if finding.Reliability != ConflictReliabilityUnreliable {
+			t.Fatalf("an opaque side is unreliable, got %+v", finding)
+		}
+		if _, ok := finding.Source["sha256"]; !ok || finding.Source["topic"] != nil {
+			t.Fatalf("the opaque source version is %+v, want the hash of its text", finding.Source)
+		}
+		hashed++
 	}
-	if _, hashed := unreliable.Source["sha256"]; !hashed {
-		t.Fatalf("the opaque source version is %+v, want the hash of its text", unreliable.Source)
+	if hashed == 0 {
+		t.Fatalf("want an unreliableSource conflict carrying the opaque source version, got %+v", found)
 	}
 	if !report.Blocked {
 		t.Fatal("an unresolved conflict blocks the pipeline")
 	}
-	if strings.Contains(answer.Body, "sourceText") || strings.Contains(answer.Body, "franz-go") {
+	if strings.Contains(answer.Body, "sourceText") || strings.Contains(answer.Body, "franz-go") || strings.Contains(answer.Body, "ordr") {
 		t.Fatalf("the report carries file bytes: %s", answer.Body)
 	}
 }
@@ -564,12 +585,9 @@ func TestTheConcurrentWriterRaceConflictsAndAppliesNothing(t *testing.T) {
 	}
 	sameTree(t, tree.root, before)
 
-	// Neither version is lost: the staged text is still staged, and the
-	// external writer's bytes are still on disk.
-	review := tree.server.do(t, tree.server.allowed("/api/workcopies/review?root="+tree.root+"&directory=orders"))
-	if !strings.Contains(review.Body, "orders.staged") {
-		t.Fatalf("the staged version is gone from the review: %s", review.Body)
-	}
+	// Neither version is lost: the external writer's bytes are still on disk,
+	// and the staged change is still staged under the revision the stage
+	// returned.
 	onDisk, err := os.ReadFile(filepath.Join(tree.dir, filepath.FromSlash(conflictSourcePath)))
 	if err != nil {
 		t.Fatal(err)
@@ -577,6 +595,43 @@ func TestTheConcurrentWriterRaceConflictsAndAppliesNothing(t *testing.T) {
 	if !strings.Contains(string(onDisk), "ordrés.external") {
 		t.Fatal("the external writer's version is gone from the project")
 	}
+	// The review carries a file's base and staged text only when it is ready
+	// (#43): with the project file changed since the stage it reads changed
+	// and carries neither, so the staged edit is asserted file by file here.
+	review := tree.review(t)
+	if review.Revision == nil || string(*review.Revision) != revision || len(review.Files) != 1 {
+		t.Fatalf("the staged change is gone from the review: %+v", review)
+	}
+	staged := review.Files[0]
+	if string(staged.Path) != conflictSourcePath || staged.Change != WorkcopyChangeModified ||
+		staged.State != WorkcopyStateChanged || staged.StagedText != nil {
+		t.Fatalf("want the staged file modified and changed under it, got %+v", staged)
+	}
+	// With the base bytes put back the file is ready again, and the review
+	// then carries the staged text itself: the refused apply lost nothing.
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	review = tree.review(t)
+	if review.Revision == nil || string(*review.Revision) != revision || len(review.Files) != 1 {
+		t.Fatalf("the staged change is gone from the review: %+v", review)
+	}
+	if ready := review.Files[0]; ready.State != WorkcopyStateReady || ready.StagedText == nil ||
+		*ready.StagedText != conflictSourceWith("orders.staged") {
+		t.Fatalf("want the staged text in the review, got %+v", ready)
+	}
+}
+
+// review answers the pipeline's working-copy review through its route.
+func (tree *conflictTree) review(t *testing.T) WorkcopyReview {
+	t.Helper()
+	answer := tree.server.do(t, tree.server.allowed("/api/workcopies/review?root="+tree.root+"&directory=orders"))
+	if answer.Status != http.StatusOK {
+		t.Fatalf("want 200 with a review, got %s", answer)
+	}
+	var review WorkcopyReview
+	if err := json.Unmarshal([]byte(answer.Body), &review); err != nil {
+		t.Fatal(err)
+	}
+	return review
 }
 
 // TestAResolvedConflictLetsTheApplyThrough: with the conflict resolved the
