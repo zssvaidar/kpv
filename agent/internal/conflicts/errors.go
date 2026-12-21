@@ -39,7 +39,9 @@ const (
 	KindTooLarge ErrorKind = "tooLarge"
 	// KindNotText is a source file that is not UTF-8 or holds a NUL.
 	KindNotText ErrorKind = "notText"
-	// KindUnreadable is a file or directory the agent may not read.
+	// KindUnreadable is a pipeline.yaml that does not load (the catalog's
+	// own unreadable, which no conflict check can judge past), or a source
+	// file or a directory on its path the agent may not read.
 	KindUnreadable ErrorKind = "unreadable"
 	// KindUnavailable is a pipeline whose language has no parser available
 	// here, so nothing could be parsed.
