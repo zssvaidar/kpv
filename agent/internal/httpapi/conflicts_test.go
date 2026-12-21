@@ -15,6 +15,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -210,6 +211,29 @@ func (tree *conflictTree) stage(t *testing.T, changes ...workcopy.Change) string
 	return revision
 }
 
+// sameTree fails the test when the tree under root no longer matches a
+// snapshot taken earlier: it names every path added, removed or changed.
+func sameTree(t *testing.T, root string, before map[string]string) {
+	t.Helper()
+	now := sourcetest.Snapshot(t, root)
+	if maps.Equal(now, before) {
+		return
+	}
+	for path, hash := range now {
+		if old, ok := before[path]; !ok {
+			t.Errorf("added: %s", path)
+		} else if old != hash {
+			t.Errorf("changed: %s", path)
+		}
+	}
+	for path := range before {
+		if _, ok := now[path]; !ok {
+			t.Errorf("removed: %s", path)
+		}
+	}
+	t.FailNow()
+}
+
 // reportOfAnswer asserts an answer is a schema-valid ConflictReport keeping
 // every pairing the schema states, and answers it.
 func reportOfAnswer(t *testing.T, answer response) ConflictReport {
@@ -302,7 +326,7 @@ func TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing(t *testing.T) {
 	if standing.Blocked || len(standing.Files) != 1 {
 		t.Fatalf("the standing report is %+v", standing)
 	}
-	sourcetest.Snapshot(t, tree.root).Same(t, before)
+	sameTree(t, tree.root, before)
 }
 
 // TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict is the auto-update
@@ -538,7 +562,7 @@ func TestTheConcurrentWriterRaceConflictsAndAppliesNothing(t *testing.T) {
 	if failure.Report == nil || !failure.Report.Blocked {
 		t.Fatalf("the gate's answer carries the blocked report, got %+v", failure)
 	}
-	sourcetest.Snapshot(t, tree.root).Same(t, before)
+	sameTree(t, tree.root, before)
 
 	// Neither version is lost: the staged text is still staged, and the
 	// external writer's bytes are still on disk.
@@ -738,7 +762,7 @@ func TestTheConflictRoutesRefuseWhatTheyShould(t *testing.T) {
 			conflictFailureOf(t, tree.server.do(t, want), ConflictErrorKindInvalid)
 		})
 	}
-	sourcetest.Snapshot(t, tree.root).Same(t, before)
+	sameTree(t, tree.root, before)
 }
 
 // TestTheConflictRoutesAreTheUniformRejectionWithNoService: a nil service is
