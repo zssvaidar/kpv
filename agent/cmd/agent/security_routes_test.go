@@ -335,8 +335,10 @@ var (
 	conflictKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed",
 		"notRegularFile", "tooLarge", "notText", "unreadable", "unavailable", "conflict", "io"}
 	// The apply route answers either shape: the working-copy kinds for its
-	// own refusals, and the conflict gate's conflict (#44) when an
-	// unresolved conflict stops it before workcopy.Apply is called.
+	// own refusals, and the conflict gate's (#44), which runs before
+	// workcopy.Apply is called: conflict when an unresolved conflict stops
+	// it, and the catalog's location kinds, every one also a working-copy
+	// kind, when the gate's check refuses the location first.
 	workcopyApplyKinds = append(append([]string{}, workcopyKinds...), "conflict")
 )
 
@@ -521,16 +523,24 @@ var routeTable = map[string]routeRow{
 			return map[string]any{"root": f.root, "entryPoint": "src/main.go"}
 		},
 	},
-	// The conflict query and resolve (#44, slice 1). The fixture pipeline is
-	// Python, a wired language, so a valid query over it derives nothing
-	// (no path named, nothing tracked yet) and answers an empty report, and
-	// a valid resolve names a stage no report holds a conflict for and is
-	// invalid, with nothing resolved and nothing written.
+	// The conflict query (#44, slice 1). The fixture pipeline is Python, a
+	// wired language, so a valid query over it derives nothing (no path
+	// named, nothing tracked yet) and answers an empty report. The check
+	// still opens the pipeline through the catalog first, so a root outside
+	// the roots is the same notAuthorized as on every other pipeline route
+	// and no answer echoes a location the catalog refuses.
 	"GET /api/pipelines/conflicts": {
 		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"},
 		strs: []string{"root", "directory", "path"}, kinds: conflictKinds,
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
 	},
+	// The conflict resolve (#44, slice 1). The suite has no per-row setup,
+	// so nothing is ever tracked for the fixture pipeline: a valid resolve
+	// is well formed and names a stage no standing report holds a conflict
+	// for, which is notFound (404, "there is no such pipeline, source file
+	// or conflict"), not invalid, with nothing resolved and nothing
+	// written. So the valid body padded to the cap answers notFound and
+	// never the text/plain baseline's invalid.
 	"POST /api/pipelines/conflicts/resolve": {
 		body: []string{"root", "directory", "resolutions"}, cap: conflictsCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: conflictKinds, text: "directory",

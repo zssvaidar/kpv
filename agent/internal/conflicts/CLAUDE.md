@@ -21,6 +21,20 @@ What this package may import is held by `source_test.go`;
 - keepGraph on a stage only the source has (an added stage) is `invalid`: the
   graph holds no version to keep, and settling it would silence the finding
   while the graph never gains the block
+- a resolution naming a path or block id the standing report holds no
+  conflict for is `notFound` (404, "there is no such pipeline, source file or
+  conflict"): there is no such conflict to resolve in this pipeline, and the
+  whole request is refused with nothing resolved. The request shape (no
+  resolutions, an unknown choice, a stage named twice) is checked for every
+  resolution first and stays `invalid`, as does keepGraph needing a graph
+  version (`TestAResolveNamingNoStandingConflictIsNotFound`)
+- `Check` opens the pipeline through the catalog before it looks at what is
+  tracked, so a pipeline nothing has been derived for is still validated
+  (`notAuthorized`, `rootUnavailable`, `notFound`, `unavailable` as every
+  other pipeline route answers them) and only then answers an empty report.
+  The cost is one read of `pipeline.yaml` per call, and the apply gate calls
+  `Check` on every apply
+  (`TestCheckValidatesTheLocationEvenWhenNothingIsTracked`)
 - a path catalog reserves is refused by ReadSource: after #28 also
   kpv-messages.json. `Derive` refuses only `catalog.IsPipelineFile` itself;
   any other reserved path answers the catalog's `KindReserved` from the read
