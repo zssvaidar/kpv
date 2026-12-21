@@ -20,6 +20,7 @@ import {
   conflictResolvedSchema,
   conflictResolveRequestSchema,
   conflictsJsonSchema,
+  pipelinesJsonSchema,
 } from './index.js';
 
 interface Case {
@@ -205,5 +206,13 @@ describe('the conflict endpoint shapes in @kpv/schema', () => {
         expect(paired, why).toBe(false);
       }
     }
+  });
+
+  it("copies the open route's root reasons", () => {
+    const defs = (schema: Readonly<Record<string, unknown>>) =>
+      schema['$defs'] as Record<string, Record<string, unknown>>;
+    expect(defs(conflictsJsonSchema)['conflictRootReason']?.['enum']).toEqual(
+      defs(pipelinesJsonSchema)['pipelineRootReason']?.['enum'],
+    );
   });
 });
