@@ -187,10 +187,20 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 		// is pipeline-scoped because an apply is atomic per working copy.
 		// #43's own KindDrift remains its own outcome when no stage report
 		// explains it. A nil service gates nothing.
+		//
+		// The check opens the pipeline before anything else, so it is the
+		// first to refuse a location; such a refusal is answered as this
+		// route's own (gateLocationRefusal), so a location answers one
+		// shape and one sentence per kind on this route whichever check
+		// saw it first.
 		if g.conflicts != nil {
 			blocking, err := g.conflicts.Check(r.Context(), location)
 			if err != nil {
 				g.logger.Debug("an apply's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
+				if refusal := gateLocationRefusal(err); refusal != nil {
+					writeWorkcopyError(w, refusal)
+					return
+				}
 				writeConflictError(w, err)
 				return
 			}
@@ -331,6 +341,32 @@ func workcopyKindOf(kind workcopy.ErrorKind) WorkcopyErrorKind {
 // writeWorkcopyError answers a failed working-copy request from the
 // *workcopy.Error err is: its kind's status and sentence, the root's reason
 // for rootUnavailable, and every drifted file for drift.
+// gateLocationRefusal is the conflict check's refusal of the location
+// itself as the working-copy error of the same kind, or nil for anything
+// else. invalid, notAuthorized, rootUnavailable and notFound are only ever
+// the catalog's answer to the location in a Check (a tracked file that is
+// gone is a finding, not an error), and they are the refusals
+// workcopy.Apply would have answered for the same location, so the apply
+// route keeps its own words for them. Every other kind the check answers is
+// about the source it reads or the parser, and stays a ConflictError.
+func gateLocationRefusal(err error) *workcopy.Error {
+	var fault *conflicts.Error
+	if !errors.As(err, &fault) || fault == nil {
+		return nil
+	}
+	switch fault.Kind {
+	case conflicts.KindInvalid:
+		return &workcopy.Error{Kind: workcopy.KindInvalid}
+	case conflicts.KindNotAuthorized:
+		return &workcopy.Error{Kind: workcopy.KindNotAuthorized}
+	case conflicts.KindNotFound:
+		return &workcopy.Error{Kind: workcopy.KindNotFound}
+	case conflicts.KindRootUnavailable:
+		return &workcopy.Error{Kind: workcopy.KindRootUnavailable, Reason: fault.Reason}
+	}
+	return nil
+}
+
 func writeWorkcopyError(w http.ResponseWriter, err error) {
 	var fault *workcopy.Error
 	if !errors.As(err, &fault) {

@@ -735,11 +735,12 @@ func TestKeepGraphDoesNotReportTheSameDivergenceAgain(t *testing.T) {
 
 // TestAResolveNamingNoConflictIsRefusedWhole: a resolve applies every one of
 // its resolutions or applies none, so one naming a stage the report holds no
-// conflict for is invalid and records nothing.
+// conflict for is notFound and records nothing, even beside one that names a
+// standing conflict.
 func TestAResolveNamingNoConflictIsRefusedWhole(t *testing.T) {
 	tree := newConflictTree(t, nil)
 	reportOfAnswer(t, tree.query(t, conflictSourcePath))
-	conflictFailureOf(t, tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepGraph), ConflictErrorKindInvalid)
+	conflictFailureOf(t, tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepGraph), ConflictErrorKindNotFound)
 
 	tree.editSource(t, conflictSourceWith("ordrés.in"))
 	file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
@@ -757,23 +758,94 @@ func TestAResolveNamingNoConflictIsRefusedWhole(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conflictFailureOf(t, tree.post(t, "/api/pipelines/conflicts/resolve", string(body)), ConflictErrorKindInvalid)
+	conflictFailureOf(t, tree.post(t, "/api/pipelines/conflicts/resolve", string(body)), ConflictErrorKindNotFound)
 	if !reportOfAnswer(t, tree.query(t, "")).Blocked {
 		t.Fatal("a refused resolve resolved something after all")
 	}
 }
 
+// TestAResolveNamingNoStandingConflictIsNotFound: a resolve naming a stage
+// the standing report holds no conflict for is well formed, so it is not
+// invalid; it names something that is not there, which is notFound. Nothing
+// is resolved and nothing on disk changes. The same body, once that stage is
+// a standing conflict, resolves.
+func TestAResolveNamingNoStandingConflictIsNotFound(t *testing.T) {
+	// A probe tree finds which stage the external edit makes a conflict, so
+	// the body below names a real stage of this source and not a guess.
+	probe := newConflictTree(t, nil)
+	reportOfAnswer(t, probe.query(t, conflictSourcePath))
+	probe.editSource(t, conflictSourceWith("ordrés.in"))
+	found := findingsOf(oneFile(t, reportOfAnswer(t, probe.query(t, conflictSourcePath))), ConflictOutcomeConflict)
+	if len(found) == 0 || blockIDOf(found[0]) == "" {
+		t.Fatal("the edit made no stage conflict, so this test asserts nothing")
+	}
+	blockID := blockIDOf(found[0])
+
+	tree := newConflictTree(t, nil)
+	standing := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	if standing.Blocked {
+		t.Fatalf("a first derivation finds nothing: %+v", standing)
+	}
+	before := sourcetest.Snapshot(t, tree.root)
+	conflictFailureOf(t, tree.resolve(t, blockID, ConflictChoiceKeepSource), ConflictErrorKindNotFound)
+	sameTree(t, tree.root, before)
+	if after := reportOfAnswer(t, tree.query(t, "")); after.Blocked || len(oneFile(t, after).Findings) != 0 {
+		t.Fatalf("a refused resolve changed the report: %+v", after)
+	}
+
+	tree.editSource(t, conflictSourceWith("ordrés.in"))
+	if !reportOfAnswer(t, tree.query(t, conflictSourcePath)).Blocked {
+		t.Fatal("the edit is a standing conflict")
+	}
+	answer := tree.resolve(t, blockID, ConflictChoiceKeepSource)
+	if answer.Status != http.StatusOK {
+		t.Fatalf("the same body naming a standing conflict answered %s", answer)
+	}
+	if err := conflictSchemas(t).resolved.Validate(decodeDocument(t, []byte(answer.Body))); err != nil {
+		t.Fatalf("the resolve answer is not valid against the schema: %v\n%s", err, answer.Body)
+	}
+}
+
+// TestTheConflictChecksRefuseTheLocationFirst: the resolve and the apply
+// gate open the pipeline before they look at what is tracked, so a location
+// the catalog refuses answers its own kind, never a missing conflict or an
+// empty report. The gate answers it in the apply route's own working-copy
+// shape, with that route's sentence, so the apply route has one sentence per
+// kind whichever check refused the location first. Nothing is written.
+func TestTheConflictChecksRefuseTheLocationFirst(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	before := sourcetest.Snapshot(t, tree.root)
+	resolution := []any{map[string]any{"path": conflictSourcePath, "blockId": "kafkaSource-1", "choice": "keepSource"}}
+	for _, kase := range []struct {
+		name, root, directory string
+		conflictKind          ConflictErrorKind
+		workcopyKind          WorkcopyErrorKind
+	}{
+		{"a root that is not authorized", tree.home, "code", ConflictErrorKindNotAuthorized, WorkcopyErrorKindNotAuthorized},
+		{"a directory that is no pipeline", tree.root, "nowhere", ConflictErrorKindNotFound, WorkcopyErrorKindNotFound},
+		{"a directory with a NUL", tree.root, "ord\u0000ers", ConflictErrorKindInvalid, WorkcopyErrorKindInvalid},
+	} {
+		t.Run(kase.name, func(t *testing.T) {
+			resolve := mustJSON(t, map[string]any{"root": kase.root, "directory": kase.directory, "resolutions": resolution})
+			conflictFailureOf(t, tree.post(t, "/api/pipelines/conflicts/resolve", resolve), kase.conflictKind)
+			apply := mustJSON(t, map[string]any{"root": kase.root, "directory": kase.directory, "revision": strings.Repeat("0", 32)})
+			workcopyFailureOf(t, tree.post(t, "/api/workcopies/apply", apply), kase.workcopyKind)
+		})
+	}
+	sameTree(t, tree.root, before)
+}
+
 // TestAPipelineWhoseLanguageHasNoParserIsUnavailable is the path #40's parser
 // would have answered before it landed, and the one any later language
-// answers until its parser is wired here.
+// answers until its parser is wired here. The query with no path answers it
+// too, though nothing was derived: the check opens the pipeline before it
+// looks at what is tracked.
 func TestAPipelineWhoseLanguageHasNoParserIsUnavailable(t *testing.T) {
 	tree := newConflictTree(t, []conflicts.LanguageParser{
 		{Language: pipeline.LanguagePython, Parser: pythonparser.New(parser.Options{})},
 	})
 	conflictFailureOf(t, tree.query(t, conflictSourcePath), ConflictErrorKindUnavailable)
-	if report := reportOfAnswer(t, tree.query(t, "")); len(report.Files) != 0 || report.Blocked {
-		t.Fatalf("nothing was derived, so the report is empty: %+v", report)
-	}
+	conflictFailureOf(t, tree.query(t, ""), ConflictErrorKindUnavailable)
 }
 
 // TestTheConflictRoutesRefuseWhatTheyShould is the rejection matrix for the
@@ -799,6 +871,8 @@ func TestTheConflictRoutesRefuseWhatTheyShould(t *testing.T) {
 		{"a file that is not there", "/api/pipelines/conflicts?root=" + tree.root + "&directory=orders&path=src/none.go", ConflictErrorKindNotFound},
 		{"a directory that is no pipeline", "/api/pipelines/conflicts?root=" + tree.root + "&directory=nowhere&path=" + conflictSourcePath, ConflictErrorKindNotFound},
 		{"a root that is not authorized", "/api/pipelines/conflicts?root=" + tree.home + "&directory=orders&path=" + conflictSourcePath, ConflictErrorKindNotAuthorized},
+		{"a directory that is no pipeline, with no path", "/api/pipelines/conflicts?root=" + tree.root + "&directory=nowhere", ConflictErrorKindNotFound},
+		{"a root that is not authorized, with no path", "/api/pipelines/conflicts?root=" + tree.home + "&directory=orders", ConflictErrorKindNotAuthorized},
 	} {
 		t.Run("query/"+kase.name, func(t *testing.T) {
 			conflictFailureOf(t, tree.server.do(t, tree.server.allowed(kase.target)), kase.kind)

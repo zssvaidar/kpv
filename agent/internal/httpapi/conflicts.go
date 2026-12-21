@@ -46,13 +46,13 @@ const maxConflictsRequestBytes = 262144
 // nothing from an underlying error and no path.
 var conflictFailures = map[ConflictErrorKind]sourceFailure{
 	ConflictErrorKindInvalid: {http.StatusBadRequest,
-		"name a listed root, its pipeline directory, a source file of it and, for a resolve, a stage the report holds a conflict for"},
+		"name a listed root, its pipeline directory, a source file of it and, for a resolve, one choice per stage, keepGraph only for a stage the graph holds"},
 	ConflictErrorKindNotAuthorized: {http.StatusForbidden,
 		"this is not an authorized project directory"},
 	ConflictErrorKindRootUnavailable: {http.StatusConflict,
 		"this project directory is unavailable"},
 	ConflictErrorKindNotFound: {http.StatusNotFound,
-		"there is no such pipeline or source file"},
+		"there is no such pipeline, source file or conflict"},
 	ConflictErrorKindReserved: {http.StatusForbidden,
 		"pipeline.yaml is the pipeline itself, not a source file the graph is drawn from"},
 	ConflictErrorKindGenerated: {http.StatusForbidden,
@@ -155,7 +155,7 @@ var conflictResolutionFields = []string{"path", "blockId", "choice"}
 //
 // Those shape failures are invalid, for a request that never ran; whether a
 // named stage actually has a conflict is the service's to answer, and it
-// refuses the whole request when one of them does not.
+// refuses the whole request as notFound when one of them does not.
 func readConflictResolveRequest(w http.ResponseWriter, r *http.Request) (catalog.Location, []conflicts.Resolution, bool) {
 	body, ok := readJSONBody(w, r, maxConflictsRequestBytes)
 	if !ok || holdsLoneSurrogateEscape(body) {

@@ -12,15 +12,17 @@ import (
 type ErrorKind string
 
 const (
-	// KindInvalid is a request that is not well formed, or one naming a
-	// stage the report holds no conflict for.
+	// KindInvalid is a request that is not well formed, or a resolve
+	// choosing keepGraph for a stage the graph holds no version of.
 	KindInvalid ErrorKind = "invalid"
 	// KindNotAuthorized is a root not authorized, or revoked.
 	KindNotAuthorized ErrorKind = "notAuthorized"
 	// KindRootUnavailable is a stored root that is unavailable; Reason says
 	// why.
 	KindRootUnavailable ErrorKind = "rootUnavailable"
-	// KindNotFound is no listed pipeline there, or no such source file.
+	// KindNotFound is no listed pipeline there, no such source file, or a
+	// resolve naming a stage the report holds no conflict for: there is no
+	// such conflict to resolve in this pipeline.
 	KindNotFound ErrorKind = "notFound"
 	// KindReserved is pipeline.yaml, which is the pipeline itself and never
 	// a graph source.

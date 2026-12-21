@@ -33,6 +33,12 @@
 // unreliable, no match for a block id, or a graph version the user chose to
 // keep whose source has changed again — is a conflict carrying both versions.
 //
+// A resolve acts only on the standing report: a resolution naming a path or
+// block id the report holds no conflict for is KindNotFound, there is no
+// such conflict to resolve in this pipeline, and the whole request is refused
+// with nothing resolved. Only a request that is not well formed, or keepGraph
+// on a stage the graph holds no version of, is KindInvalid.
+//
 // Nothing here writes to the project. It reads source files through the
 // catalog's guarded reads only, and no path in it rewrites or deletes an
 // opaque block's source text; no file bytes ride the report either, because an
@@ -308,20 +314,30 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 }
 
 // Check runs the staged-edit and apply-gate triggers: every file already
-// tracked for the pipeline is reparsed, remapped and compared again. A
-// pipeline nothing has been derived for is checked without reading anything,
-// and answers an empty report — which is not a claim that there is no
-// divergence, only that nothing was derived here to compare with.
+// tracked for the pipeline is reparsed, remapped and compared again.
+//
+// The pipeline is opened through the catalog first, on every call, so the
+// location is validated as every other pipeline route validates it: a root
+// outside the roots is KindNotAuthorized, a stored root that is gone
+// KindRootUnavailable, a directory holding no listed pipeline KindNotFound and
+// a language with no parser wired KindUnavailable, and no empty report ever
+// echoes a location the catalog refuses. A pipeline nothing has been derived
+// for is opened (so the location is validated) but nothing is read; it
+// answers an empty report, which is not a claim that there is no divergence,
+// only that nothing was derived here to compare with.
+//
+// The cost is one read of pipeline.yaml per call, tracked or not, and the
+// apply gate in internal/httpapi calls Check on every apply.
 func (s *Store) Check(ctx context.Context, location catalog.Location) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	files := s.sessions[key(location)]
-	if len(files) == 0 {
-		return s.reportLocked(location), nil
-	}
 	language, fault := s.languageOf(location)
 	if fault != nil {
 		return nil, fault
+	}
+	files := s.sessions[key(location)]
+	if len(files) == 0 {
+		return s.reportLocked(location), nil
 	}
 	for _, path := range sortedPaths(files) {
 		if fault := s.visit(ctx, location, language, path, true); fault != nil {
@@ -349,11 +365,23 @@ func (s *Store) Forget(location catalog.Location) {
 }
 
 // Resolve records one choice per stage and answers the report as it then
-// stands. Every resolution has to name a stage the standing report holds a
-// conflict for, or the whole request is KindInvalid and none of them is
-// recorded: a resolve either applies all of them or applies none. keepGraph
-// on a stage the graph holds no version of (one only the source has) is
-// KindInvalid too, because there is nothing to keep.
+// stands. A resolve either applies all of its resolutions or applies none.
+//
+// The shape is checked first, for every resolution, before anything is
+// looked up: no resolutions, a choice that is neither keepGraph nor
+// keepSource, or the same path and block id twice is KindInvalid. Then the
+// pipeline is opened through the catalog, as Check opens it, so a location
+// the catalog refuses answers its kind (KindInvalid for a malformed one,
+// KindNotAuthorized, KindRootUnavailable, KindNotFound) and never reads as a
+// missing conflict; that is one read of pipeline.yaml per resolve. Then
+// every resolution has to name a stage the standing report holds a conflict
+// for: a
+// path or block id it holds no conflict for is KindNotFound ("there is no
+// such conflict to resolve in this pipeline"), because the request is well
+// formed and names something that is not there, and the whole request is
+// refused with nothing recorded. keepGraph on a stage the graph holds no
+// version of (one only the source has) is KindInvalid, because there is
+// nothing to keep.
 //
 // A resolution names a path, a block id and a choice and carries no hash, so
 // it acts on the stage as the last trigger left it in the snapshot, not on the
@@ -382,14 +410,6 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 	if len(resolutions) == 0 {
 		return nil, &Error{Kind: KindInvalid}
 	}
-	s.mutex.Lock()
-	defer s.mutex.Unlock()
-	files := s.sessions[key(location)]
-	type target struct {
-		file  *snapshot
-		stage *stage
-	}
-	targets := make([]target, 0, len(resolutions))
 	seen := map[string]bool{}
 	for _, resolution := range resolutions {
 		if resolution.Choice != KeepGraph && resolution.Choice != KeepSource {
@@ -400,9 +420,22 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 			return nil, &Error{Kind: KindInvalid}
 		}
 		seen[at] = true
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if _, fault := s.languageOf(location); fault != nil {
+		return nil, fault
+	}
+	files := s.sessions[key(location)]
+	type target struct {
+		file  *snapshot
+		stage *stage
+	}
+	targets := make([]target, 0, len(resolutions))
+	for _, resolution := range resolutions {
 		file := files[resolution.Path]
 		if file == nil || !hasConflictFor(file, resolution.BlockID) {
-			return nil, &Error{Kind: KindInvalid}
+			return nil, &Error{Kind: KindNotFound}
 		}
 		found := stageOf(file, resolution.BlockID)
 		if found == nil {
