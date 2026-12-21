@@ -338,9 +338,6 @@ func workcopyKindOf(kind workcopy.ErrorKind) WorkcopyErrorKind {
 	return WorkcopyErrorKindIo
 }
 
-// writeWorkcopyError answers a failed working-copy request from the
-// *workcopy.Error err is: its kind's status and sentence, the root's reason
-// for rootUnavailable, and every drifted file for drift.
 // gateLocationRefusal is the conflict check's refusal of the location
 // itself as the working-copy error of the same kind, or nil for anything
 // else. invalid, notAuthorized, rootUnavailable and notFound are only ever
@@ -367,6 +364,9 @@ func gateLocationRefusal(err error) *workcopy.Error {
 	return nil
 }
 
+// writeWorkcopyError answers a failed working-copy request from the
+// *workcopy.Error err is: its kind's status and sentence, the root's reason
+// for rootUnavailable, and every drifted file for drift.
 func writeWorkcopyError(w http.ResponseWriter, err error) {
 	var fault *workcopy.Error
 	if !errors.As(err, &fault) {

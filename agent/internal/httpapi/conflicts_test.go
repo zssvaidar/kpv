@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"maps"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -79,7 +80,11 @@ type conflictTree struct {
 	home, root, dir string
 	location        catalog.Location
 	copies          *workcopy.Store
+	store           *conflicts.Store
 	server          *testServer
+	// options is what server was started with, so a test can start a second
+	// server over the same tree with one field changed.
+	options Options
 }
 
 func newConflictTree(t *testing.T, languages []conflicts.LanguageParser) *conflictTree {
@@ -130,11 +135,12 @@ func newConflictTree(t *testing.T, languages []conflicts.LanguageParser) *confli
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree.copies = copies
+	tree.copies, tree.store = copies, store
 	tree.location = catalog.Location{Root: tree.root, Directory: "orders"}
-	tree.server = startServer(t, Options{
+	tree.options = Options{
 		Browser: browser, Roots: roots, Pipelines: pipelines, Workcopies: copies, Conflicts: store,
-	})
+	}
+	tree.server = startServer(t, tree.options)
 	return tree
 }
 
@@ -1198,6 +1204,102 @@ func TestConflictsAPipelineThatDoesNotOpenIsUnreadableAndBlocksTheApply(t *testi
 			conflictFailureOf(t, tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepSource), ConflictErrorKindNotFound)
 			if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
 				t.Fatalf("the apply on the restored pipeline answered %s", answer)
+			}
+		})
+	}
+}
+
+// TestConflictsTheApplyGateRefusesALocationAsTheApplyDoes: the gate opens the
+// pipeline before workcopy.Apply runs, so it is the first to see a bad
+// location, and it answers it exactly as the apply route answers it without
+// the gate (#43's WorkcopyError shape and sentence, D-2). Each case stages a
+// change at the pipeline and then breaks the location, so #43's own apply,
+// which checks the staged revision before it looks at the location
+// (workcopy.Apply), reaches the location too; the same request is then sent
+// to the server with the conflicts service and to one without it over the
+// same tree, and the two answers are byte-identical. The query and the resolve
+// answer the same kind for the same location in their own words (D-1).
+//
+// A directory holding a NUL can never hold a staged copy, so without the gate
+// #43 answers it changed (no copy at that revision); with the gate it is the
+// location's own invalid, in the WorkcopyError shape. That one difference is
+// pinned as such rather than hidden.
+func TestConflictsTheApplyGateRefusesALocationAsTheApplyDoes(t *testing.T) {
+	cases := []struct {
+		name string
+		// breakIt runs after the stage and answers the location sent.
+		breakIt func(t *testing.T, tree *conflictTree) (root, directory string)
+		kind    WorkcopyErrorKind
+		reason  WorkcopyRootReason
+		// ungated is what the apply without the gate answers when it is not
+		// the same answer.
+		ungated WorkcopyErrorKind
+	}{
+		{name: "a directory with a NUL", kind: WorkcopyErrorKindInvalid, ungated: WorkcopyErrorKindChanged,
+			breakIt: func(_ *testing.T, tree *conflictTree) (string, string) { return tree.root, "ord\u0000ers" }},
+		{name: "a root outside the roots", kind: WorkcopyErrorKindNotAuthorized,
+			breakIt: func(t *testing.T, tree *conflictTree) (string, string) {
+				if _, err := tree.options.Roots.Revoke(tree.root); err != nil {
+					t.Fatal(err)
+				}
+				return tree.root, "orders"
+			}},
+		{name: "the root renamed away", kind: WorkcopyErrorKindRootUnavailable, reason: WorkcopyRootReasonNotFound,
+			breakIt: func(t *testing.T, tree *conflictTree) (string, string) {
+				if err := os.Rename(tree.root, tree.root+".moved"); err != nil {
+					t.Fatal(err)
+				}
+				return tree.root, "orders"
+			}},
+		{name: "a directory that is no pipeline", kind: WorkcopyErrorKindNotFound,
+			breakIt: func(t *testing.T, tree *conflictTree) (string, string) {
+				if err := os.Remove(filepath.Join(tree.dir, "pipeline.yaml")); err != nil {
+					t.Fatal(err)
+				}
+				return tree.root, "orders"
+			}},
+		{name: "an empty root", kind: WorkcopyErrorKindInvalid,
+			breakIt: func(*testing.T, *conflictTree) (string, string) { return "", "orders" }},
+	}
+	for _, kase := range cases {
+		t.Run(kase.name, func(t *testing.T) {
+			tree := newConflictTree(t, nil)
+			ungated := tree.options
+			ungated.Conflicts = nil
+			plain := startServer(t, ungated)
+			reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			revision := tree.stage(t, workcopy.Change{Path: "src/helper.go", Text: []byte("package main\n")})
+			root, directory := kase.breakIt(t, tree)
+			send := func(server *testServer, path string, body map[string]any) response {
+				want := server.allowed(path)
+				want.method = http.MethodPost
+				want.body = mustJSON(t, body)
+				want.headers = http.Header{"Content-Type": {"application/json"}}
+				return server.do(t, want)
+			}
+			apply := map[string]any{"root": root, "directory": directory, "revision": revision}
+
+			gated := send(tree.server, "/api/workcopies/apply", apply)
+			bare := send(plain, "/api/workcopies/apply", apply)
+			failure := workcopyFailureOf(t, gated, kase.kind)
+			if kase.reason != "" && (failure.Reason == nil || *failure.Reason != kase.reason) {
+				t.Fatalf("want the root's reason %s, got %+v", kase.reason, failure)
+			}
+			if kase.ungated != "" {
+				workcopyFailureOf(t, bare, kase.ungated)
+			} else if gated.Status != bare.Status || gated.Body != bare.Body {
+				t.Fatalf("the gate answers %s, the apply without it %s", gated, bare)
+			}
+
+			query := tree.server.do(t, tree.server.allowed("/api/pipelines/conflicts?"+url.Values{
+				"root": {root}, "directory": {directory}}.Encode()))
+			resolve := send(tree.server, "/api/pipelines/conflicts/resolve", map[string]any{"root": root, "directory": directory,
+				"resolutions": []any{map[string]any{"path": conflictSourcePath, "blockId": "kafkaSource-1", "choice": "keepSource"}}})
+			for name, answer := range map[string]response{"the query": query, "the resolve": resolve} {
+				got := conflictFailureOf(t, answer, ConflictErrorKind(kase.kind))
+				if kase.reason != "" && (got.Reason == nil || string(*got.Reason) != string(kase.reason)) {
+					t.Fatalf("%s: want the root's reason %s, got %+v", name, kase.reason, got)
+				}
 			}
 		})
 	}
