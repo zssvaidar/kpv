@@ -1,0 +1,4079 @@
+{
+  "$comment": "The one set of saved message set fixtures (#28, slice 1 A3). Both toolchains read this file: agent/internal/httpapi/messages_fixtures_test.go and packages/schema/src/messages-fixtures.test.ts. Never copy it per language. files are MessagesFile answers (the file on disk), sets are MessagesSet answers (GET /api/pipelines/messages/set), lists are MessagesList answers (GET /api/pipelines/messages), requests are MessagesSetWriteRequest bodies (PUT), deletes are MessagesSetDeleteRequest bodies (DELETE), written are MessagesWritten answers (PUT or DELETE) and errors are MessagesError answers. The pairings the schema states in words (valueEncoding base64 only with valueType text, a list's sha256 exactly when present, exactly one of expectedSha256 and expectedAbsent, reason exactly when rootUnavailable, sha256 only when changed, set names unique within a file) are held by both tests: a valid fixture keeps them, and the cases in pairingViolations pass the schema and break one.",
+  "files": {
+    "valid": [
+      {
+        "name": "no-sets",
+        "why": "A file with no sets is valid; the list it answers is empty.",
+        "body": {
+          "version": 1,
+          "sets": []
+        }
+      },
+      {
+        "name": "one-json-message",
+        "why": "A set with one json message whose value parses.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "{\"id\":1}",
+                  "valueType": "json",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "text-that-looks-like-json",
+        "why": "A text payload stays text even when it looks like JSON.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "{\"id\":1}",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "malformed-json-as-text",
+        "why": "Malformed JSON saved as text is valid, because text is never reparsed.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "{\"id\":",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty-text-payload",
+        "why": "An empty text payload is an empty payload, which is permitted.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty-json-payload",
+        "why": "The schema allows a json-typed empty value; the agent refuses it at save because it does not parse, which is not a schema pairing.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "",
+                  "valueType": "json",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "null-and-empty-keys",
+        "why": "A null key and an empty-string key are two distinct keys in two messages.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": null,
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "repeated-header-names",
+        "why": "Repeated header names are kept in order.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h",
+                      "value": "1"
+                    },
+                    {
+                      "name": "h",
+                      "value": "2"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty-and-null-header-values",
+        "why": "An empty header value and a null one are two distinct values.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h",
+                      "value": ""
+                    },
+                    {
+                      "name": "h",
+                      "value": null
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "base64-header-value",
+        "why": "A header value may carry the base64 marker.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h",
+                      "value": "gP8=",
+                      "valueEncoding": "base64"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "base64-payload",
+        "why": "A binary payload is base64 with valueType text, which is the only pairing the marker takes.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": null,
+                  "value": "gP8=",
+                  "valueEncoding": "base64",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty-set",
+        "why": "A set with no messages is valid.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "empty",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-of-64-characters",
+        "why": "A set name of exactly 64 characters is at the limit.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "fifty-sets",
+        "why": "A file holds up to 50 sets; these are s01 to s50, each empty.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "s01",
+              "messages": []
+            },
+            {
+              "name": "s02",
+              "messages": []
+            },
+            {
+              "name": "s03",
+              "messages": []
+            },
+            {
+              "name": "s04",
+              "messages": []
+            },
+            {
+              "name": "s05",
+              "messages": []
+            },
+            {
+              "name": "s06",
+              "messages": []
+            },
+            {
+              "name": "s07",
+              "messages": []
+            },
+            {
+              "name": "s08",
+              "messages": []
+            },
+            {
+              "name": "s09",
+              "messages": []
+            },
+            {
+              "name": "s10",
+              "messages": []
+            },
+            {
+              "name": "s11",
+              "messages": []
+            },
+            {
+              "name": "s12",
+              "messages": []
+            },
+            {
+              "name": "s13",
+              "messages": []
+            },
+            {
+              "name": "s14",
+              "messages": []
+            },
+            {
+              "name": "s15",
+              "messages": []
+            },
+            {
+              "name": "s16",
+              "messages": []
+            },
+            {
+              "name": "s17",
+              "messages": []
+            },
+            {
+              "name": "s18",
+              "messages": []
+            },
+            {
+              "name": "s19",
+              "messages": []
+            },
+            {
+              "name": "s20",
+              "messages": []
+            },
+            {
+              "name": "s21",
+              "messages": []
+            },
+            {
+              "name": "s22",
+              "messages": []
+            },
+            {
+              "name": "s23",
+              "messages": []
+            },
+            {
+              "name": "s24",
+              "messages": []
+            },
+            {
+              "name": "s25",
+              "messages": []
+            },
+            {
+              "name": "s26",
+              "messages": []
+            },
+            {
+              "name": "s27",
+              "messages": []
+            },
+            {
+              "name": "s28",
+              "messages": []
+            },
+            {
+              "name": "s29",
+              "messages": []
+            },
+            {
+              "name": "s30",
+              "messages": []
+            },
+            {
+              "name": "s31",
+              "messages": []
+            },
+            {
+              "name": "s32",
+              "messages": []
+            },
+            {
+              "name": "s33",
+              "messages": []
+            },
+            {
+              "name": "s34",
+              "messages": []
+            },
+            {
+              "name": "s35",
+              "messages": []
+            },
+            {
+              "name": "s36",
+              "messages": []
+            },
+            {
+              "name": "s37",
+              "messages": []
+            },
+            {
+              "name": "s38",
+              "messages": []
+            },
+            {
+              "name": "s39",
+              "messages": []
+            },
+            {
+              "name": "s40",
+              "messages": []
+            },
+            {
+              "name": "s41",
+              "messages": []
+            },
+            {
+              "name": "s42",
+              "messages": []
+            },
+            {
+              "name": "s43",
+              "messages": []
+            },
+            {
+              "name": "s44",
+              "messages": []
+            },
+            {
+              "name": "s45",
+              "messages": []
+            },
+            {
+              "name": "s46",
+              "messages": []
+            },
+            {
+              "name": "s47",
+              "messages": []
+            },
+            {
+              "name": "s48",
+              "messages": []
+            },
+            {
+              "name": "s49",
+              "messages": []
+            },
+            {
+              "name": "s50",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "hundred-messages",
+        "why": "A set holds up to 100 messages, the replay input cap.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "big",
+              "messages": [
+                {
+                  "key": "k0",
+                  "value": "m0",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k1",
+                  "value": "m1",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k2",
+                  "value": "m2",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k3",
+                  "value": "m3",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k4",
+                  "value": "m4",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k5",
+                  "value": "m5",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k6",
+                  "value": "m6",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k7",
+                  "value": "m7",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k8",
+                  "value": "m8",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k9",
+                  "value": "m9",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k10",
+                  "value": "m10",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k11",
+                  "value": "m11",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k12",
+                  "value": "m12",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k13",
+                  "value": "m13",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k14",
+                  "value": "m14",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k15",
+                  "value": "m15",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k16",
+                  "value": "m16",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k17",
+                  "value": "m17",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k18",
+                  "value": "m18",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k19",
+                  "value": "m19",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k20",
+                  "value": "m20",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k21",
+                  "value": "m21",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k22",
+                  "value": "m22",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k23",
+                  "value": "m23",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k24",
+                  "value": "m24",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k25",
+                  "value": "m25",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k26",
+                  "value": "m26",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k27",
+                  "value": "m27",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k28",
+                  "value": "m28",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k29",
+                  "value": "m29",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k30",
+                  "value": "m30",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k31",
+                  "value": "m31",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k32",
+                  "value": "m32",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k33",
+                  "value": "m33",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k34",
+                  "value": "m34",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k35",
+                  "value": "m35",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k36",
+                  "value": "m36",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k37",
+                  "value": "m37",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k38",
+                  "value": "m38",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k39",
+                  "value": "m39",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k40",
+                  "value": "m40",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k41",
+                  "value": "m41",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k42",
+                  "value": "m42",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k43",
+                  "value": "m43",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k44",
+                  "value": "m44",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k45",
+                  "value": "m45",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k46",
+                  "value": "m46",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k47",
+                  "value": "m47",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k48",
+                  "value": "m48",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k49",
+                  "value": "m49",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k50",
+                  "value": "m50",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k51",
+                  "value": "m51",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k52",
+                  "value": "m52",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k53",
+                  "value": "m53",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k54",
+                  "value": "m54",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k55",
+                  "value": "m55",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k56",
+                  "value": "m56",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k57",
+                  "value": "m57",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k58",
+                  "value": "m58",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k59",
+                  "value": "m59",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k60",
+                  "value": "m60",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k61",
+                  "value": "m61",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k62",
+                  "value": "m62",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k63",
+                  "value": "m63",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k64",
+                  "value": "m64",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k65",
+                  "value": "m65",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k66",
+                  "value": "m66",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k67",
+                  "value": "m67",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k68",
+                  "value": "m68",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k69",
+                  "value": "m69",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k70",
+                  "value": "m70",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k71",
+                  "value": "m71",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k72",
+                  "value": "m72",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k73",
+                  "value": "m73",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k74",
+                  "value": "m74",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k75",
+                  "value": "m75",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k76",
+                  "value": "m76",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k77",
+                  "value": "m77",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k78",
+                  "value": "m78",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k79",
+                  "value": "m79",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k80",
+                  "value": "m80",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k81",
+                  "value": "m81",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k82",
+                  "value": "m82",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k83",
+                  "value": "m83",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k84",
+                  "value": "m84",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k85",
+                  "value": "m85",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k86",
+                  "value": "m86",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k87",
+                  "value": "m87",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k88",
+                  "value": "m88",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k89",
+                  "value": "m89",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k90",
+                  "value": "m90",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k91",
+                  "value": "m91",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k92",
+                  "value": "m92",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k93",
+                  "value": "m93",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k94",
+                  "value": "m94",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k95",
+                  "value": "m95",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k96",
+                  "value": "m96",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k97",
+                  "value": "m97",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k98",
+                  "value": "m98",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k99",
+                  "value": "m99",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "sixty-four-headers",
+        "why": "A message holds up to 64 headers.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h0",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h1",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h2",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h3",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h4",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h5",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h6",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h7",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h8",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h9",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h10",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h11",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h12",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h13",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h14",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h15",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h16",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h17",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h18",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h19",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h20",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h21",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h22",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h23",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h24",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h25",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h26",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h27",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h28",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h29",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h30",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h31",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h32",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h33",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h34",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h35",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h36",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h37",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h38",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h39",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h40",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h41",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h42",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h43",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h44",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h45",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h46",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h47",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h48",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h49",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h50",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h51",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h52",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h53",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h54",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h55",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h56",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h57",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h58",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h59",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h60",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h61",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h62",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h63",
+                      "value": "v"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "version-2",
+        "why": "Only version 1 exists.",
+        "body": {
+          "version": 2,
+          "sets": []
+        }
+      },
+      {
+        "name": "version-0",
+        "why": "Only version 1 exists.",
+        "body": {
+          "version": 0,
+          "sets": []
+        }
+      },
+      {
+        "name": "version-missing",
+        "why": "The version is required.",
+        "body": {
+          "sets": []
+        }
+      },
+      {
+        "name": "sets-missing",
+        "why": "The sets are required.",
+        "body": {
+          "version": 1
+        }
+      },
+      {
+        "name": "sets-as-object",
+        "why": "The sets are an array.",
+        "body": {
+          "version": 1,
+          "sets": {}
+        }
+      },
+      {
+        "name": "extra-top-level-member",
+        "why": "Nothing else is stored at the top level.",
+        "body": {
+          "version": 1,
+          "sets": [],
+          "extra": true
+        }
+      },
+      {
+        "name": "set-without-name",
+        "why": "A set has a name.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "set-with-101-messages",
+        "why": "A set holds at most 100 messages.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "big",
+              "messages": [
+                {
+                  "key": "k0",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k2",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k3",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k4",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k5",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k6",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k7",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k8",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k9",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k10",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k11",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k12",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k13",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k14",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k15",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k16",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k17",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k18",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k19",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k20",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k21",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k22",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k23",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k24",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k25",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k26",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k27",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k28",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k29",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k30",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k31",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k32",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k33",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k34",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k35",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k36",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k37",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k38",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k39",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k40",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k41",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k42",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k43",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k44",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k45",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k46",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k47",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k48",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k49",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k50",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k51",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k52",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k53",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k54",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k55",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k56",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k57",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k58",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k59",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k60",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k61",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k62",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k63",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k64",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k65",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k66",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k67",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k68",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k69",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k70",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k71",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k72",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k73",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k74",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k75",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k76",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k77",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k78",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k79",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k80",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k81",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k82",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k83",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k84",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k85",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k86",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k87",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k88",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k89",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k90",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k91",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k92",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k93",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k94",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k95",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k96",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k97",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k98",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k99",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                },
+                {
+                  "key": "k100",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "51-sets",
+        "why": "A file holds at most 50 sets.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "t01",
+              "messages": []
+            },
+            {
+              "name": "t02",
+              "messages": []
+            },
+            {
+              "name": "t03",
+              "messages": []
+            },
+            {
+              "name": "t04",
+              "messages": []
+            },
+            {
+              "name": "t05",
+              "messages": []
+            },
+            {
+              "name": "t06",
+              "messages": []
+            },
+            {
+              "name": "t07",
+              "messages": []
+            },
+            {
+              "name": "t08",
+              "messages": []
+            },
+            {
+              "name": "t09",
+              "messages": []
+            },
+            {
+              "name": "t10",
+              "messages": []
+            },
+            {
+              "name": "t11",
+              "messages": []
+            },
+            {
+              "name": "t12",
+              "messages": []
+            },
+            {
+              "name": "t13",
+              "messages": []
+            },
+            {
+              "name": "t14",
+              "messages": []
+            },
+            {
+              "name": "t15",
+              "messages": []
+            },
+            {
+              "name": "t16",
+              "messages": []
+            },
+            {
+              "name": "t17",
+              "messages": []
+            },
+            {
+              "name": "t18",
+              "messages": []
+            },
+            {
+              "name": "t19",
+              "messages": []
+            },
+            {
+              "name": "t20",
+              "messages": []
+            },
+            {
+              "name": "t21",
+              "messages": []
+            },
+            {
+              "name": "t22",
+              "messages": []
+            },
+            {
+              "name": "t23",
+              "messages": []
+            },
+            {
+              "name": "t24",
+              "messages": []
+            },
+            {
+              "name": "t25",
+              "messages": []
+            },
+            {
+              "name": "t26",
+              "messages": []
+            },
+            {
+              "name": "t27",
+              "messages": []
+            },
+            {
+              "name": "t28",
+              "messages": []
+            },
+            {
+              "name": "t29",
+              "messages": []
+            },
+            {
+              "name": "t30",
+              "messages": []
+            },
+            {
+              "name": "t31",
+              "messages": []
+            },
+            {
+              "name": "t32",
+              "messages": []
+            },
+            {
+              "name": "t33",
+              "messages": []
+            },
+            {
+              "name": "t34",
+              "messages": []
+            },
+            {
+              "name": "t35",
+              "messages": []
+            },
+            {
+              "name": "t36",
+              "messages": []
+            },
+            {
+              "name": "t37",
+              "messages": []
+            },
+            {
+              "name": "t38",
+              "messages": []
+            },
+            {
+              "name": "t39",
+              "messages": []
+            },
+            {
+              "name": "t40",
+              "messages": []
+            },
+            {
+              "name": "t41",
+              "messages": []
+            },
+            {
+              "name": "t42",
+              "messages": []
+            },
+            {
+              "name": "t43",
+              "messages": []
+            },
+            {
+              "name": "t44",
+              "messages": []
+            },
+            {
+              "name": "t45",
+              "messages": []
+            },
+            {
+              "name": "t46",
+              "messages": []
+            },
+            {
+              "name": "t47",
+              "messages": []
+            },
+            {
+              "name": "t48",
+              "messages": []
+            },
+            {
+              "name": "t49",
+              "messages": []
+            },
+            {
+              "name": "t50",
+              "messages": []
+            },
+            {
+              "name": "t51",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "message-missing-valueType",
+        "why": "valueType is required.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "k",
+                  "value": "v",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "valueType-binary",
+        "why": "valueType is json or text.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "binary",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "message-missing-headers",
+        "why": "headers is required.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "k",
+                  "value": "v",
+                  "valueType": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "message-with-timestamp",
+        "why": "Provenance is not stored, so timestamp is refused.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [],
+                  "timestamp": "2026-12-21T00:00:00Z"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "value-null",
+        "why": "A payload is never null; it is the empty string.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": null,
+                  "valueType": "text",
+                  "headers": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "value-encoding-text",
+        "why": "The encoding enum is base64 only.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [],
+                  "valueEncoding": "text"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "header-empty-name",
+        "why": "A header name has at least one character.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "",
+                      "value": "v"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "header-missing-value",
+        "why": "A header's value is required, null or a string.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "65-headers",
+        "why": "A message holds at most 64 headers.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "v",
+                  "valueType": "text",
+                  "headers": [
+                    {
+                      "name": "h0",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h1",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h2",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h3",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h4",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h5",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h6",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h7",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h8",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h9",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h10",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h11",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h12",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h13",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h14",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h15",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h16",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h17",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h18",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h19",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h20",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h21",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h22",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h23",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h24",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h25",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h26",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h27",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h28",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h29",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h30",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h31",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h32",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h33",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h34",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h35",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h36",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h37",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h38",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h39",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h40",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h41",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h42",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h43",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h44",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h45",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h46",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h47",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h48",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h49",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h50",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h51",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h52",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h53",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h54",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h55",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h56",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h57",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h58",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h59",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h60",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h61",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h62",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h63",
+                      "value": "v"
+                    },
+                    {
+                      "name": "h64",
+                      "value": "v"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-with-slash",
+        "why": "A name is a label, not a path.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "a/b",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-traversal",
+        "why": "A traversal name is refused, not sanitized.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "../x",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "empty-name",
+        "why": "A name has at least one character.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-leading-dot",
+        "why": "The first character is a letter or digit.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": ".a",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-trailing-dot",
+        "why": "The last character is not a dot.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "a.",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-65-characters",
+        "why": "A name is at most 64 characters.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-with-space",
+        "why": "A name holds no space.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "a b",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "name-non-ascii",
+        "why": "A name is ASCII letters, digits, dot, underscore and hyphen only.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "café",
+              "messages": []
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "sets": {
+    "valid": [
+      {
+        "name": "get-answer",
+        "why": "A GET answer: one set with its name, one message and the file's hash.",
+        "body": {
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            }
+          ],
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "empty-get-answer",
+        "why": "An empty set with the file's hash.",
+        "body": {
+          "name": "empty",
+          "messages": [],
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "missing-sha256",
+        "why": "The hash of the file is required.",
+        "body": {
+          "name": "orders",
+          "messages": []
+        }
+      },
+      {
+        "name": "uppercase-sha256",
+        "why": "The hash is lowercase hex.",
+        "body": {
+          "name": "orders",
+          "messages": [],
+          "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        }
+      },
+      {
+        "name": "sha256-63-characters",
+        "why": "The hash is 64 hex characters.",
+        "body": {
+          "name": "orders",
+          "messages": [],
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "more-than-100-messages",
+        "why": "A set holds at most 100 messages.",
+        "body": {
+          "name": "big",
+          "messages": [
+            {
+              "key": "k0",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k1",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k2",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k3",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k4",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k5",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k6",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k7",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k8",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k9",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k10",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k11",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k12",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k13",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k14",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k15",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k16",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k17",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k18",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k19",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k20",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k21",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k22",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k23",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k24",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k25",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k26",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k27",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k28",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k29",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k30",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k31",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k32",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k33",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k34",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k35",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k36",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k37",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k38",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k39",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k40",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k41",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k42",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k43",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k44",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k45",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k46",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k47",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k48",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k49",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k50",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k51",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k52",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k53",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k54",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k55",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k56",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k57",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k58",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k59",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k60",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k61",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k62",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k63",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k64",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k65",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k66",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k67",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k68",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k69",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k70",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k71",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k72",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k73",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k74",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k75",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k76",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k77",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k78",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k79",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k80",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k81",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k82",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k83",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k84",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k85",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k86",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k87",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k88",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k89",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k90",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k91",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k92",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k93",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k94",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k95",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k96",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k97",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k98",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k99",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            },
+            {
+              "key": "k100",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            }
+          ],
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  "lists": {
+    "valid": [
+      {
+        "name": "no-file",
+        "why": "No messages file: present is false, and the list is empty, which is not an error.",
+        "body": {
+          "present": false,
+          "sets": []
+        }
+      },
+      {
+        "name": "one-file",
+        "why": "A file with two-message set and the hash of the whole file.",
+        "body": {
+          "present": true,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sets": [
+            {
+              "name": "smoke",
+              "count": 2
+            }
+          ]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "missing-present",
+        "why": "present is required.",
+        "body": {
+          "sets": []
+        }
+      },
+      {
+        "name": "negative-count",
+        "why": "A count is never negative.",
+        "body": {
+          "present": true,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sets": [
+            {
+              "name": "smoke",
+              "count": -1
+            }
+          ]
+        }
+      },
+      {
+        "name": "summary-without-name",
+        "why": "A summary names its set.",
+        "body": {
+          "present": true,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sets": [
+            {
+              "count": 1
+            }
+          ]
+        }
+      },
+      {
+        "name": "extra-member",
+        "why": "Nothing else is carried.",
+        "body": {
+          "present": true,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sets": [],
+          "truncated": false
+        }
+      }
+    ]
+  },
+  "requests": {
+    "valid": [
+      {
+        "name": "with-expected-sha256",
+        "why": "A replace of an existing file, guarded by the hash the list answered.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            }
+          ],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "with-expected-absent",
+        "why": "A create of the messages file, which does not exist yet.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            }
+          ],
+          "expectedAbsent": true
+        }
+      },
+      {
+        "name": "with-directory",
+        "why": "A pipeline in a directory of its root names it.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "v",
+              "valueType": "text",
+              "headers": []
+            }
+          ],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "with-empty-messages",
+        "why": "A set may be saved with no messages.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "name": "empty",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "missing-root",
+        "why": "root is required.",
+        "body": {
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "empty-root",
+        "why": "root is not empty.",
+        "body": {
+          "root": "",
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "missing-name",
+        "why": "name is required.",
+        "body": {
+          "root": "/home/user/code",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "missing-messages",
+        "why": "messages is required.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "expected-absent-false",
+        "why": "expectedAbsent is only true.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": [],
+          "expectedAbsent": false
+        }
+      },
+      {
+        "name": "malformed-expected-sha256",
+        "why": "The hash is lowercase hex, 64 characters.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "xyz"
+        }
+      },
+      {
+        "name": "empty-directory",
+        "why": "directory, when present, is not empty.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "",
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "extra-member-force",
+        "why": "There is no force field.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "force": true
+        }
+      }
+    ]
+  },
+  "deletes": {
+    "valid": [
+      {
+        "name": "root-name-hash",
+        "why": "Delete a named set from a file the hash of which is known.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "with-directory",
+        "why": "Delete a set of a pipeline in a directory.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "name": "orders",
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "missing-expected-sha256",
+        "why": "Deleting needs a file, so expectedSha256 is required.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders"
+        }
+      },
+      {
+        "name": "expected-absent-present",
+        "why": "expectedAbsent is not a field of delete.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "expectedAbsent": true
+        }
+      },
+      {
+        "name": "missing-name",
+        "why": "name is required.",
+        "body": {
+          "root": "/home/user/code",
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  },
+  "written": {
+    "valid": [
+      {
+        "name": "hash",
+        "why": "A successful write answers the hash of the whole file.",
+        "body": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "missing-sha256",
+        "why": "The hash is required.",
+        "body": {}
+      },
+      {
+        "name": "extra-member",
+        "why": "Nothing else is carried.",
+        "body": {
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "count": 1
+        }
+      }
+    ]
+  },
+  "errors": {
+    "valid": [
+      {
+        "name": "invalid",
+        "why": "The invalid kind of messages error.",
+        "body": {
+          "error": "invalid",
+          "message": "The request is not well formed."
+        }
+      },
+      {
+        "name": "notAuthorized",
+        "why": "The notAuthorized kind of messages error.",
+        "body": {
+          "error": "notAuthorized",
+          "message": "The root is not authorized."
+        }
+      },
+      {
+        "name": "rootUnavailable",
+        "why": "The rootUnavailable kind of messages error.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "The root is unavailable.",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "notFound",
+        "why": "The notFound kind of messages error.",
+        "body": {
+          "error": "notFound",
+          "message": "No such pipeline or set."
+        }
+      },
+      {
+        "name": "unreadable",
+        "why": "The unreadable kind of messages error.",
+        "body": {
+          "error": "unreadable",
+          "message": "The messages file cannot be read."
+        }
+      },
+      {
+        "name": "changed",
+        "why": "The changed kind of messages error.",
+        "body": {
+          "error": "changed",
+          "message": "The messages file changed since it was read.",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      {
+        "name": "exists",
+        "why": "The exists kind of messages error.",
+        "body": {
+          "error": "exists",
+          "message": "A messages file already exists."
+        }
+      },
+      {
+        "name": "tooLarge",
+        "why": "The tooLarge kind of messages error.",
+        "body": {
+          "error": "tooLarge",
+          "message": "The messages file is too large."
+        }
+      },
+      {
+        "name": "io",
+        "why": "The io kind of messages error.",
+        "body": {
+          "error": "io",
+          "message": "The request could not be completed."
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "unknown-kind",
+        "why": "The kind is one of the nine.",
+        "body": {
+          "error": "forbidden",
+          "message": "x."
+        }
+      },
+      {
+        "name": "empty-message",
+        "why": "The message is a sentence.",
+        "body": {
+          "error": "io",
+          "message": ""
+        }
+      },
+      {
+        "name": "reason-outside-enum",
+        "why": "The reason is a source root reason.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "x.",
+          "reason": "unknown"
+        }
+      },
+      {
+        "name": "extra-member",
+        "why": "Nothing else is carried; no path.",
+        "body": {
+          "error": "io",
+          "message": "x.",
+          "path": "/x"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "files": [
+      {
+        "name": "duplicate-set-names",
+        "why": "Two sets hold the same name, which a file may not do.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": []
+            },
+            {
+              "name": "orders",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "json-base64-in-first-set",
+        "why": "A json-typed message carries valueEncoding base64, which only a text value may.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "{\"id\":1}",
+                  "valueType": "json",
+                  "headers": [],
+                  "valueEncoding": "base64"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "json-base64-in-later-set",
+        "why": "The same pairing broken in a later set, so the first set alone is not the check.",
+        "body": {
+          "version": 1,
+          "sets": [
+            {
+              "name": "orders",
+              "messages": []
+            },
+            {
+              "name": "more",
+              "messages": [
+                {
+                  "key": "order-1",
+                  "value": "{\"id\":1}",
+                  "valueType": "json",
+                  "headers": [],
+                  "valueEncoding": "base64"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "sets": [
+      {
+        "name": "json-base64-in-get-answer",
+        "why": "A GET answer holds a json-typed message with base64, which only text may carry.",
+        "body": {
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "{\"id\":1}",
+              "valueType": "json",
+              "headers": [],
+              "valueEncoding": "base64"
+            }
+          ],
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "requests": [
+      {
+        "name": "both-guards",
+        "why": "Both expectedSha256 and expectedAbsent are sent.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": [],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "expectedAbsent": true
+        }
+      },
+      {
+        "name": "neither-guard",
+        "why": "Neither expectedSha256 nor expectedAbsent is sent.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": []
+        }
+      },
+      {
+        "name": "json-base64-in-request",
+        "why": "A write carries a json-typed message with base64.",
+        "body": {
+          "root": "/home/user/code",
+          "name": "orders",
+          "messages": [
+            {
+              "key": "order-1",
+              "value": "{\"id\":1}",
+              "valueType": "json",
+              "headers": [],
+              "valueEncoding": "base64"
+            }
+          ],
+          "expectedSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ],
+    "lists": [
+      {
+        "name": "present-without-sha256",
+        "why": "present is true, so the hash is present.",
+        "body": {
+          "present": true,
+          "sets": []
+        }
+      },
+      {
+        "name": "absent-with-sha256",
+        "why": "present is false, so the hash is absent.",
+        "body": {
+          "present": false,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sets": []
+        }
+      }
+    ],
+    "errors": [
+      {
+        "name": "root-unavailable-without-reason",
+        "why": "rootUnavailable names its reason.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "x."
+        }
+      },
+      {
+        "name": "reason-on-notFound",
+        "why": "A reason rides only with rootUnavailable.",
+        "body": {
+          "error": "notFound",
+          "message": "x.",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "sha256-on-exists",
+        "why": "A hash rides only with changed.",
+        "body": {
+          "error": "exists",
+          "message": "x.",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    ]
+  }
+}
