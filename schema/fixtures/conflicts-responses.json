@@ -1,0 +1,1486 @@
+{
+  "requests": {
+    "valid": [
+      {
+        "name": "one resolution keeps the source",
+        "why": "a directory of a root, one stage resolved to the source's configuration",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "one resolution keeps the graph",
+        "why": "the root itself is the pipeline, so directory is absent",
+        "body": {
+          "root": "/home/user/code/orders",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepGraph"
+            }
+          ]
+        }
+      },
+      {
+        "name": "two resolutions in two files",
+        "why": "one choice per stage, each naming its file and block id",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            },
+            {
+              "path": "pipeline/app.py",
+              "blockId": "kafkaSource-1",
+              "choice": "keepGraph"
+            }
+          ]
+        }
+      },
+      {
+        "name": "the longest allowed path",
+        "why": "a path of 512 characters is the most the schema takes",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "blockId": "kafkaSource-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no root",
+        "why": "every resolve names the listed root the pipeline is in",
+        "body": {
+          "directory": "orders",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an empty root",
+        "why": "an empty root names no listed root",
+        "body": {
+          "root": "",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "no resolutions",
+        "why": "a resolve with no resolutions is not a request",
+        "body": {
+          "root": "/home/user/code"
+        }
+      },
+      {
+        "name": "resolutions is empty",
+        "why": "minItems is 1: a resolve resolves at least one stage",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": []
+        }
+      },
+      {
+        "name": "a resolution without a path",
+        "why": "each resolution names its file",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a resolution without a block id",
+        "why": "each resolution names the stage",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a resolution without a choice",
+        "why": "each resolution says what is kept",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a choice that is not one of the two",
+        "why": "the choices are keepSource and keepGraph; there is no merge",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "merge"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a path that starts with a slash",
+        "why": "paths are relative to the pipeline",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "/main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a path that starts with a dot",
+        "why": "paths never start with a dot",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": ".hidden.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a path of 513 characters",
+        "why": "one character over the 512 the schema allows",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a block id that starts with a digit",
+        "why": "a block id starts with a letter",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "1filter",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a block id of 64 characters",
+        "why": "a block id is at most 63 characters",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an extra field on the request",
+        "why": "a resolve takes root, directory and resolutions; no flag rides along",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ],
+          "force": true
+        }
+      },
+      {
+        "name": "an extra field on a resolution",
+        "why": "a resolution is exactly path, blockId and choice",
+        "body": {
+          "root": "/home/user/code",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource",
+              "note": "x"
+            }
+          ]
+        }
+      },
+      {
+        "name": "an empty directory",
+        "why": "directory is left out for a root that is itself the pipeline, never sent empty",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "",
+          "resolutions": [
+            {
+              "path": "main.go",
+              "blockId": "filter-1",
+              "choice": "keepSource"
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "reports": {
+    "valid": [
+      {
+        "name": "no files",
+        "why": "a pipeline nothing has been derived for has no files and is not blocked",
+        "body": {
+          "root": "r",
+          "files": [],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a parsed file with no findings",
+        "why": "a parsed file carries its hash and nothing blocks",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a parsed file with an auto-updated stage",
+        "why": "the graph followed the source, so the stage is reliable and not blocking",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "autoUpdated",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The filter stage followed the source.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 0 and amount < 100"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a conflict that blocks the apply",
+        "why": "both sides changed the stage, so the apply is blocked",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a kept graph warning",
+        "why": "the source was edited and the graph was kept; a warning, not a block",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "warning",
+                  "reliability": "reliable",
+                  "reason": "keptGraph",
+                  "message": "The graph's stage was kept over the source's edit.",
+                  "blockId": "kafkaSource-1",
+                  "graph": {
+                    "topic": "orders"
+                  },
+                  "source": {
+                    "topic": "orders-v2"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "an opaque adjacent stage",
+        "why": "a stage beside an opaque block cannot be compared, so the report is unreliable and names both blocks",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "pipeline/app.py",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "warning",
+                  "reliability": "unreliable",
+                  "reason": "opaqueAdjacent",
+                  "message": "A block next to this stage is opaque, so the stage is not compared.",
+                  "blockId": "kafkaSource-1",
+                  "opaqueBlockId": "filter-1",
+                  "graph": {
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "reason": "the graph holds the opaque block's text"
+                  },
+                  "source": {
+                    "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "reason": "the source holds the opaque block's text"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a file that no longer parses",
+        "why": "the parser's warnings are shown and the file blocks the apply",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parseFailed",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "findings": [
+                {
+                  "outcome": "parseFailed",
+                  "reliability": "unreliable",
+                  "reason": "parseFailed",
+                  "message": "The file no longer parses, so its stages are not compared."
+                }
+              ],
+              "messages": ["unexpected indent on line 12"]
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a missing file",
+        "why": "a file that is gone was not read, so it has no hash and blocks the apply",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "pipeline/app.py",
+              "state": "missing",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "unreliable",
+                  "reason": "missing",
+                  "message": "The file is gone, so its stages cannot be compared."
+                }
+              ],
+              "messages": []
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a report with a directory",
+        "why": "the pipeline is a directory inside the root",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "files": [],
+          "blocked": false
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no root",
+        "why": "every report names its root",
+        "body": {
+          "files": [],
+          "blocked": false
+        }
+      },
+      {
+        "name": "no blocked",
+        "why": "every report says whether it blocks",
+        "body": {
+          "root": "r",
+          "files": []
+        }
+      },
+      {
+        "name": "no files",
+        "why": "every report lists its files",
+        "body": {
+          "root": "r",
+          "blocked": false
+        }
+      },
+      {
+        "name": "a file without messages",
+        "why": "every file carries messages, empty when there are none",
+        "body": {
+          "root": "r",
+          "blocked": false,
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "findings": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "a file without findings",
+        "why": "every file carries its findings, empty when there are none",
+        "body": {
+          "root": "r",
+          "blocked": false,
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "messages": []
+            }
+          ]
+        }
+      },
+      {
+        "name": "a sha256 in capitals",
+        "why": "a hash is lowercase hex",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a sha256 of 63 characters",
+        "why": "a SHA-256 is 64 hex characters",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a state that is not one of the three",
+        "why": "the states are parsed, parseFailed and missing",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "gone",
+              "findings": [],
+              "messages": []
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "an outcome that is not one of the four",
+        "why": "the outcomes are autoUpdated, conflict, parseFailed and warning",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "blocked",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a reliability that is not one of the two",
+        "why": "reliability is reliable or unreliable",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "maybe",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a reason that is not one of the eight",
+        "why": "the reasons are the eight the schema lists",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "other",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "an empty finding message",
+        "why": "a finding carries a sentence for a person",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a finding without a reason",
+        "why": "every finding names its reason",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "an extra field on the report",
+        "why": "a report is exactly root, directory, files and blocked",
+        "body": {
+          "root": "/home/user/code",
+          "files": [],
+          "blocked": false,
+          "extra": 1
+        }
+      },
+      {
+        "name": "an extra field on a finding",
+        "why": "a finding has only the fields the schema lists",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  },
+                  "note": "x"
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "an empty message in messages",
+        "why": "each message is a sentence",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [""]
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "an invalid block id",
+        "why": "a block id starts with a letter",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "1filter",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "blocked as a string",
+        "why": "blocked is a boolean",
+        "body": {
+          "root": "r",
+          "files": [],
+          "blocked": "false"
+        }
+      }
+    ]
+  },
+  "resolved": {
+    "valid": [
+      {
+        "name": "one stage resolved",
+        "why": "the resolve applied one choice and answers the report as it now stands",
+        "body": {
+          "resolved": 1,
+          "report": {
+            "root": "/home/user/code",
+            "files": [
+              {
+                "path": "main.go",
+                "state": "parsed",
+                "findings": [],
+                "messages": [],
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "blocked": false
+          }
+        }
+      },
+      {
+        "name": "two stages resolved",
+        "why": "resolved equals the number of resolutions sent",
+        "body": {
+          "resolved": 2,
+          "report": {
+            "root": "/home/user/code",
+            "files": [
+              {
+                "path": "main.go",
+                "state": "parsed",
+                "findings": [],
+                "messages": [],
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              },
+              {
+                "path": "pipeline/app.py",
+                "state": "parsed",
+                "findings": [],
+                "messages": [],
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "blocked": false
+          }
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "zero resolved",
+        "why": "resolved is at least 1",
+        "body": {
+          "resolved": 0,
+          "report": {
+            "root": "/home/user/code",
+            "files": [],
+            "blocked": false
+          }
+        }
+      },
+      {
+        "name": "negative resolved",
+        "why": "resolved is at least 1",
+        "body": {
+          "resolved": -1,
+          "report": {
+            "root": "/home/user/code",
+            "files": [],
+            "blocked": false
+          }
+        }
+      },
+      {
+        "name": "a fractional resolved",
+        "why": "resolved is a whole number",
+        "body": {
+          "resolved": 1.5,
+          "report": {
+            "root": "/home/user/code",
+            "files": [],
+            "blocked": false
+          }
+        }
+      },
+      {
+        "name": "no report",
+        "why": "every resolved answer carries the report",
+        "body": {
+          "resolved": 1
+        }
+      },
+      {
+        "name": "no resolved",
+        "why": "every resolved answer says how many stages",
+        "body": {
+          "report": {
+            "root": "/home/user/code",
+            "files": [],
+            "blocked": false
+          }
+        }
+      },
+      {
+        "name": "an invalid report inside",
+        "why": "the report inside is held to the report shape",
+        "body": {
+          "resolved": 1,
+          "report": {
+            "root": "r",
+            "files": []
+          }
+        }
+      }
+    ]
+  },
+  "errors": {
+    "valid": [
+      {
+        "name": "invalid",
+        "why": "the request is not one the route takes",
+        "body": {
+          "error": "invalid",
+          "message": "The request is not one this route takes."
+        }
+      },
+      {
+        "name": "notAuthorized",
+        "why": "the request does not carry the agent's token",
+        "body": {
+          "error": "notAuthorized",
+          "message": "The request is not authorized."
+        }
+      },
+      {
+        "name": "rootUnavailable",
+        "why": "the listed root is gone, so the reason is shown",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "The listed root is not available.",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "notFound",
+        "why": "the pipeline or file is not there",
+        "body": {
+          "error": "notFound",
+          "message": "The pipeline or file was not found."
+        }
+      },
+      {
+        "name": "reserved",
+        "why": "the path is one the tool never tracks",
+        "body": {
+          "error": "reserved",
+          "message": "That path is reserved and is not tracked."
+        }
+      },
+      {
+        "name": "generated",
+        "why": "a generated file is regenerated, never resolved by hand",
+        "body": {
+          "error": "generated",
+          "message": "A generated file cannot be resolved by hand."
+        }
+      },
+      {
+        "name": "link",
+        "why": "a link is not followed",
+        "body": {
+          "error": "link",
+          "message": "The path is a link and is not read."
+        }
+      },
+      {
+        "name": "changed",
+        "why": "the file changed since the last trigger read it",
+        "body": {
+          "error": "changed",
+          "message": "The file changed since it was last read."
+        }
+      },
+      {
+        "name": "notRegularFile",
+        "why": "only regular files are read",
+        "body": {
+          "error": "notRegularFile",
+          "message": "The path is not a regular file."
+        }
+      },
+      {
+        "name": "tooLarge",
+        "why": "the file is over the size the tool reads",
+        "body": {
+          "error": "tooLarge",
+          "message": "The file is too large to compare."
+        }
+      },
+      {
+        "name": "notText",
+        "why": "only text is compared",
+        "body": {
+          "error": "notText",
+          "message": "The file is not text, so it cannot be compared."
+        }
+      },
+      {
+        "name": "unreadable",
+        "why": "the file exists but cannot be read",
+        "body": {
+          "error": "unreadable",
+          "message": "The file cannot be read."
+        }
+      },
+      {
+        "name": "unavailable",
+        "why": "the tracker is not running for this pipeline",
+        "body": {
+          "error": "unavailable",
+          "message": "Conflict detection is not available for this pipeline."
+        }
+      },
+      {
+        "name": "conflict",
+        "why": "the apply gate refused on a report, which the error carries",
+        "body": {
+          "error": "conflict",
+          "message": "The apply is blocked by an unresolved conflict.",
+          "report": {
+            "root": "/home/user/code",
+            "files": [
+              {
+                "path": "main.go",
+                "state": "parsed",
+                "findings": [
+                  {
+                    "outcome": "conflict",
+                    "reliability": "reliable",
+                    "reason": "updated",
+                    "message": "The graph and the source both changed this stage.",
+                    "blockId": "filter-1",
+                    "graph": {
+                      "expression": "amount > 0"
+                    },
+                    "source": {
+                      "expression": "amount > 1"
+                    }
+                  }
+                ],
+                "messages": [],
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "blocked": true
+          }
+        }
+      },
+      {
+        "name": "io",
+        "why": "a read failed for a reason the tool does not describe",
+        "body": {
+          "error": "io",
+          "message": "The pipeline could not be read."
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "an unknown kind",
+        "why": "the kinds are the fifteen the schema lists",
+        "body": {
+          "error": "explode",
+          "message": "Something went wrong."
+        }
+      },
+      {
+        "name": "an empty message",
+        "why": "each error carries a sentence",
+        "body": {
+          "error": "io",
+          "message": ""
+        }
+      },
+      {
+        "name": "a reason outside the enum",
+        "why": "the reasons are the eight root reasons",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "The listed root is not available.",
+          "reason": "gone"
+        }
+      },
+      {
+        "name": "no message",
+        "why": "each error carries a sentence",
+        "body": {
+          "error": "io"
+        }
+      },
+      {
+        "name": "no error",
+        "why": "each error names its kind",
+        "body": {
+          "message": "The pipeline could not be read."
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "an error is exactly error, message, reason and report",
+        "body": {
+          "error": "io",
+          "message": "The pipeline could not be read.",
+          "detail": "x"
+        }
+      }
+    ]
+  },
+  "pairingViolations": {
+    "reports": [
+      {
+        "name": "blocked false while a finding conflicts",
+        "why": "a conflict blocks, so blocked must be true",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "updated",
+                  "message": "The graph and the source both changed this stage.",
+                  "blockId": "filter-1",
+                  "graph": {
+                    "expression": "amount > 0"
+                  },
+                  "source": {
+                    "expression": "amount > 1"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "blocked true with only parsed files",
+        "why": "blocked needs a blocking finding or a file that is not parsed",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "a parsed file without sha256",
+        "why": "a parsed file carries its hash",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": []
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "a missing file with sha256",
+        "why": "a file that is gone was not read, so it has no hash",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "missing",
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "unreliable",
+                  "reason": "missing",
+                  "message": "The file is gone, so its stages cannot be compared."
+                }
+              ],
+              "messages": []
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
+        "name": "messages on a parsed file",
+        "why": "messages are for a file that no longer parses",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": ["unexpected indent"],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "opaqueBlockId with reason unmatched",
+        "why": "opaqueBlockId is present exactly with opaqueAdjacent",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "warning",
+                  "reliability": "unreliable",
+                  "reason": "unmatched",
+                  "message": "No graph block matches this stage.",
+                  "opaqueBlockId": "filter-1"
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "opaqueAdjacent without opaqueBlockId",
+        "why": "opaqueAdjacent is present exactly with opaqueBlockId",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "warning",
+                  "reliability": "unreliable",
+                  "reason": "opaqueAdjacent",
+                  "message": "A block next to this stage is opaque, so the stage is not compared.",
+                  "blockId": "filter-1"
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "graph without blockId",
+        "why": "graph and source are present only with a blockId",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "warning",
+                  "reliability": "reliable",
+                  "reason": "keptGraph",
+                  "message": "The graph's stage was kept over the source's edit.",
+                  "graph": {
+                    "topic": "orders"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "files out of order",
+        "why": "files are sorted by path in byte order",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "b.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "path": "a.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      },
+      {
+        "name": "duplicate paths",
+        "why": "each path appears once",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "a.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            },
+            {
+              "path": "a.go",
+              "state": "parsed",
+              "findings": [],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": false
+        }
+      }
+    ],
+    "resolved": [
+      {
+        "name": "a report that breaks a pairing inside",
+        "why": "the report inside keeps every pairing, so this one does not",
+        "body": {
+          "resolved": 1,
+          "report": {
+            "root": "/home/user/code",
+            "files": [
+              {
+                "path": "main.go",
+                "state": "parsed",
+                "findings": [
+                  {
+                    "outcome": "conflict",
+                    "reliability": "reliable",
+                    "reason": "updated",
+                    "message": "The graph and the source both changed this stage.",
+                    "blockId": "filter-1",
+                    "graph": {
+                      "expression": "amount > 0"
+                    },
+                    "source": {
+                      "expression": "amount > 1"
+                    }
+                  }
+                ],
+                "messages": [],
+                "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+              }
+            ],
+            "blocked": false
+          }
+        }
+      }
+    ],
+    "errors": [
+      {
+        "name": "rootUnavailable without reason",
+        "why": "rootUnavailable carries its reason",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "The listed root is not available."
+        }
+      },
+      {
+        "name": "a reason on notFound",
+        "why": "reason is present exactly with rootUnavailable",
+        "body": {
+          "error": "notFound",
+          "message": "The pipeline or file was not found.",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "conflict without a report",
+        "why": "conflict carries the report the gate refused on",
+        "body": {
+          "error": "conflict",
+          "message": "The apply is blocked by an unresolved conflict."
+        }
+      },
+      {
+        "name": "a report on io",
+        "why": "report is present exactly with conflict",
+        "body": {
+          "error": "io",
+          "message": "The pipeline could not be read.",
+          "report": {
+            "root": "/home/user/code",
+            "files": [],
+            "blocked": false
+          }
+        }
+      }
+    ]
+  }
+}
