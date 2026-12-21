@@ -22,21 +22,25 @@ const location = { root: '/home/user/code', directory: 'orders' };
 const cleanReport = {
   steps: [
     { step: 'prerequisites', status: 'ok' },
+    { step: 'validation', status: 'ok' },
     { step: 'environment', status: 'ok' },
     { step: 'generate', status: 'ok' },
     { step: 'up', status: 'ok', output: 'fake-up-ok\n' },
     { step: 'cleanup', status: 'skipped' },
   ],
+  findings: [],
 };
 
 const cancelledReport = {
   steps: [
     { step: 'prerequisites', status: 'ok' },
+    { step: 'validation', status: 'ok' },
     { step: 'environment', status: 'ok' },
     { step: 'generate', status: 'ok' },
     { step: 'up', status: 'failed', output: 'build started\n' },
     { step: 'cleanup', status: 'ok' },
   ],
+  findings: [],
   problem: { kind: 'upFailed', processKind: 'canceled' },
 };
 
@@ -149,7 +153,12 @@ describe('parseDeployEvent', () => {
     ).toBeNull();
     expect(ok({ event: 'finished', deployId: 'd1', seq: 2 })).toBeNull();
     expect(
-      ok({ event: 'finished', deployId: 'd1', seq: 2, report: { steps: [] } }),
+      ok({
+        event: 'finished',
+        deployId: 'd1',
+        seq: 2,
+        report: { steps: [], findings: [] },
+      }),
     ).not.toBeNull();
     expect(ok({ event: 'started', deployId: 'd1', seq: 0 })).toBeNull();
     expect(ok({ event: 'mystery', deployId: 'd1', seq: 1 })).toBeNull();

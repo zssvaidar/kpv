@@ -267,3 +267,62 @@ func TestFindingsAreDeterministicAndInOrder(t *testing.T) {
 		t.Errorf("required-config findings are not in step order: %+v", first)
 	}
 }
+
+func TestCheckDoesNotMutateItsInput(t *testing.T) {
+	t.Parallel()
+	document := []byte(`{
+  "id": "orders",
+  "language": "python",
+  "source": { "id": "source", "type": "kafkaSource", "topic": "orders.in" },
+  "destination": { "id": "destination", "type": "kafkaDestination", "topic": "orders.out" },
+  "processingSteps": [
+    { "id": "enrich", "type": "customCode", "configuration": { "entrypoint": "enrich" } }
+  ],
+  "runtimeConfiguration": { "networkMode": "docker" }
+}`)
+	unchanged := append([]byte(nil), document...)
+	findings := Check(context.Background(), Input{JSON: document})
+	if len(findings) == 0 {
+		t.Fatal("the blocked document reported no findings")
+	}
+	if string(document) != string(unchanged) {
+		t.Errorf("Check changed its input bytes:\nbefore %s\nafter %s", unchanged, document)
+	}
+}
+
+func TestSchemaFindingsComeBeforeRequiredConfigFindingsInLocationOrder(t *testing.T) {
+	t.Parallel()
+	findings := check(t, `{
+  "language": "not-a-language",
+  "source": { "id": "source", "type": "kafkaSource", "topic": "orders.in" },
+  "destination": { "id": "destination", "type": "kafkaDestination", "topic": "orders.out" },
+  "processingSteps": [
+    { "id": "first", "type": "customCode", "configuration": { "entrypoint": "first" } },
+    { "id": "second", "type": "validate", "configuration": { "rules": [ { "field": "order.id" } ], "onInvalid": "deadLetter" } }
+  ],
+  "runtimeConfiguration": { "networkMode": "docker" }
+}`)
+	if len(findings) != 4 {
+		t.Fatalf("want two schema findings then two required-config findings, got %d: %+v", len(findings), findings)
+	}
+	for i, kind := range []Kind{KindSchema, KindSchema, KindRequiredConfig, KindRequiredConfig} {
+		if findings[i].Kind != kind || findings[i].Level != LevelError {
+			t.Errorf("finding %d is %s %s, want error %s: %+v", i, findings[i].Level, findings[i].Kind, kind, findings[i])
+		}
+	}
+	if findings[0].BlockID != nil || findings[0].Message != messageRequired {
+		t.Errorf("the root-level missing field is %+v, want required with no block", findings[0])
+	}
+	if got := blockName(findings[1]); got != "" {
+		t.Errorf("the bad language finding names block %q, want no block", got)
+	}
+	if findings[1].Message != messageEnum {
+		t.Errorf("the bad language finding message is %q, want the enum sentence", findings[1].Message)
+	}
+	if blockName(findings[2]) != "first" || findings[2].Message != messageNoCustomCode {
+		t.Errorf("the first required-config finding is %+v, want first's missing custom code", findings[2])
+	}
+	if blockName(findings[3]) != "second" || findings[3].Message != messageNoDeadLetterTopic {
+		t.Errorf("the second required-config finding is %+v, want second's missing topic", findings[3])
+	}
+}

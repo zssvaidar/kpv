@@ -17,6 +17,7 @@ import type { DeployStepState } from './channel.ts';
 /** The steps' names, in the order they run. */
 export const stepWords: Record<DeployStepName, string> = {
   prerequisites: 'Prerequisites',
+  validation: 'Validation',
   environment: 'Environment',
   generate: 'Generate',
   up: 'Up',
@@ -33,6 +34,8 @@ export const stepStateWords: Record<DeployStepState, string> = {
 
 /** Why a deploy that ran did not complete cleanly. */
 export const problemKindWords: Record<DeployProblemKind, string> = {
+  validationFailed:
+    'Validation stopped the deploy: an error finding was reported, so nothing was written, generated or built.',
   conflicts:
     'Generation stopped the deploy: generated files would be overwritten. Resolve them in the generated-files view, then deploy again.',
   generatorFailed: 'A generator failed, so nothing was built or started.',
@@ -78,6 +81,8 @@ export const deployErrorSentence = (error: DeployError): string => {
 export const problemSentence = (problem: DeployProblem): string => {
   const base = problemKindWords[problem.kind];
   switch (problem.kind) {
+    case 'validationFailed':
+      return base;
     case 'conflicts':
       return problem.paths === undefined
         ? base

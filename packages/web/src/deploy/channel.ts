@@ -17,6 +17,7 @@ import { deployReportSchema } from '@kpv/schema';
 /** The steps in the order they run, as the report lists them. */
 export const deployStepOrder: DeployStepName[] = [
   'prerequisites',
+  'validation',
   'environment',
   'generate',
   'up',

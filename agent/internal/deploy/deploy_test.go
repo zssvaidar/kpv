@@ -343,7 +343,7 @@ func TestDeployHappyPathWithFakeDocker(t *testing.T) {
 		step   StepName
 		status StepStatus
 	}{
-		{StepPrerequisites, StatusOK}, {StepEnvironment, StatusOK},
+		{StepPrerequisites, StatusOK}, {StepValidation, StatusOK}, {StepEnvironment, StatusOK},
 		{StepGenerate, StatusOK}, {StepUp, StatusOK}, {StepCleanup, StatusSkipped},
 	} {
 		if got := stepOf(t, report, want.step); got.Status != want.status {
@@ -352,6 +352,9 @@ func TestDeployHappyPathWithFakeDocker(t *testing.T) {
 	}
 	if report.Problem != nil {
 		t.Errorf("a clean deploy carries a problem: %+v", report.Problem)
+	}
+	if report.Findings == nil || len(report.Findings) != 0 {
+		t.Errorf("a clean deploy's findings are %+v, want an empty list", report.Findings)
 	}
 	if up := stepOf(t, report, StepUp); !strings.Contains(up.Output, "fake-up-ok") {
 		t.Errorf("the up step's output is %q, want the fake's stdout", up.Output)
@@ -448,6 +451,78 @@ func TestDeployWithNoDockerAnswersPrerequisitesAndWritesNothing(t *testing.T) {
 	}
 	if _, err := os.Lstat(filepath.Join(tree.pipe, "generated")); !os.IsNotExist(err) {
 		t.Error("a prerequisites refusal generated files")
+	}
+}
+
+func TestDeployValidationBlocksBeforeWriting(t *testing.T) {
+	tree := newDeployTree(t, fakeDockerfile)
+	tree.fakeDockerOnPath(t)
+	tree.plaintextConnections(t)
+	blocked := deployPipelineYAML("src-conn", "dst-conn") + `processingSteps:
+  - id: enrich
+    type: customCode
+    configuration:
+      entrypoint: enrich
+`
+	if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(blocked), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := sourcetest.Snapshot(t, tree.pipe)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []struct {
+		step   StepName
+		status StepStatus
+	}{
+		{StepPrerequisites, StatusOK},
+		{StepValidation, StatusFailed},
+		{StepEnvironment, StatusSkipped},
+		{StepGenerate, StatusSkipped},
+		{StepUp, StatusSkipped},
+		{StepCleanup, StatusSkipped},
+	} {
+		if got := report.Steps[i]; got.Step != want.step || got.Status != want.status {
+			t.Errorf("step %d is %+v, want %s %s", i, got, want.step, want.status)
+		}
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemValidationFailed {
+		t.Errorf("problem is %+v, want validationFailed", report.Problem)
+	}
+	if len(report.Findings) != 1 {
+		t.Fatalf("findings are %+v, want one requiredConfig error for enrich", report.Findings)
+	}
+	finding := report.Findings[0]
+	if finding.Level != "error" || finding.Kind != "requiredConfig" ||
+		finding.BlockID == nil || *finding.BlockID != "enrich" ||
+		finding.Message != "this custom-code step names no custom code file" {
+		t.Errorf("finding is %+v, want the fixed requiredConfig error on enrich", finding)
+	}
+	sameSnapshot(t, "a validation failure", before, sourcetest.Snapshot(t, tree.pipe))
+	if _, err := os.Lstat(filepath.Join(tree.pipe, ".env")); !os.IsNotExist(err) {
+		t.Error("a validation failure wrote a .env")
+	}
+	if _, err := os.Lstat(filepath.Join(tree.pipe, "generated")); !os.IsNotExist(err) {
+		t.Error("a validation failure generated files")
+	}
+	calls := tree.dockerCalls(t)
+	if len(calls) == 0 {
+		t.Error("no prerequisite probe ran before validation")
+	}
+	if strings.Contains(calls, "compose -f") || strings.Contains(calls, " up ") {
+		t.Errorf("a validation failure ran compose:\n%s", calls)
+	}
+
+	// The validation failure released the single-flight slot: the same
+	// deploy runs again and stops at validation again, not busy.
+	again, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatalf("a second blocked deploy answered %v, want a validation report not busy", err)
+	}
+	if again.Problem == nil || again.Problem.Kind != ProblemValidationFailed {
+		t.Errorf("a second blocked deploy answered %+v, want validationFailed", again)
 	}
 }
 

@@ -1,7 +1,8 @@
 # internal/deploy
 
-The deploy operation (#32): prerequisites, the connection
-environment, generation, and one `docker compose up -d --build`, with
+The deploy operation (#32): prerequisites, the pre-deploy validation
+(#36), the connection environment, generation, and one
+`docker compose up -d --build`, with
 a best-effort compose down cleanup when the up fails, answered as one
 final report. Since slice 2 the run also streams: step events and the
 compose runs' redacted, coalesced output are published as they happen
@@ -17,11 +18,11 @@ internal cleanup down is not it.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
-`internal/connectionenv`, `internal/pipeline`, `internal/prereq`,
-`internal/process`, `internal/projectfs`, and nothing else in the agent,
-nor `os` or `path/filepath`. No lower package imports it;
-`internal/httpapi` holds a `*Store` in `Options.Deploy` and imports only
-this package of the pieces here. `cmd/agent` wires it like
+`internal/connectionenv`, `internal/pipeline`, `internal/predeploy`,
+`internal/prereq`, `internal/process`, `internal/projectfs`, and nothing
+else in the agent, nor `os` or `path/filepath`. No lower package imports
+it; `internal/httpapi` holds a `*Store` in `Options.Deploy` and imports
+only this package of the pieces here. `cmd/agent` wires it like
 `internal/generated`'s store, over the same catalog and guard.
 
 Streaming goes through `Publisher`/`Event` (`stream.go`), this
@@ -65,7 +66,7 @@ asserts the committed offset lands under it.
 
 ## The steps, in order
 
-Each is named in the report, in this order, always all five:
+Each is named in the report, in this order, always all six:
 
 1. **prerequisites** — `prereq.Check`: the Docker and Compose entries
    must be `available` (python3 and node are the image's to carry, not
@@ -75,7 +76,28 @@ Each is named in the report, in this order, always all five:
    the location below are the only pre-report failures besides the
    location kinds (`invalid`, `notAuthorized`, `rootUnavailable` with
    its reason, `notFound`, `unreadable`, `unavailable`, `io`).
-2. **environment** — `connectionenv.Apply` over the model (both Kafka
+2. **validation** (#36, slice 1) — `predeploy.Check(runCtx,
+predeploy.Input{JSON: found.document.JSON})`, after the location is
+   settled and before the environment write and generation. It is a
+   pure check over the opened pipeline document and writes nothing. Its
+   findings go into the report's `Findings` (always present, empty when
+   clean; `internal/predeploy` holds the schema attribution and
+   fixed-sentence rules, the required-config checks and the slice-1
+   limits). An error-level finding fails this step: the report carries
+   problem `validationFailed` and the findings, nothing is written,
+   generated or built (no `.env`, no `generated/`, and no compose call
+   beyond the prerequisite probes), and the environment, generate, up
+   and cleanup steps are skipped; the single-flight slot is released on
+   the normal return like any other report. Warnings-only findings let
+   the deploy proceed. Slice 1 emits only error-level `schema` and
+   `requiredConfig` findings — no warning path is reachable until slice
+   2's checks exist, so warning-proceed is held by the shared fixtures
+   only. A schema-invalid `pipeline.yaml` is refused by `catalog.Open`
+   before deploy runs, so `schema` findings are tested at `Check`; an
+   empty custom-code `entrypoint` is schema-invalid too, while the
+   missing-`customCode` and missing-`deadLetterTopic` cases are
+   schema-valid and reach the route.
+3. **environment** — `connectionenv.Apply` over the model (both Kafka
    blocks' ids and connections, the pipeline's
    `runtimeConfiguration.environmentVariableNames`). A refusal stops
    the deploy here with problem `environmentRefused` naming the
@@ -84,7 +106,7 @@ Each is named in the report, in this order, always all five:
    probes has happened. A successful write stands even when a later
    step stops the deploy — the order is locked: env refusal stops
    before generation, conflicts stop before up.
-3. **generate** — `codegen.Run` with `[runtime, always-on...]`. A
+4. **generate** — `codegen.Run` with `[runtime, always-on...]`. A
    conflict (a hand-edited or otherwise unoverwritable generated file)
    stops the deploy with problem `conflicts` listing the paths Run
    reported, orphans included; a generator error is `generatorFailed`
@@ -92,7 +114,7 @@ Each is named in the report, in this order, always all five:
    paths, a manifest problem, a guard refusal, a partial write, an
    interruption) is `generateFailed` with its reported paths when it
    has any. Nothing is built or started over any of them.
-4. **up** — `process.RunComposeStreaming(DockerComposeUp, project, dir,
+5. **up** — `process.RunComposeStreaming(DockerComposeUp, project, dir,
 sink)`: one call, `docker compose -f generated/compose.yaml -p
 <project> up -d --build` in the pipeline directory, which builds
    through the compose file's build section (#21's `image:`/`build:`)
@@ -102,7 +124,7 @@ sink)`: one call, `docker compose -f generated/compose.yaml -p
    changed service, never a second container, which is the documented
    already-running behaviour; the docker test deploys twice and asserts
    exactly one container.
-5. **cleanup** — only when the up failed:
+6. **cleanup** — only when the up failed:
    `RunComposeStreaming(DockerComposeDown, …)` with the same project,
    best-effort, under a **fresh bounded context**
    (`context.Background()` plus 3 minutes — the request's context may be
@@ -314,14 +336,18 @@ second concurrent deploy `busy` at 409), and a ran deploy answers
 /api/pipelines/deploy?root=&directory=` answers `DeployStatus`, and
 `POST /api/pipelines/deploy/cancel` (the same strict body) cancels the
 running deploy and answers its status as it stood. The schema is
-`schema/deploy.schema.json`; error kinds, pairings (steps in order,
-output only on up/cleanup, problem exactly when a step failed, each
-problem field with exactly its kind; a status's step exactly while
-running, no report while running, and #35's derived state/reason/
-exitCode/derivedAt pairings) are held by the shared fixtures in both
-toolchains. The status route carries the derived runtime fields on
-every answer; changed runtime status is pushed as a channel `status`
-message by `httpapi`'s publisher adapter.
+`schema/deploy.schema.json`; error kinds, pairings (six steps in order,
+output only on up/cleanup, findings always present and empty when clean,
+`blockId` absent exactly on a pipeline-level finding, `syntaxUnchecked`
+only as a warning and the other five kinds only as errors, the
+validation step failed exactly when an error-level finding is reported,
+problem exactly when a step failed with `validationFailed` only on the
+failed validation step, each other problem field with exactly its kind;
+a status's step exactly while running, no report while running, and
+#35's derived state/reason/exitCode/derivedAt pairings) are held by the
+shared fixtures in both toolchains. The status route carries the derived
+runtime fields on every answer; changed runtime status is pushed as a
+channel `status` message by `httpapi`'s publisher adapter.
 
 ## Tests
 
@@ -331,7 +357,8 @@ Feature first, through the real surfaces:
   real prereq probes, the real `RunCompose` argv and directory, real
   `connectionenv.Apply`, real `codegen.Run`, real compose) beside
   fixture runtime and image generators: the happy path (env block and
-  user line, generated files, exact up argv, steps ok), a build
+  user line, generated files, exact up argv, six steps ok and empty
+  findings), a build
   failure's report and cleanup down, missing docker by PATH (tree
   snapshot unchanged, no `.env`), env refusal, conflicts (env stands,
   no up), credential redaction asserted in the report and the captured
@@ -339,7 +366,12 @@ Feature first, through the real surfaces:
   (whole value and 10-byte prefix) from the report and log on both the
   up and the cleanup-down paths, a cleanup down that itself fails
   asserted against the up's unmasked problem, cancel mid-up with
-  cleanup recorded, unavailable language, and `New`'s wiring refusals.
+  cleanup recorded, unavailable language, `New`'s wiring refusals, and
+  validation failure blocking before the environment write (custom-code
+  step without `customCode`: byte-identical tree snapshot, no `.env` or
+  `generated/`, no compose call beyond probes, problem
+  `validationFailed` with the error finding on the step, slot released
+  so the second deploy is blocked again rather than `busy`).
   `internal/process/compose_test.go` holds the slot and directory
   validation at `process`'s own surface (a planted `../x`,
   leading-dash, uppercase and over-length project and a missing/file
@@ -366,7 +398,17 @@ Feature first, through the real surfaces:
   unchanged. `internal/process/stream_test.go` holds the streaming
   variant at `process`'s surface; `internal/httpapi`'s
   `deploy_streaming_test.go` holds the status/cancel routes and the
-  publisher adapter over the real channel.
+  publisher adapter over the real channel. `deploy_test.go`'s route
+  tests also cover the validation block through the route (including a
+  `validate` step with `deadLetter` and no `deadLetterTopic`), the slot
+  release, and the finished stream event's report equal to the POST
+  report with the validation step and empty findings. Harness limits:
+  slice 1 cannot produce a warning finding, so warnings-proceed is
+  fixture-held and waits for slice 2; a schema-invalid document cannot
+  be opened through the catalog, so schema findings are `Check`-only;
+  the empty-entrypoint required-config case is schema-invalid too and
+  `Check`-only; no Docker daemon or broker is needed for these tests
+  (the fake docker on PATH covers probes and absence of compose calls).
 - `runtime_status_test.go` (#35, slice 1) — the same fake docker with
   canned compose ps JSON through the real derivation surface: the
   state matrix (running, restarting, exited-0 → stopped+exitCode 0,

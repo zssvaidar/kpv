@@ -40,14 +40,22 @@ func TestThisPackageImportsOnlyThePipelineValidator(t *testing.T) {
 	}
 }
 
-func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
+func TestNoOtherPackageImportsThisPackage(t *testing.T) {
 	t.Parallel()
-	for _, lower := range []string{
-		"projectfs", "pipeline", "catalog", "codegen", "channel", "connections",
-		"connectionenv", "prereq", "process", "secrets", "workcopy", "httpapi",
+	for _, other := range []string{
+		"catalog", "channel", "codegen", "connectionenv", "connections", "detect",
+		"expression", "generated", "gittrack", "goparser", "httpapi", "importer",
+		"manifests", "mapping", "parser", "pipeline", "prereq", "process",
+		"projectfs", "pythonparser", "replay", "runtimecontract", "sample",
+		"secrets", "sourcetest", "tsparser", "version", "workcopy",
 	} {
-		if sourcetest.Imports(t, filepath.Join("..", lower))[module+"/internal/predeploy"] {
-			t.Errorf("internal/%s imports internal/predeploy", lower)
+		if sourcetest.Imports(t, filepath.Join("..", other))[module+"/internal/predeploy"] {
+			t.Errorf("internal/%s imports internal/predeploy", other)
 		}
+	}
+	// deploy is the importer: it must import this package, or the list
+	// above is only half the rule.
+	if !sourcetest.Imports(t, filepath.Join("..", "deploy"))[module+"/internal/predeploy"] {
+		t.Error("internal/deploy does not import internal/predeploy, so the validation step is not wired")
 	}
 }

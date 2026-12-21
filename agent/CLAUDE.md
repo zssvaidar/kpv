@@ -129,12 +129,13 @@ and `projectfs` together.
   and httpapi still imports only the generated service
 - `internal/deploy` (#32) imports `internal/catalog`, `internal/codegen`
   (the framework only), `internal/connectionenv`, `internal/pipeline`,
-  `internal/prereq`, `internal/process` and `internal/projectfs` and
-  nothing else in the agent, nor `os` or `path/filepath`; no lower package
-  imports it, and `internal/httpapi`, which holds a `*deploy.Store`,
-  imports neither `internal/codegen` nor `internal/pipeline` nor
-  `internal/process` (`internal/deploy/source_test.go`,
-  `internal/httpapi/source_test.go`). Selection is the generated
+  `internal/predeploy`, `internal/prereq`, `internal/process` and
+  `internal/projectfs` and nothing else in the agent, nor `os` or
+  `path/filepath`; no lower package imports it, and `internal/httpapi`,
+  which holds a `*deploy.Store`, imports neither `internal/codegen` nor
+  `internal/pipeline` nor `internal/predeploy` nor `internal/process`
+  (`internal/deploy/source_test.go`, `internal/httpapi/source_test.go`).
+  `internal/deploy` is `internal/predeploy`'s only importer. Selection is the generated
   service's: the runtime generator its language wires plus the always-on
   generators `cmd/agent`'s factory builds for the location — compose
   (#21) and the image generator (#20) — and compose's `ProjectName`
@@ -157,6 +158,14 @@ and `projectfs` together.
   interface in `Options.Probe` and imports probe only for its result/error
   kinds and fixed sentences; `cmd/agent` wires the real `probe.New` with
   `projectfs.OpenPrivateScratch`
+- `internal/predeploy` (#36, slice 1) imports `internal/pipeline` and
+  nothing else in the agent, and only the standard library, nor `os`,
+  `path/filepath`, `os/exec`, `syscall`, `embed`, `net`, `internal/process`
+  or `internal/connectionenv`; only `internal/deploy` imports it, and
+  `internal/httpapi` never does (`internal/predeploy/source_test.go`,
+  `internal/httpapi/source_test.go`). It is the pure pre-deploy
+  validation check over an opened pipeline document: it reads no file,
+  starts nothing and writes nothing
 - `internal/importer` (#96, slice B) imports `internal/catalog`,
   `internal/detect`, `internal/mapping`, `internal/parser`,
   `internal/pipeline`, `internal/prereq` and `internal/projectfs` and

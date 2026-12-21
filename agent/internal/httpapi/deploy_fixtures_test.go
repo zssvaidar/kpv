@@ -100,10 +100,15 @@ var deployStepOrder = []DeployStepName{
 }
 
 // deployPairingsHold reports whether a shape keeps the pairings the
-// schema states in words: the five steps in order, output only on the
-// up and cleanup steps, a problem exactly when a step failed, each
-// problem field with exactly its kind, an error's reason exactly with
-// rootUnavailable and its sentences exactly with prerequisites.
+// schema states in words: the six steps in order, output only on the
+// up and cleanup steps, findings paired with their levels and kinds
+// (syntaxUnchecked only as a warning, the other kinds only as errors, a
+// block id on every non-schema finding and never an empty one), the
+// validation step failed exactly when an error finding is present, a
+// problem exactly when a step failed with validationFailed only on that
+// validation failure, each problem field with exactly its kind, an
+// error's reason exactly with rootUnavailable and its sentences exactly
+// with prerequisites.
 func deployPairingsHold(value any) bool {
 	switch typed := value.(type) {
 	case *DeployReport:
@@ -126,6 +131,12 @@ func deployPairingsHold(value any) bool {
 		hasError := false
 		for _, finding := range typed.Findings {
 			if (finding.Kind == DeployFindingKindSyntaxUnchecked) != (finding.Level == DeployFindingLevelWarning) {
+				return false
+			}
+			if finding.BlockID != nil && *finding.BlockID == "" {
+				return false
+			}
+			if finding.Kind != DeployFindingKindSchema && finding.BlockID == nil {
 				return false
 			}
 			if finding.Level == DeployFindingLevelError {

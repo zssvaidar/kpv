@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"reflect"
 	"testing"
 	"time"
 
@@ -80,8 +81,8 @@ func TestDeployStatusAndCancelRoutes(t *testing.T) {
 	// A deploy runs; afterwards the status carries its report.
 	deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
 	status = deployStatusAnswer(t, tree.do(t, http.MethodGet, tree.statusPath("orders"), ""))
-	if status.Running || status.Report == nil || len(status.Report.Steps) != 5 {
-		t.Fatalf("status after a deploy is %+v, want the finished report", status)
+	if status.Running || status.Report == nil || len(status.Report.Steps) != 6 {
+		t.Fatalf("status after a deploy is %+v, want the finished six-step report", status)
 	}
 	if status.DeployID == nil || *status.DeployID == "" {
 		t.Errorf("the finished status carries no deployId: %+v", status)
@@ -136,7 +137,7 @@ func TestDeployStreamsOverTheRealChannel(t *testing.T) {
 		}
 	}()
 
-	deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	posted := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
 
 	messages := <-done
 	if len(messages) == 0 || messages[0].Payload["event"] != "started" {
@@ -160,8 +161,25 @@ func TestDeployStreamsOverTheRealChannel(t *testing.T) {
 		t.Fatalf("the finished payload's report is %T, want the DeployReport object", finished.Payload["report"])
 	}
 	steps, ok := reportRaw["steps"].([]any)
-	if !ok || len(steps) != 5 {
-		t.Fatalf("the finished report's steps are %v, want five", reportRaw["steps"])
+	if !ok || len(steps) != 6 {
+		t.Fatalf("the finished report's steps are %v, want six", reportRaw["steps"])
+	}
+	var streamed DeployReport
+	encoded, err := json.Marshal(reportRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(encoded, &streamed); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(streamed, posted) {
+		t.Errorf("the finished event's report is %+v, want the POST report %+v", streamed, posted)
+	}
+	if got := deployStepOf(t, streamed, DeployStepNameValidation); got.Status != DeployStepStatusOk {
+		t.Errorf("the streamed validation step is %+v, want ok", got)
+	}
+	if streamed.Findings == nil || len(streamed.Findings) != 0 {
+		t.Errorf("a clean deploy's findings are %+v, want an empty list", streamed.Findings)
 	}
 }
 

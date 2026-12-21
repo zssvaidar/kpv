@@ -127,13 +127,17 @@ const reportPaired = (report: DeployReport): boolean => {
     }
     if (step.status === 'failed') failed = true;
   }
-  const validationFailed = report.steps[1].status === 'failed';
+  const validationFailed = report.steps[1]?.status === 'failed';
   let hasError = false;
   for (const finding of report.findings) {
     if (
       (finding.kind === 'syntaxUnchecked') !==
       (finding.level === 'warning')
     ) {
+      return false;
+    }
+    if (finding.blockId === '') return false;
+    if (finding.kind !== 'schema' && finding.blockId === undefined) {
       return false;
     }
     if (finding.level === 'error') hasError = true;

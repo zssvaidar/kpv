@@ -227,6 +227,58 @@
           ],
           "problem": { "kind": "validationFailed" }
         }
+      },
+      {
+        "name": "a blocked report carrying every finding kind",
+        "why": "slice 1 emits schema and requiredConfig only; connection, syntax, syntaxUnchecked and source are the kinds slice 2 emits, here held to the schema and level pairings already",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "validation", "status": "failed" },
+            { "step": "environment", "status": "skipped" },
+            { "step": "generate", "status": "skipped" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "findings": [
+            {
+              "level": "error",
+              "kind": "schema",
+              "message": "a required field is missing"
+            },
+            {
+              "level": "error",
+              "kind": "requiredConfig",
+              "blockId": "enrich",
+              "message": "this custom-code step names no custom code file"
+            },
+            {
+              "level": "error",
+              "kind": "connection",
+              "blockId": "source",
+              "message": "this block names a connection that does not resolve"
+            },
+            {
+              "level": "error",
+              "kind": "syntax",
+              "blockId": "enrich",
+              "message": "this custom-code step's code does not parse"
+            },
+            {
+              "level": "warning",
+              "kind": "syntaxUnchecked",
+              "blockId": "enrich",
+              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+            },
+            {
+              "level": "error",
+              "kind": "source",
+              "blockId": "enrich",
+              "message": "this custom-code step's code file could not be read"
+            }
+          ],
+          "problem": { "kind": "validationFailed" }
+        }
       }
     ],
     "invalid": [
@@ -368,6 +420,28 @@
               "kind": "schema",
               "message": "a required field is missing",
               "value": "KPV_SOURCE_SASL_PASSWORD=hunter2"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a finding with an empty block id",
+        "why": "a blockId is absent on a pipeline-level finding or the non-empty id of a block",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "validation", "status": "ok" },
+            { "step": "environment", "status": "ok" },
+            { "step": "generate", "status": "ok" },
+            { "step": "up", "status": "ok" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "findings": [
+            {
+              "level": "warning",
+              "kind": "syntaxUnchecked",
+              "blockId": "",
+              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
             }
           ]
         }
@@ -745,7 +819,7 @@
       },
       {
         "name": "a step missing",
-        "why": "all five steps are always named, reached or not",
+        "why": "all six steps are always named, reached or not",
         "body": {
           "steps": [
             { "step": "prerequisites", "status": "ok" },
@@ -982,6 +1056,28 @@
               "message": "a required field is missing"
             }
           ]
+        }
+      },
+      {
+        "name": "a non-schema finding with no block id",
+        "why": "only a schema finding can be pipeline-level; a requiredConfig finding belongs to the step it names",
+        "body": {
+          "steps": [
+            { "step": "prerequisites", "status": "ok" },
+            { "step": "validation", "status": "failed" },
+            { "step": "environment", "status": "skipped" },
+            { "step": "generate", "status": "skipped" },
+            { "step": "up", "status": "skipped" },
+            { "step": "cleanup", "status": "skipped" }
+          ],
+          "findings": [
+            {
+              "level": "error",
+              "kind": "requiredConfig",
+              "message": "this custom-code step names no custom code file"
+            }
+          ],
+          "problem": { "kind": "validationFailed" }
         }
       }
     ],

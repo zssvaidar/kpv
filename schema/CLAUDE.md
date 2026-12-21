@@ -216,12 +216,19 @@ What a schema change can break without the change looking wrong
   this derivation — are held by `statusPayloads` in `channel-messages.json`
   and the status cases in `deploy-responses.json`, with pairing violations
   in both toolchains
-- `deploy.schema.json` (#32) copies `pipelines.schema.json`'s
-  `pipelineRootReason` as `deployRootReason`; generation fails when they
-  differ. Its pairings (a report lists all five steps in order, `output`
-  only on the up and cleanup steps, a problem exactly when a step failed;
-  a problem's `generator` and `processKind` exactly with their kinds,
-  `paths` only with conflicts/generateFailed and always with conflicts,
+- `deploy.schema.json` (#32, with #36's validation step and findings)
+  copies `pipelines.schema.json`'s `pipelineRootReason` as
+  `deployRootReason`; generation fails when they differ. Its pairings (a
+  report lists all six steps in order — prerequisites, validation,
+  environment, generate, up, cleanup — with `findings` always present
+  and empty when clean, `output` only on the up and cleanup steps, the
+  validation step failed exactly when an error-level finding is
+  reported, `blockId` absent exactly on a pipeline-level finding,
+  `syntaxUnchecked` only with warning and the other five finding kinds
+  only with error, a problem exactly when a step failed and
+  `validationFailed` only on a failed validation step; a problem's
+  `generator` and `processKind` exactly with their kinds, `paths` only
+  with conflicts/generateFailed and always with conflicts,
   `variable`/`blockId`/`connection` only with environmentRefused; an
   error's `reason` exactly when `rootUnavailable` and `sentences`
   exactly when `prerequisites`, neither with `busy`; a status's `step`
@@ -229,13 +236,18 @@ What a schema change can break without the change looking wrong
   running and with a finished report, and the #35 derived fields with
   the pairings above) are held by
   `deploy-fixtures.test.ts` and `httpapi/deploy_fixtures_test.go` with
-  `pairingViolations`. A report never holds a credential value: the up
-  output is the bounded redacted tail, redacted by the service before
-  it is returned (deploy/CLAUDE.md). The channel's `deploy` kind
-  (#32, slice 2) joins `channel.schema.json`'s enum; its payload stays
-  the open object the channel design keeps, narrowed and validated in
-  web's `deploy/channel.ts` and held by `channel-messages.json` in both
-  toolchains
+  `pairingViolations`; the fixtures include `deployFinding` cases with
+  every level and kind (the kinds slice 1 does not emit yet marked as
+  slice 2's), a pipeline-level finding without `blockId`, a blocked
+  validation report and a warning-only report that proceeds through all
+  six steps (fixture-held until slice 2 emits warnings). A report never
+  holds a credential value: the up output is the bounded redacted tail,
+  redacted by the service before it is returned (deploy/CLAUDE.md). The
+  channel's `deploy` kind (#32, slice 2) joins `channel.schema.json`'s
+  enum; its payload stays the open object the channel design keeps,
+  narrowed and validated in web's `deploy/channel.ts` and held by
+  `channel-messages.json` in both toolchains (the deploy report fixture
+  there carries the six steps and empty findings too)
 - `import.schema.json` (#96, slice B) copies `pipelines.schema.json`'s
   `pipelineRootReason` as `importRootReason`; generation fails when they
   differ. Its pairings (a list root's `reason` exactly when unavailable,

@@ -26,6 +26,7 @@ func TestThisPackageImportsOnlyTheFrameworkAndItsServices(t *testing.T) {
 		module + "/internal/codegen":       true,
 		module + "/internal/connectionenv": true,
 		module + "/internal/pipeline":      true,
+		module + "/internal/predeploy":     true,
 		module + "/internal/prereq":        true,
 		module + "/internal/process":       true,
 		module + "/internal/projectfs":     true,
