@@ -113,6 +113,12 @@ export type * from './generated/replay-types.js';
 export * from './generated/replay-zod.js';
 export { replayJsonSchema } from './generated/replay-json-schema.js';
 
+// The messages endpoints (#28): a pipeline's saved message sets file, the
+// set list, one set, a save or delete request and its answer, or an error.
+export type * from './generated/messages-types.js';
+export * from './generated/messages-zod.js';
+export { messagesJsonSchema } from './generated/messages-json-schema.js';
+
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.
 export type {
