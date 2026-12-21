@@ -273,3 +273,12 @@ Saved message sets (`messages.go`, #28)
   #43 apply, and a second write with the same hash is `changed`
 - the file is never deleted here: deleting the last set writes a file
   holding none. Tests: `messages_test.go`, hook `midSourceWrite`
+- the file is the user's, as `src/` is: outside `generated/`, never
+  regenerated, and not agent state; it is not under the config directory
+  (that is the storage decision). `ReadMessages` refuses a file over
+  `MaxFileSize` (`tooLarge`), as a read of source does, so the 1 MiB cap
+  holds on read and on write. A `notText`, `link` or `notRegularFile` file
+  is unreadable in the httpapi mapping
+- all set logic (parse, validate, render, the 50, 100, 64 and byte caps) is
+  in `httpapi` (`messages_set.go`), not here; the listing's `Reserved` mark
+  is `true` for it (`sourcelisting.go`)
