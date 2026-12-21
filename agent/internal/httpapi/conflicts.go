@@ -68,7 +68,7 @@ var conflictFailures = map[ConflictErrorKind]sourceFailure{
 	ConflictErrorKindNotText: {http.StatusUnprocessableEntity,
 		"the source file is not UTF-8 text without a NUL"},
 	ConflictErrorKindUnreadable: {http.StatusUnprocessableEntity,
-		"the agent may not read the source file or a directory on its path"},
+		"the agent cannot read the pipeline or its source file"},
 	ConflictErrorKindUnavailable: {http.StatusServiceUnavailable,
 		"the parser for this pipeline's language is not available here"},
 	ConflictErrorKindConflict: {http.StatusConflict,

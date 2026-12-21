@@ -1141,3 +1141,64 @@ func TestConflictsKeepGraphOnAStageOnlyTheSourceHasIsRefused(t *testing.T) {
 		t.Fatalf("keepSource on an added stage answered %s", answer)
 	}
 }
+
+// conflictBrokenPipeline is a pipeline.yaml that is there and fails the
+// pipeline schema, so catalog.Open answers it as unreadable.
+const conflictBrokenPipeline = "id: orders\nlanguage: nope\n"
+
+// conflictUnreadableSentence is unreadable's one sentence, written out here
+// because it has to be true for a pipeline.yaml that does not load as much as
+// for a source file the agent may not read.
+const conflictUnreadableSentence = "the agent cannot read the pipeline or its source file"
+
+// TestConflictsAPipelineThatDoesNotOpenIsUnreadableAndBlocksTheApply: a
+// pipeline.yaml that does not load is the catalog's unreadable, and that is
+// what every conflict route answers for it — the query with and without a
+// path, the resolve and the apply gate, which answers it in the ConflictError
+// shape — never io, never a 500 and never an empty report. A gate that cannot
+// judge must not wave an apply through, tracked files or not. With the valid
+// pipeline.yaml back, the same calls answer as they did before.
+func TestConflictsAPipelineThatDoesNotOpenIsUnreadableAndBlocksTheApply(t *testing.T) {
+	for _, kase := range []struct {
+		name  string
+		track bool
+	}{{"a tracked file", true}, {"nothing tracked", false}} {
+		t.Run(kase.name, func(t *testing.T) {
+			tree := newConflictTree(t, nil)
+			if kase.track {
+				reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			}
+			revision := tree.stage(t, workcopy.Change{Path: "src/helper.go", Text: []byte("package main\n")})
+			tree.write(t, "pipeline.yaml", conflictBrokenPipeline)
+			before := sourcetest.Snapshot(t, tree.root)
+			for name, answer := range map[string]response{
+				"the query with no path": tree.query(t, ""),
+				"the query with a path":  tree.query(t, conflictSourcePath),
+				"the resolve":            tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepSource),
+				"the apply gate":         tree.apply(t, revision),
+			} {
+				if answer.Status >= http.StatusInternalServerError {
+					t.Fatalf("%s answered %s", name, answer)
+				}
+				failure := conflictFailureOf(t, answer, ConflictErrorKindUnreadable)
+				if failure.Message != conflictUnreadableSentence {
+					t.Fatalf("%s answered the sentence %q, want %q", name, failure.Message, conflictUnreadableSentence)
+				}
+			}
+			sameTree(t, tree.root, before)
+
+			tree.write(t, "pipeline.yaml", goPipelineYAML)
+			standing := reportOfAnswer(t, tree.query(t, ""))
+			if standing.Blocked || len(standing.Files) != map[bool]int{true: 1, false: 0}[kase.track] {
+				t.Fatalf("the restored pipeline's report is %+v", standing)
+			}
+			if file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))); len(file.Findings) != 0 {
+				t.Fatalf("the restored pipeline found %+v", file.Findings)
+			}
+			conflictFailureOf(t, tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepSource), ConflictErrorKindNotFound)
+			if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
+				t.Fatalf("the apply on the restored pipeline answered %s", answer)
+			}
+		})
+	}
+}
