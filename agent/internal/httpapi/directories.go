@@ -32,6 +32,7 @@ const directoriesPattern = "GET /api/directories"
 const (
 	pathParameter  = "path"
 	limitParameter = "limit"
+	nameParameter  = "name"
 )
 
 // directoryFailures is the whole of what a failed browsing request says: a
