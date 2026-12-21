@@ -13,6 +13,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/replay"
 	"github.com/zssvaidar/kpv/agent/internal/sample"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
@@ -93,6 +94,12 @@ type guard struct {
 	// sampler is what the sample endpoints (#26) run through. A nil
 	// sampler answers those routes with the uniform rejection.
 	sampler *sample.Sampler
+	// replay is what the replay endpoint (#29) runs through, carried here
+	// for the same reason again. It opens a pipeline through the same
+	// catalog, interprets its processing steps in the agent, and reaches
+	// no broker, no file and no process at all. A nil replay answers the
+	// route with the uniform rejection.
+	replay *replay.Store
 }
 
 // wrap returns next behind the checks. Every request, including one that

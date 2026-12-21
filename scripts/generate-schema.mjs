@@ -244,6 +244,20 @@ const schemas = [
     // request does not refer to, and a client needs every one of them.
     unreachableDefinitions: true,
   },
+  {
+    file: 'replay.schema.json',
+    prefix: 'replay',
+    rootName: 'ReplayRequest',
+    rootConst: 'replayRequestSchema',
+    rawConst: 'replayJsonSchema',
+    goPackage: 'httpapi',
+    goDir: join('agent', 'internal', 'httpapi'),
+    goFile: 'replay_models_gen.go',
+    // The result, its message entries, stages, payloads, divergences and
+    // the error are definitions the request does not refer to, and a
+    // client needs every one of them.
+    unreachableDefinitions: true,
+  },
 ];
 
 const banner = (schemaFile, relativeSelf) =>
@@ -687,6 +701,92 @@ const assertTheImportCopiesMatch = (byFile) => {
 };
 
 /**
+ * The replay endpoint (#29) says why a root is unavailable in the open
+ * route's words, and takes the messages it replays in the sampler's own
+ * shape (#26), so a sampled message can be replayed unchanged. The files
+ * cannot share a `$ref`; this keeps both copies the same.
+ */
+const assertTheReplayCopiesMatch = (byFile) => {
+  const opened =
+    byFile['pipelines.schema.json']?.$defs?.pipelineRootReason?.enum;
+  const copied = byFile['replay.schema.json']?.$defs?.replayRootReason?.enum;
+  if (!Array.isArray(opened) || !Array.isArray(copied)) {
+    throw new Error(
+      'the pipelines pipelineRootReason or the replay replayRootReason is gone, so nothing is holding the copies to the same reasons',
+    );
+  }
+  if (JSON.stringify(opened) !== JSON.stringify(copied)) {
+    throw new Error(
+      [
+        'the replay endpoint and the open route disagree about why a root is unavailable:',
+        `  schema/pipelines.schema.json $defs/pipelineRootReason/enum  ${JSON.stringify(opened)}`,
+        `  schema/replay.schema.json     $defs/replayRootReason/enum    ${JSON.stringify(copied)}`,
+      ].join('\n'),
+    );
+  }
+  // The message a replay takes is the message a sample answers: every
+  // property of the sampler's shapes, with the same rules, so a sampled
+  // message validates as a replay message as it stands. The two honesty
+  // fields the sampler always sets are optional here, which is the only
+  // difference and is why `required` is not compared.
+  //
+  // The rules are compared, not the prose: a description says the same
+  // thing in each file's own words, and a reference points at each file's
+  // own copy of the shape it names, which this normalization folds away so
+  // that the shapes themselves are what is compared.
+  const rules = (value) => {
+    const seen = JSON.stringify(value, (key, member) =>
+      key === 'description' ? undefined : member,
+    );
+    return seen
+      .replaceAll('#/$defs/sampled', '#/$defs/SHARED-')
+      .replaceAll('#/$defs/replay', '#/$defs/SHARED-')
+      .replaceAll('SHARED-Header', 'SHARED-header')
+      .replaceAll('SHARED-Encoding', 'SHARED-encoding');
+  };
+  for (const [sampledName, replayName] of [
+    ['sampledMessage', 'replayMessage'],
+    ['sampledHeader', 'replayHeader'],
+  ]) {
+    const sampled = byFile['connection.schema.json']?.$defs?.[sampledName];
+    const replayed = byFile['replay.schema.json']?.$defs?.[replayName];
+    if (
+      sampled?.properties === undefined ||
+      replayed?.properties === undefined
+    ) {
+      throw new Error(
+        `the connection ${sampledName} or the replay ${replayName} is gone, so nothing is holding the copies to the same message shape`,
+      );
+    }
+    for (const [name, value] of Object.entries(sampled.properties)) {
+      const here = rules(value);
+      const there =
+        replayed.properties[name] === undefined
+          ? '(absent)'
+          : rules(replayed.properties[name]);
+      if (here !== there) {
+        throw new Error(
+          [
+            `the replay endpoint and the sampler disagree about a message's ${name}:`,
+            `  schema/connection.schema.json $defs/${sampledName}/properties/${name}  ${here}`,
+            `  schema/replay.schema.json     $defs/${replayName}/properties/${name}   ${there}`,
+          ].join('\n'),
+        );
+      }
+    }
+  }
+  const sampledEncoding =
+    byFile['connection.schema.json']?.$defs?.sampledEncoding?.enum;
+  const replayEncoding =
+    byFile['replay.schema.json']?.$defs?.replayEncoding?.enum;
+  if (JSON.stringify(sampledEncoding) !== JSON.stringify(replayEncoding)) {
+    throw new Error(
+      'the replay endpoint and the sampler disagree about how a byte field is spelled',
+    );
+  }
+};
+
+/**
  * A parser stage is a pipeline step, so the contract's stage types copy the
  * step type discriminators of the pipeline schema: every definition there
  * whose required `type` is pinned to one value. The files cannot share a
@@ -915,6 +1015,7 @@ const main = async () => {
   assertTheGeneratedCopiesMatch(byFile);
   assertTheDeployCopiesMatch(byFile);
   assertTheImportCopiesMatch(byFile);
+  assertTheReplayCopiesMatch(byFile);
   const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {

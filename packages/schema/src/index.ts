@@ -106,6 +106,13 @@ export type * from './generated/import-types.js';
 export * from './generated/import-zod.js';
 export { importJsonSchema } from './generated/import-json-schema.js';
 
+// The replay endpoint (#29): a replay request, the result with every
+// message's per-stage capture and the run's divergences from the deployed
+// runtime, or an error.
+export type * from './generated/replay-types.js';
+export * from './generated/replay-zod.js';
+export { replayJsonSchema } from './generated/replay-json-schema.js';
+
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.
 export type {

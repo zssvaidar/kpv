@@ -329,6 +329,7 @@ var (
 	deployStatusKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "io"}
 	importKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
 	sampleKinds       = []string{"invalid", "notFound", "topicMissing", "dns", "tls", "auth", "advertisedListener", "timeout", "busy", "io"}
+	replayKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "busy", "io"}
 	workcopyKinds     = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 )
@@ -344,7 +345,11 @@ const (
 	deployCap      = 8192
 	sampleCap      = 8192
 	importCap      = 8192
-	workcopyCap    = 8192
+	// The replay body carries the messages themselves: at most 100 of at
+	// most 128 KiB each, plus 65536 bytes for the location and JSON's
+	// punctuation (maxReplayRequestBytes in internal/httpapi/replay.go).
+	replayCap   = 100*(128<<10) + 65536
+	workcopyCap = 8192
 )
 
 // A revision and a snapshot id of the shapes the working-copy routes take,
@@ -469,6 +474,19 @@ var routeTable = map[string]routeRow{
 		body: []string{"root", "directory"}, cap: deployCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds, text: "directory",
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The replay endpoint (#29, slice 1). The valid request replays one
+	// message through the fixture pipeline, which has no processing
+	// steps: it answers a 200 result that produces nothing anywhere.
+	"POST /api/pipelines/replay": {
+		body: []string{"root", "directory", "messages"}, cap: replayCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: replayKinds, text: "directory",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory, "messages": []any{map[string]any{
+				"key": nil, "value": "{}", "headers": []any{},
+				"timestamp": "2026-12-17T00:00:00.000Z", "partition": 0, "offset": 0,
+			}}}
+		},
 	},
 	// The import endpoints (#96, slice B). Their valid requests run
 	// against the fixture's first root itself, which holds no
