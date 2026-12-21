@@ -10,7 +10,8 @@
 // are the three the agent has:
 //
 //  1. a (re)open derivation, which Derive runs: the first one for a file
-//     establishes its snapshot and finds nothing by definition, and a later
+//     establishes its snapshot and finds nothing by definition (or, when the
+//     file does not parse yet, its first clean reparse does), and a later
 //     one reparses and compares;
 //  2. a staged graph edit, which Check runs after the write-back stages it
 //     (#97, not landed; see the seam on Resolve);
@@ -226,6 +227,9 @@ type snapshot struct {
 	messages []string
 	stages   []*stage
 	findings []Finding
+	// established is whether the file has held a good parse at least once.
+	// A parse failure or a missing file never sets it, and nothing resets it.
+	established bool
 }
 
 // Store keeps the snapshots of every pipeline opened in this agent session.
@@ -276,8 +280,8 @@ func key(location catalog.Location) string {
 // Derive runs the (re)open derivation trigger for one source file of the
 // pipeline at location: it reads the file through the catalog, parses it with
 // the pipeline's language's parser and maps the result. The first derivation
-// of a path establishes its snapshot and finds nothing, by definition; a later
-// one compares stage by stage against the snapshot, auto-updates what maps
+// of a path establishes its snapshot and finds nothing, by definition (when it
+// does not parse, its first clean reparse does instead); a later one compares stage by stage against the snapshot, auto-updates what maps
 // reliably on both sides and reports everything else.
 //
 // It answers the pipeline's whole report, so a caller sees the other tracked
@@ -347,7 +351,17 @@ func (s *Store) Forget(location catalog.Location) {
 // Resolve records one choice per stage and answers the report as it then
 // stands. Every resolution has to name a stage the standing report holds a
 // conflict for, or the whole request is KindInvalid and none of them is
-// recorded: a resolve either applies all of them or applies none.
+// recorded: a resolve either applies all of them or applies none. keepGraph
+// on a stage the graph holds no version of (one only the source has) is
+// KindInvalid too, because there is nothing to keep.
+//
+// A resolution names a path, a block id and a choice and carries no hash, so
+// it acts on the stage as the last trigger left it in the snapshot, not on the
+// version the user was shown if the source has changed since without a
+// trigger: keepSource takes the source version the last trigger read, and
+// keepGraph settles against it. The next trigger compares the file as it then
+// reads, so a source changed after the report is a fresh finding there and is
+// never settled unseen.
 //
 //   - keepGraph keeps the graph version. The stage's snapshot advances to the
 //     source as it now reads, with the graph version recorded as the standing
@@ -392,6 +406,13 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 		}
 		found := stageOf(file, resolution.BlockID)
 		if found == nil {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		if resolution.Choice == KeepGraph && !found.hasGraph {
+			// A stage only the source has: the graph holds no version to
+			// keep, so keepGraph would silence the finding while the graph
+			// never gains the block, and the gate would then let the apply
+			// through on a divergence nobody resolved.
 			return nil, &Error{Kind: KindInvalid}
 		}
 		targets = append(targets, target{file: file, stage: found})
@@ -636,14 +657,16 @@ func (s *Store) snapshotFor(location catalog.Location, path string) *snapshot {
 // conflict rather than a guessed match. Configurations are compared as mapped
 // structures, numbers by value.
 //
-// A file nothing was tracked for is established rather than compared: its
-// stages become the snapshot with both sides holding the source version, and
-// there are no findings, by definition.
+// A file that has not yet held a good parse is established rather than
+// compared, from its first clean reparse: one nothing was tracked for, and one
+// whose first derivation did not parse or was gone, which has no good state to
+// compare with. Its stages become the snapshot with both sides holding the
+// source version, and there are no findings, by definition.
 func (s *Store) compare(location catalog.Location, path, sha string, blocks []block, source []byte) {
 	file := s.snapshotFor(location, path)
-	established := file.state == ""
+	establishing := !file.established
 	file.state, file.sha256, file.messages = Parsed, sha, nil
-	if established {
+	if establishing {
 		file.stages = make([]*stage, 0, len(blocks))
 		for _, entry := range blocks {
 			file.stages = append(file.stages, &stage{
@@ -653,6 +676,7 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 			})
 		}
 		file.findings = []Finding{}
+		file.established = true
 		s.logger.Debug("a source file's conflict snapshot was established", "stages", len(file.stages))
 		return
 	}
