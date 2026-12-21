@@ -518,7 +518,7 @@ func TestAParseFailureKeepsTheLastGoodGraphAndRecovers(t *testing.T) {
 	reportOfAnswer(t, tree.query(t, conflictSourcePath))
 	revision := tree.stage(t, workcopy.Change{Path: "src/helper.go", Text: []byte("package main\n")})
 
-	tree.editSource(t, "package main\n\nfunc main() { this is not Go\n")
+	tree.editSource(t, conflictBrokenSource)
 	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
 	file := oneFile(t, report)
 	if file.State != ConflictFileStateParseFailed || len(file.Messages) == 0 {
@@ -543,6 +543,17 @@ func TestAParseFailureKeepsTheLastGoodGraphAndRecovers(t *testing.T) {
 	}
 	if recovered.Blocked {
 		t.Fatal("a recovered pipeline is not blocked")
+	}
+
+	// A stage edited while the file did not parse: the graph's version stood
+	// through the failure, so the clean reparse auto-updates from it.
+	tree.editSource(t, conflictBrokenSource)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	tree.editSource(t, conflictSourceWith("orders.changed"))
+	file = oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	updated := findingsOf(file, ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Graph["topic"] != "orders.in" || updated[0].Source["topic"] != "orders.changed" {
+		t.Fatalf("want the graph's version to survive the failure and auto-update, got %+v", file.Findings)
 	}
 }
 
@@ -692,8 +703,14 @@ func TestKeepGraphDoesNotReportTheSameDivergenceAgain(t *testing.T) {
 	if len(found) == 0 {
 		t.Fatal("there was no conflict to keep, so this test asserts nothing")
 	}
+	// A stage only the source has holds no graph version to keep, so
+	// keepGraph is refused for it and the source's is taken instead.
 	for _, finding := range found {
-		if answer := tree.resolve(t, blockIDOf(finding), ConflictChoiceKeepGraph); answer.Status != http.StatusOK {
+		choice := ConflictChoiceKeepGraph
+		if finding.Graph == nil {
+			choice = ConflictChoiceKeepSource
+		}
+		if answer := tree.resolve(t, blockIDOf(finding), choice); answer.Status != http.StatusOK {
 			t.Fatalf("the resolve answered %s", answer)
 		}
 	}
@@ -845,4 +862,208 @@ func mustJSON(t *testing.T, value any) string {
 		t.Fatal(err)
 	}
 	return string(encoded)
+}
+
+// conflictBrokenSource is a Go source the parser refuses.
+const conflictBrokenSource = "package main\n\nfunc main() { this is not Go\n"
+
+// TestConflictsAFileThatFailedToParseFirstIsEstablishedByItsFirstCleanReparse:
+// a file whose very first derivation does not parse has no good state to keep,
+// so its first clean reparse establishes the snapshot, as a first derivation
+// does, rather than comparing against an empty one and reporting every stage
+// as unmatched.
+func TestConflictsAFileThatFailedToParseFirstIsEstablishedByItsFirstCleanReparse(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictBrokenSource)
+
+	broken := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, broken)
+	if file.State != ConflictFileStateParseFailed || !broken.Blocked {
+		t.Fatalf("want a parseFailed file blocking the pipeline, got %+v", broken)
+	}
+	if found := findingsOf(file, ConflictOutcomeParseFailed); len(found) != 1 || len(file.Findings) != 1 {
+		t.Fatalf("want one parseFailed finding, got %+v", file.Findings)
+	}
+
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	clean := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file = oneFile(t, clean)
+	if file.State != ConflictFileStateParsed || file.Sha256 == nil || clean.Blocked {
+		t.Fatalf("want a parsed file that blocks nothing, got %+v", clean)
+	}
+	if len(file.Findings) != 0 {
+		t.Fatalf("the first clean parse establishes the snapshot and finds nothing, got %+v", file.Findings)
+	}
+}
+
+// conflictImports is a Go file's package clause and imports: one opaque block,
+// so a file of only this holds no stage.
+const conflictImports = "package main\n\nimport (\n\t\"context\"\n\n\t\"github.com/twmb/franz-go/pkg/kgo\"\n)\n"
+
+// conflictNoStage is a Go file the mapping makes no stage of: a Go file always
+// maps to at least one block, because the mapping makes an opaque block of any
+// gap holding code, so this is the nearest a Go file comes to zero blocks.
+const conflictNoStage = conflictImports + "\nvar _ = context.Background\n"
+
+// conflictOneStage is conflictNoStage with one kafkaSource added.
+const conflictOneStage = conflictImports + "\nfunc main() {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(\"orders.other\"), kgo.ConsumerGroup(\"kpv\"))\n" +
+	"\t_ = client\n\t_ = context.Background\n}\n"
+
+// TestConflictsAFileRemovedAndRestoredByteIdenticalFindsNothing: a tracked
+// file that is gone keeps its last good stages, so the same bytes put back
+// compare equal and report nothing, and the stages are still the graph's.
+func TestConflictsAFileRemovedAndRestoredByteIdenticalFindsNothing(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	first := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	if err := os.Remove(filepath.Join(tree.dir, filepath.FromSlash(conflictSourcePath))); err != nil {
+		t.Fatal(err)
+	}
+	if gone := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))); gone.State != ConflictFileStateMissing {
+		t.Fatalf("want a missing file, got %+v", gone)
+	}
+
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	restored := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, restored)
+	if file.State != ConflictFileStateParsed || len(file.Findings) != 0 || restored.Blocked {
+		t.Fatalf("a byte-identical restore finds nothing, got %+v", restored)
+	}
+	if file.Sha256 == nil || first.Sha256 == nil || *file.Sha256 != *first.Sha256 {
+		t.Fatalf("the restored file's hash is %v, want %v", file.Sha256, first.Sha256)
+	}
+
+	// The stages were retained: an edit now compares against the graph's
+	// version from before the file was gone.
+	tree.editSource(t, conflictSourceWith("orders.changed"))
+	file = oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	updated := findingsOf(file, ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Graph["topic"] != "orders.in" {
+		t.Fatalf("want the retained stage to auto-update from orders.in, got %+v", file.Findings)
+	}
+}
+
+// TestConflictsAStageAddedToAFileThatHeldNoneIsAnUnmatchedConflict: a stage
+// the graph never had fails closed into a conflict carrying only the source
+// version, and nothing is synchronized.
+func TestConflictsAStageAddedToAFileThatHeldNoneIsAnUnmatchedConflict(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictNoStage)
+	if file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))); file.State != ConflictFileStateParsed || len(file.Findings) != 0 {
+		t.Fatalf("the first clean file is established with nothing found, got %+v", file)
+	}
+
+	tree.editSource(t, conflictOneStage)
+	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, report)
+	var added []ConflictFinding
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		if blockIDOf(finding) == "kafkaSource-1" {
+			added = append(added, finding)
+		}
+	}
+	if len(added) != 1 || added[0].Reason != ConflictReasonUnmatched || added[0].Graph != nil || added[0].Source["topic"] != "orders.other" {
+		t.Fatalf("want one unmatched conflict carrying only the added stage's source version, got %+v", file.Findings)
+	}
+	if len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 || !report.Blocked {
+		t.Fatalf("an added stage is synchronized on no guess and blocks the pipeline, got %+v", report)
+	}
+}
+
+// TestConflictsAFileThatStillDoesNotParseIsNeverAConflict: a file that has
+// never parsed has no stages to compare, so changed bytes that still do not
+// parse are the one parseFailed finding again and never a conflict.
+func TestConflictsAFileThatStillDoesNotParseIsNeverAConflict(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictBrokenSource)
+	first := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+
+	tree.editSource(t, "package main\n\nfunc main() { this is still not Go\n")
+	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, report)
+	if file.State != ConflictFileStateParseFailed || len(file.Findings) != 1 || len(findingsOf(file, ConflictOutcomeParseFailed)) != 1 {
+		t.Fatalf("want the one parseFailed finding, got %+v", file)
+	}
+	if file.Sha256 == nil || first.Sha256 == nil || *file.Sha256 == *first.Sha256 || !report.Blocked {
+		t.Fatalf("want the new bytes' hash and a blocked pipeline, got %+v", report)
+	}
+}
+
+// TestConflictsASourceOverTheSizeCapIsRefusedAndSoIsTheApply: a read failure
+// other than a gone file is not a finding but the read's own kind, at the
+// query and at the apply gate alike, so the gate refuses the apply on it
+// rather than letting it through, and nothing is written.
+func TestConflictsASourceOverTheSizeCapIsRefusedAndSoIsTheApply(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	revision := tree.stage(t, workcopy.Change{Path: "src/helper.go", Text: []byte("package main\n")})
+
+	tree.editSource(t, "package main\n\n//"+strings.Repeat("x", catalog.MaxFileSize-16)+"\n")
+	before := sourcetest.Snapshot(t, tree.root)
+	conflictFailureOf(t, tree.query(t, conflictSourcePath), ConflictErrorKindTooLarge)
+	conflictFailureOf(t, tree.apply(t, revision), ConflictErrorKindTooLarge)
+	sameTree(t, tree.root, before)
+}
+
+// TestConflictsAResolveActsOnTheSourceTheLastTriggerRead: a resolution carries
+// no hash, so it acts on the snapshot as the last trigger left it. A source
+// changed after the report and before the resolve is not settled unseen: the
+// next trigger reports it as a fresh conflict against the version resolved.
+func TestConflictsAResolveActsOnTheSourceTheLastTriggerRead(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+
+	tree.editSource(t, strings.Replace(conflictSourceWith("orders.in"), "'!'", "'?'", 1))
+	file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	found := findingsOf(file, ConflictOutcomeConflict)
+	if len(found) != 1 || found[0].Reason != ConflictReasonUnreliableSource {
+		t.Fatalf("want one conflict on the edited opaque helper, got %+v", file.Findings)
+	}
+	shown, _ := found[0].Source["sha256"].(string)
+
+	// The source changes again with no trigger, and the user resolves what
+	// they were shown.
+	tree.editSource(t, strings.Replace(conflictSourceWith("orders.in"), "'!'", "'#'", 1))
+	resolved := tree.resolve(t, blockIDOf(found[0]), ConflictChoiceKeepSource)
+	if resolved.Status != http.StatusOK {
+		t.Fatalf("the resolve answered %s", resolved)
+	}
+
+	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	again := findingsOf(oneFile(t, report), ConflictOutcomeConflict)
+	if len(again) != 1 || blockIDOf(again[0]) != blockIDOf(found[0]) || !report.Blocked {
+		t.Fatalf("want a fresh conflict on the same stage, got %+v", again)
+	}
+	if again[0].Graph["sha256"] != shown || again[0].Source["sha256"] == shown {
+		t.Fatalf("want the graph at the version resolved and the source at the new one, got %+v", again[0])
+	}
+}
+
+// TestConflictsKeepGraphOnAStageOnlyTheSourceHasIsRefused: the graph holds no
+// version of an added stage, so keepGraph has nothing to keep; it would
+// silence the finding while the graph never gains the block and let the apply
+// through. It is refused, the conflict stands, and keepSource takes it.
+func TestConflictsKeepGraphOnAStageOnlyTheSourceHasIsRefused(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictNoStage)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	revision := tree.stage(t, workcopy.Change{Path: "src/helper.go", Text: []byte("package main\n")})
+	tree.editSource(t, conflictOneStage)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+
+	conflictFailureOf(t, tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepGraph), ConflictErrorKindInvalid)
+	file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	standing := false
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		standing = standing || blockIDOf(finding) == "kafkaSource-1"
+	}
+	if !standing {
+		t.Fatalf("a refused keepGraph resolved the added stage after all: %+v", file.Findings)
+	}
+	before := sourcetest.Snapshot(t, tree.root)
+	conflictFailureOf(t, tree.apply(t, revision), ConflictErrorKindConflict)
+	sameTree(t, tree.root, before)
+
+	if answer := tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepSource); answer.Status != http.StatusOK {
+		t.Fatalf("keepSource on an added stage answered %s", answer)
+	}
 }
