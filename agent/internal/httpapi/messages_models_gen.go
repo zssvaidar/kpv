@@ -140,11 +140,15 @@ func (j *MessagesError) UnmarshalJSON(value []byte) error {
 // test; a key is at most 4 KiB of decoded bytes; a header name is at most 256
 // bytes; a header value is at most 4 KiB of decoded bytes. The counts are also
 // this schema's maxItems; the byte caps are the agent's alone. A cap broken at
-// save is invalid, with a sentence naming the cap and never the content. This file
-// is the single source of truth for that file's shape and for every request and
-// response shape of those routes; the Go structs in the agent and the TypeScript
-// types and Zod schemas in @kpv/schema are generated from it and must never be
-// hand-edited.
+// save is invalid, with a sentence naming the cap and never the content. The agent
+// is also stricter than the shapes below on read and on save: a lone surrogate
+// escape, a NUL byte in a field not marked base64, an encoding given for a null
+// field and an object holding a key twice are refused; a file holding one is
+// unreadable and a save holding one is invalid. Go tests hold these; no fixture
+// can, because the schema passes them. This file is the single source of truth for
+// that file's shape and for every request and response shape of those routes; the
+// Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema
+// are generated from it and must never be hand-edited.
 type MessagesFile struct {
 	// The saved sets, each name at most once. A save that replaces a set keeps its
 	// place; a save that creates one adds it at the end. Empty when every set was
