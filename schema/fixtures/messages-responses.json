@@ -92,7 +92,7 @@
       },
       {
         "name": "empty-json-payload",
-        "why": "The schema allows a json-typed empty value; the agent refuses it at save because it does not parse, which is not a schema pairing.",
+        "why": "A json-typed empty value is an empty payload, which is permitted for either type; it is the one json value that need not parse.",
         "body": {
           "version": 1,
           "sets": [
