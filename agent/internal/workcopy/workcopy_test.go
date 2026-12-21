@@ -74,10 +74,13 @@ func TestStagedPathsAndBytesKeepTheSourceRules(t *testing.T) {
 			{Path: "x", Text: []byte("x"), Delete: true},
 		},
 		KindGenerated: {{Path: "generated/x.py", Text: []byte("x")}, {Path: "GENERATED/x.py", Text: []byte("x")}},
-		KindReserved:  {{Path: "pipeline.yaml", Delete: true}, {Path: "Pipeline.YAML", Delete: true}},
-		KindNotText:   {{Path: "a.bin", Text: []byte("a\x00b")}, {Path: "b.bin", Text: []byte{0xff, 0xfe}}},
-		KindTooLarge:  {{Path: "big.txt", Text: []byte(strings.Repeat("a", catalog.MaxFileSize+1))}},
-		KindNotFound:  {{Path: "nothing.txt", Delete: true}},
+		KindReserved: {
+			{Path: "pipeline.yaml", Delete: true}, {Path: "Pipeline.YAML", Delete: true},
+			{Path: "kpv-messages.json", Text: []byte("x")}, {Path: "kpv-messages.json", Delete: true},
+		},
+		KindNotText:  {{Path: "a.bin", Text: []byte("a\x00b")}, {Path: "b.bin", Text: []byte{0xff, 0xfe}}},
+		KindTooLarge: {{Path: "big.txt", Text: []byte(strings.Repeat("a", catalog.MaxFileSize+1))}},
+		KindNotFound: {{Path: "nothing.txt", Delete: true}},
 	}
 	for kind, changes := range refusals {
 		for _, change := range changes {

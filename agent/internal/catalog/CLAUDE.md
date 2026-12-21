@@ -142,8 +142,9 @@ Source files (`source.go`, #87)
   path is checked before anything is touched: the schema's pattern and length,
   then no empty, `.`, `..` or dot-led segment, no trailing `/` (`invalid`).
   The only name rules are `generated/` as the first segment (readable,
-  `Generated` set; a write is `generated`) and `pipeline.yaml` at the top
-  (`reserved`), both ignoring case
+  `Generated` set; a write is `generated`) and `pipeline.yaml` and
+  `kpv-messages.json` at the top (`reserved`, read and write), all ignoring
+  case; deeper than the top either is an ordinary source file
 - the pipeline directory is found as `Open` finds it (the list's location
   rules but not its cap, else `notFound`; the root answers as for `Open`;
   `pinPipelineDirectory`), and it and every directory
@@ -189,8 +190,8 @@ Listing a pipeline directory (`sourcelisting.go`, #91)
   left out. At most `projectfs.MaxListing` entries are examined; more is
   `Truncated`, never an error. An entry under `generated/` (first segment,
   ignoring case) and `generated` itself is `Generated`; `pipeline.yaml` at
-  the top (ignoring case) is `Reserved`, as a source read refuses it. The
-  list changes nothing on disk. Tests: `sourcelisting_test.go`, hook
+  the top (ignoring case) is `Reserved`, and so is `kpv-messages.json`, as a
+  source read refuses them. The list changes nothing on disk. Tests: `sourcelisting_test.go`, hook
   `beforeSourcePin`
 
 Importable directories (`importable.go`, #96, slice B)
@@ -245,5 +246,30 @@ Staged writes (`files.go`, #43)
   (`Path.WriteAtomically`, `0644` new, missing directories `0755` inside their
   pin) and `Remove` (a regular file only; an emptied directory is kept). It
   shares `pinOne`, `readSourceIn` and the path rules: `CheckStagedPath` is
-  `sourceSegments` with `pipeline.yaml` allowed and `generated/` refused,
-  `CheckStagedText` is `tooLarge`/`notText`
+  `sourceSegments` with `pipeline.yaml` allowed, `generated/` refused and
+  `kpv-messages.json` at the top `reserved` (a staged write or delete of it:
+  only the messages routes write it), `CheckStagedText` is
+  `tooLarge`/`notText`
+
+Saved message sets (`messages.go`, #28)
+
+- a pipeline's saved message sets are one file, `kpv-messages.json`
+  (`MessagesFileName`), at the top of the pipeline directory beside
+  `pipeline.yaml`. `ReadMessages(location)` and `WriteMessages(write)` read
+  and write it whole, as bytes only: parsing it, set names, and the count
+  and byte caps on sets are the caller's. The pipeline directory is pinned
+  as `ReadSource` pins it (`pinPipelineDirectory`) and the file is read by
+  its single name (`readSourceIn`), so every refusal a source read has
+  applies; a missing file is no error but `Present` false, with `Data` nil
+  and `SHA256` empty
+- a write takes exactly one of `ExpectedSHA256` (mismatch `changed` with the
+  current hash in `Error.SHA256`; no file `notFound`) and `ExpectedAbsent`
+  (a file there is `exists`), else `invalid`. The cap is `MaxFileSize`
+  (`tooLarge`), and the bytes must be UTF-8 without a NUL (`notText`), both
+  before anything is touched. The file is written with
+  `Path.WriteAtomically` through `replaceFile`, which `WriteSource` shares
+  (`0644` new; a failed write leaves the previous bytes, `io`), under
+  `Catalog.source`, so writes are serialized with `WriteSource`, a save and a
+  #43 apply, and a second write with the same hash is `changed`
+- the file is never deleted here: deleting the last set writes a file
+  holding none. Tests: `messages_test.go`, hook `midSourceWrite`

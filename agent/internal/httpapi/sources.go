@@ -53,7 +53,7 @@ var sourceFailures = map[SourceErrorKind]sourceFailure{
 	SourceErrorKindNotFound: {http.StatusNotFound,
 		"there is no such pipeline, or no such file in it"},
 	SourceErrorKindReserved: {http.StatusForbidden,
-		"pipeline.yaml is the pipeline itself, not a source file"},
+		"pipeline.yaml and kpv-messages.json are the pipeline's own files, not source files"},
 	SourceErrorKindGenerated: {http.StatusForbidden,
 		"files under generated/ belong to the tool and are not written here"},
 	SourceErrorKindLink: {http.StatusConflict,

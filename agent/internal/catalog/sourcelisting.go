@@ -52,8 +52,8 @@ type SourceFileEntry struct {
 	// Generated is true when the entry is generated itself or under
 	// generated/, the first segment compared ignoring letter case.
 	Generated bool
-	// Reserved is true when the entry is pipeline.yaml at the top of the
-	// pipeline directory, compared ignoring letter case.
+	// Reserved is true when the entry is pipeline.yaml or kpv-messages.json
+	// at the top of the pipeline directory, compared ignoring letter case.
 	Reserved bool
 }
 
@@ -200,7 +200,7 @@ func (c *Catalog) readSourceDirectory(root string, dir projectfs.Path, segments 
 		listed := SourceFileEntry{
 			Name:      name,
 			Generated: underGenerated || (len(segments) == 0 && strings.EqualFold(name, generatedDirectory)),
-			Reserved:  len(segments) == 0 && strings.EqualFold(name, FileName),
+			Reserved:  len(segments) == 0 && (strings.EqualFold(name, FileName) || strings.EqualFold(name, MessagesFileName)),
 		}
 		switch mode := info.Mode(); {
 		case mode&fs.ModeSymlink != 0:

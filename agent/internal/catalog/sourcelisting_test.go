@@ -27,6 +27,9 @@ func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
 	write(t, filepath.Join(dir, "generated", "main.py"), "# generated\n")
 	write(t, filepath.Join(dir, "Generated", "other.py"), "# generated\n")
 	write(t, filepath.Join(dir, "src", "pipeline.yaml"), "x: 1\n")
+	write(t, filepath.Join(dir, "kpv-messages.json"), "{}")
+	write(t, filepath.Join(dir, "Kpv-Messages.JSON"), "{}")
+	write(t, filepath.Join(dir, "src", "kpv-messages.json"), "{}")
 	write(t, filepath.Join(dir, "src", "generated", "mine.py"), "mine\n")
 	write(t, filepath.Join(dir, ".env"), "SECRET=1\n")
 	write(t, filepath.Join(dir, ".gitignore"), ".env\n")
@@ -67,10 +70,12 @@ func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
 	want := []SourceFileEntry{
 		{Name: "A.py", Kind: SourceEntryFile, Size: 2, HasSize: true},
 		{Name: "Generated", Kind: SourceEntryDirectory, Generated: true},
+		{Name: "Kpv-Messages.JSON", Kind: SourceEntryFile, Size: 2, HasSize: true, Reserved: true},
 		{Name: "Zeta.py", Kind: SourceEntryFile, Size: 2, HasSize: true},
 		{Name: "b.py", Kind: SourceEntryFile, Size: 4, HasSize: true},
 		{Name: "dir-link", Kind: SourceEntryLink},
 		{Name: "generated", Kind: SourceEntryDirectory, Generated: true},
+		{Name: "kpv-messages.json", Kind: SourceEntryFile, Size: 2, HasSize: true, Reserved: true},
 		{Name: "link.py", Kind: SourceEntryLink},
 		{Name: "pipe", Kind: SourceEntryOther},
 		{Name: "pipeline.yaml", Kind: SourceEntryFile, Size: pipelineSize, HasSize: true, Reserved: true},
@@ -90,6 +95,7 @@ func TestASourceListingListsOneDirectoryAtATime(t *testing.T) {
 	}
 	wantSrc := []SourceFileEntry{
 		{Name: "generated", Kind: SourceEntryDirectory},
+		{Name: "kpv-messages.json", Kind: SourceEntryFile, Size: 2, HasSize: true},
 		{Name: "main.py", Kind: SourceEntryFile, Size: int64(len("print('hi')\n")), HasSize: true},
 		{Name: "pipeline.yaml", Kind: SourceEntryFile, Size: int64(len("x: 1\n")), HasSize: true},
 	}

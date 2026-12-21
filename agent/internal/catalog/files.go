@@ -55,7 +55,9 @@ type Current struct {
 // CheckStagedPath is the kind a path a working copy may hold is refused
 // with, or "": a path sourceSegments refuses is KindInvalid, one under
 // generated/ (ignoring letter case) KindGenerated. pipeline.yaml at the top
-// is allowed.
+// is allowed; kpv-messages.json at the top (ignoring letter case) is
+// KindReserved for a staged write or delete, because only the messages
+// routes write it.
 func CheckStagedPath(path string) ErrorKind {
 	segments, ok := sourceSegments(path)
 	switch {
@@ -63,6 +65,8 @@ func CheckStagedPath(path string) ErrorKind {
 		return KindInvalid
 	case isGenerated(segments):
 		return KindGenerated
+	case isMessagesFile(segments):
+		return KindReserved
 	}
 	return ""
 }
