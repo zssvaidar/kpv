@@ -290,6 +290,12 @@ What a schema change can break without the change looking wrong
   tests with `pairingViolations`. The schema holds only the counts as
   `maxItems`; the byte caps (the file, a value, a key, a header) are the
   agent's, stated once in the root description
+- the shape aligns to #26's vocabulary: `key`/`keyEncoding`, `value`/
+  `valueEncoding`, a header's `valueEncoding`, the encoding enum base64 only,
+  plus `valueType` `json` or `text`. Provenance (timestamp, partition,
+  offset, topic) is not stored. An empty payload is permitted for either
+  type. The stricter-than-schema rules (surrogates, NUL, null encoding,
+  duplicate keys) are held only by Go, and the root description says so
 - The channel envelope is its own schema because it carries a pipeline id and
   is not a pipeline, and `internal/channel` may not import `internal/pipeline`
   (`agent/CLAUDE.md`)
