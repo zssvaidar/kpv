@@ -62,6 +62,9 @@ import type {
   PipelinesError,
   RootList,
   RootsError,
+  SampleError,
+  SampleRequest,
+  SampleResult,
   SavePipelineRequest,
   SourceError,
   SourceFile,
@@ -102,6 +105,8 @@ import {
   pipelinesErrorSchema,
   rootListSchema,
   rootsErrorSchema,
+  sampleErrorSchema,
+  sampleResultSchema,
   sourceErrorSchema,
   sourceFileSchema,
   sourceFilesErrorSchema,
@@ -380,6 +385,16 @@ export interface AgentClient {
   deleteConnection(
     request: ConnectionDelete,
   ): Promise<AgentResult<ConnectionList, ConnectionsError>>;
+  /**
+   * Reads a bounded sample of live messages from a topic through a stored
+   * connection: `POST /api/connections/sample` (#31). The agent waits for 10
+   * messages when `count` is left out and refuses more than 100 as `invalid`.
+   * The answer holds the messages' contents, so a caller keeps it in memory
+   * only.
+   */
+  sampleConnection(
+    request: SampleRequest,
+  ): Promise<AgentResult<SampleResult, SampleError>>;
   /**
    * Every working copy the tool has staged changes in, with whether its
    * pipeline is still listed: `GET /api/workcopies` (#43). Nothing here
@@ -778,6 +793,23 @@ export function createAgentClient(
       );
     },
 
+    sampleConnection(request) {
+      const body: SampleRequest = {
+        name: request.name,
+        topic: request.topic,
+      };
+      if (request.count !== undefined) {
+        body.count = request.count;
+      }
+      return call(
+        '/api/connections/sample',
+        sampleResultParser,
+        sampleErrorParser,
+        'POST',
+        body,
+      );
+    },
+
     listWorkcopies() {
       return call('/api/workcopies', workcopyListParser, workcopyErrorParser);
     },
@@ -951,6 +983,11 @@ const connectionSummaryParser =
   connectionSummarySchema as unknown as Parser<ConnectionSummary>;
 const connectionsErrorParser =
   connectionsErrorSchema as unknown as Parser<ConnectionsError>;
+// The sample answers likewise (#31): a message's and a header's encodings
+// and an error's problems are optional.
+const sampleResultParser =
+  sampleResultSchema as unknown as Parser<SampleResult>;
+const sampleErrorParser = sampleErrorSchema as unknown as Parser<SampleError>;
 
 // The source answers likewise, from schema/source.schema.json: a file's and
 // a write's directory and an error's reason and hash are optional.
