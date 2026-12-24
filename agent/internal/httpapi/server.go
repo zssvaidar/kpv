@@ -174,6 +174,11 @@ type Options struct {
 	// the same connection store. The caller owns it. A nil Sampler serves
 	// none of those routes, and they answer the uniform rejection.
 	Sampler *sample.Sampler
+	// Probe is what the connectivity probe route (#25) runs through, built
+	// over the connection store and the agent's private scratch directory.
+	// The caller owns it. A nil Probe serves no probe route, and it answers
+	// the uniform rejection.
+	Probe Prober
 }
 
 // Server is the agent's local HTTP API, bound and ready to serve.
@@ -235,7 +240,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay, prober: options.Probe}
 	// Deploy progress publishes on this same hub (#32, slice 2): the
 	// instance serving channel subscriptions is the one a deploy emits
 	// on, wired here because the hub is built here. A nil Deploy wires

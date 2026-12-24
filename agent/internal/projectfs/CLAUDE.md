@@ -83,6 +83,15 @@ Project roots (`roots.go`, `store.go`, tests in `roots_test.go`, `gone_test.go`)
   is made `0700` on every write whatever the umask. Being in that directory
   is what keeps it outside every root. No store: it is nil. A function, not a
   `Roots` method, so a holder of `Roots` (httpapi) cannot reach it
+- `OpenPrivateScratch(roots, name)` (`scratch.go`, #25) is the private
+  scratch directory beside those stores: a directory `<store dir>/<name>/`
+  for short-lived files that must reach a container runtime by path. It is
+  the one part of this package that answers a path rather than bytes
+  (`WriteFile`, `MakeDirectory`, `Remove`), built only from caller-chosen
+  plain names, 0700 on every write and 0600 for files, and never gone through
+  when it is a symbolic link. The connectivity probe keeps its build context
+  and 0600 credential env file there; the directory sits outside every root
+  and the probe removes what it wrote
 - `OpenPrivateTree(roots, name)` (`private.go`, #43) is the private-tree
   authorization beside it: a directory `<store dir>/<name>/` of flat files
   (`File`, `Names`, `Remove`), each a `PrivateFile` of at most

@@ -22,6 +22,8 @@ import {
   connectionsErrorSchema,
   kafkaConnectionNameSchema,
   pipelineJsonSchema,
+  probeRequestSchema,
+  probeResultSchema,
   sampleErrorSchema,
   sampleResultSchema,
   validateConnection,
@@ -65,6 +67,8 @@ interface Fixtures {
     errors: CaseSet;
     samples: CaseSet;
     sampleErrors: CaseSet;
+    probeRequests: CaseSet;
+    probes: CaseSet;
   };
 }
 
@@ -204,6 +208,20 @@ describe('a connection name', () => {
   });
 });
 
+describe('a probe topic', () => {
+  const pipeline = definitionValidator(pipelineJsonSchema, 'kafkaTopic');
+  const probe = definitionValidator(connectionJsonSchema, 'connectionTopic');
+  it.each(
+    fixtures.responses.probeRequests.valid.flatMap((c) => {
+      const topic = (c.body as { topic?: string }).topic;
+      return topic === undefined ? [] : [topic];
+    }),
+  )('%s is valid in both schemas', (topic) => {
+    expect(pipeline.validate(topic).valid).toBe(true);
+    expect(probe.validate(topic).valid).toBe(true);
+  });
+});
+
 const groups: [string, CaseSet, Validator, ZodType][] = [
   [
     'list',
@@ -246,6 +264,18 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     fixtures.responses.sampleErrors,
     definitionValidator(connectionJsonSchema, 'sampleError'),
     sampleErrorSchema,
+  ],
+  [
+    'probe request',
+    fixtures.responses.probeRequests,
+    definitionValidator(connectionJsonSchema, 'probeRequest'),
+    probeRequestSchema,
+  ],
+  [
+    'probe result',
+    fixtures.responses.probes,
+    definitionValidator(connectionJsonSchema, 'probeResult'),
+    probeResultSchema,
   ],
 ];
 

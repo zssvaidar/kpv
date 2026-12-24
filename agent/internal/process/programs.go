@@ -39,6 +39,25 @@ const (
 	// ps -a --format json with the same validated slot. Deploy's runtime
 	// status derivation runs it; it reads only.
 	DockerComposePs Name = "dockerComposePs"
+	// DockerBuildProbe builds the connectivity probe's image once per agent
+	// session (#25): docker build with the validated {tag} and {context}
+	// slots (probe.go). The context is a directory of two files the agent
+	// itself wrote in its private scratch directory.
+	DockerBuildProbe Name = "dockerBuildProbe"
+	// DockerInspectProbe asks whether the connectivity probe's image is
+	// already present (#25): docker image inspect with the validated {tag}
+	// slot. An exit of 0 is a cache hit, so the build is skipped.
+	DockerInspectProbe Name = "dockerInspectProbe"
+	// DockerRunProbe runs one connectivity probe (#25): docker run --rm -i
+	// with the validated {container}, {envfile} and {tag} slots, the
+	// probe's Python program arriving on stdin as the parser sidecars'
+	// scripts do.
+	DockerRunProbe Name = "dockerRunProbe"
+	// DockerRemoveProbe forces a probe container away (#25): docker rm -f
+	// with the same validated {container} slot. It is the probe's
+	// best-effort guarantee that no container outlives a run that timed
+	// out or was interrupted, never a user operation of its own.
+	DockerRemoveProbe Name = "dockerRemoveProbe"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -50,12 +69,16 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // variable names passed through from the agent, a timeout and a stdout cap.
 // Nothing in a request can add to or change an entry.
 //
-// #38, #39, #51 and #32 each add their own entries here, as a reviewed edit
-// to this one file, with a Name constant above it. The four #51 entries are
-// internal/prereq's probes; PythonParser is internal/pythonparser's (#38),
-// NodeParser internal/tsparser's (#39); the DockerCompose entries are
-// internal/deploy's (#32, #35), the only entries with a {project} slot,
-// run only through RunCompose (compose.go), never through Run.
+// #38, #39, #51, #32, #35 and #25 each add their own entries here, as a
+// reviewed edit to this one file, with a Name constant above it. The four #51
+// entries are internal/prereq's probes; PythonParser is
+// internal/pythonparser's (#38), NodeParser internal/tsparser's (#39); the
+// three DockerCompose entries are internal/deploy's (#32, #35), the only
+// entries with a {project} slot, run only through RunCompose (compose.go);
+// the four DockerProbe entries are internal/probe's (#25), with the {tag},
+// {context}, {container} and {envfile} slots, run only through RunProbe
+// (probe.go). Run refuses every entry holding a slot, so a slot is never
+// executed literally.
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
 // timeout or stdout cap is not positive.
@@ -88,6 +111,29 @@ var programs = map[Name]Program{
 	DockerComposePs: newProgram("docker",
 		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "ps", "-a", "--format", "json"}, dockerEnv,
 		Limits{Timeout: 10 * time.Second, MaxStdout: 8 << 20}),
+	// #25's bounds (builder-pinned, probe/CLAUDE.md): the probe image is
+	// built once per agent session and pulls a Python base and installs
+	// one wheel, which legitimately takes minutes, so 5 minutes; an image
+	// inspect is the cache check and a daemon call, so 30 s; a probe
+	// run is bounded at the whole-run timeout the probe package pins
+	// (30 s) and this 45-second entry bound is its backstop, never the
+	// bound a caller relies on; a forced removal is a daemon call, so
+	// 30 s. The build keeps the 8 MiB stdout cap the compose entries
+	// have, and the inspect, run and removal the 4 KiB of the probe
+	// entries: a probe answers one small JSON document, an inspect one
+	// image id, and a removal one container id.
+	DockerBuildProbe: newProgram("docker",
+		[]string{"build", "-t", "{tag}", "{context}"}, dockerEnv,
+		Limits{Timeout: 5 * time.Minute, MaxStdout: 8 << 20}),
+	DockerInspectProbe: newProgram("docker",
+		[]string{"image", "inspect", "--format", "{{.Id}}", "{tag}"}, dockerEnv,
+		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
+	DockerRunProbe: newProgram("docker",
+		[]string{"run", "--rm", "-i", "--name", "{container}", "--env-file", "{envfile}", "{tag}", "python3", "-"}, dockerEnv,
+		Limits{Timeout: 45 * time.Second, MaxStdout: 4 << 10}),
+	DockerRemoveProbe: newProgram("docker",
+		[]string{"rm", "-f", "{container}"}, dockerEnv,
+		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
 }
 
 // Lookup answers the table's entry for name.
