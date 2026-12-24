@@ -60,7 +60,7 @@ func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	for _, lower := range []string{
 		"projectfs", "pipeline", "catalog", "mapping", "parser", "detect", "prereq",
 		"pythonparser", "tsparser", "goparser", "channel", "connections", "workcopy",
-		"generated", "deploy", "importer", "codegen", "sample",
+		"generated", "deploy", "importer", "codegen", "sample", "replay",
 	} {
 		if sourcetest.Imports(t, filepath.Join("..", lower))[module+"/internal/conflicts"] {
 			t.Errorf("internal/%s imports internal/conflicts", lower)

@@ -511,8 +511,7 @@ func stageOf(file *snapshot, blockID string) *stage {
 // reparsing runs. It opens the pipeline through the catalog, so a pipeline
 // that is not listed, or whose root is not authorized or available, answers
 // as every other guarded read does; a pipeline.yaml that does not parse or
-// does not validate is KindIO here, because this package has no words for a
-// document problem and does not describe one.
+// does not validate is KindUnreadable, the catalog's own kind for it.
 func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error) {
 	document, err := s.catalog.Open(location)
 	if err != nil {
@@ -727,7 +726,10 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 	// So when the set of ids is not the one the snapshot holds, nothing is
 	// auto-updated in this file: every stage that differs fails closed into
 	// a conflict carrying both versions, and the user chooses.
-	shifted := !sameIDs(file.stages, blocks)
+	// Equal ids are not proof that nothing moved: deleting one stage and
+	// adding another of the same type leaves the same set, so movedIDs looks
+	// for a stage whose new version is another changed stage's old one.
+	shifted := !sameIDs(file.stages, blocks) || movedIDs(file.stages, byID)
 
 	matched := map[string]bool{}
 	findings := []Finding{}
@@ -798,6 +800,34 @@ func sameIDs(stages []*stage, blocks []block) bool {
 		}
 	}
 	return true
+}
+
+// movedIDs reports whether two stages of one type changed and one now reads
+// what the other last read. The ids are then the same but the stages behind
+// them moved, so matching by id would take one stage's configuration from
+// another. stages still hold the version the previous trigger read.
+func movedIDs(stages []*stage, now map[string]block) bool {
+	changed := make([]*stage, 0, len(stages))
+	for _, found := range stages {
+		entry, present := now[found.blockID]
+		if present && found.hasSource && found.sourceReliable && entry.reliable && !sameValue(found.source, entry.version) {
+			changed = append(changed, found)
+		}
+	}
+	for _, found := range changed {
+		for _, other := range changed {
+			if found != other && blockType(found.blockID) == blockType(other.blockID) &&
+				sameValue(now[found.blockID].version, other.source) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// blockType is a block id without its ordinal: kafkaSource for kafkaSource-1.
+func blockType(blockID string) string {
+	return strings.TrimRight(blockID, "0123456789")
 }
 
 // settledOn reports whether a standing graph version was resolved against

@@ -15,6 +15,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -1300,6 +1301,52 @@ func TestConflictsTheApplyGateRefusesALocationAsTheApplyDoes(t *testing.T) {
 				if kase.reason != "" && (got.Reason == nil || string(*got.Reason) != string(kase.reason)) {
 					t.Fatalf("%s: want the root's reason %s, got %+v", name, kase.reason, got)
 				}
+			}
+		})
+	}
+}
+
+// conflictConsumers is a Go file with one recognized consumer per topic, in
+// order, so a test can insert, delete or move a stage of one type.
+func conflictConsumers(topics ...string) string {
+	source := conflictImports
+	for index, topic := range topics {
+		source += fmt.Sprintf("\nfunc consume%d(ctx context.Context) {\n\tclient, _ := kgo.NewClient(kgo.ConsumeTopics(%q), kgo.ConsumerGroup(\"kpv\"))\n\tclient.PollFetches(ctx)\n}\n", index, topic)
+	}
+	return source
+}
+
+// TestConflictsAMovedStageIsNeverAutoUpdated: a block id is a type and an
+// ordinal, so a stage inserted before another takes its id, and deleting one
+// stage while adding another leaves the same ids on different stages. Either
+// way an auto-update would take one stage's configuration from another, so
+// both are conflicts. Two stages that each changed in place still update.
+func TestConflictsAMovedStageIsNeverAutoUpdated(t *testing.T) {
+	for _, kase := range []struct {
+		name          string
+		before, after []string
+		moved         bool
+	}{
+		{"inserted before", []string{"a.in"}, []string{"x.in", "a.in"}, true},
+		{"first deleted", []string{"a.in", "b.in"}, []string{"b.in"}, true},
+		{"one deleted and one added", []string{"a.in", "b.in"}, []string{"b.in", "c.in"}, true},
+		{"swapped", []string{"a.in", "b.in"}, []string{"b.in", "a.in"}, true},
+		{"both edited in place", []string{"a.in", "b.in"}, []string{"x.in", "y.in"}, false},
+		{"one edited to match the other", []string{"a.in", "b.in"}, []string{"b.in", "b.in"}, false},
+	} {
+		t.Run(kase.name, func(t *testing.T) {
+			tree := newConflictTree(t, nil)
+			tree.editSource(t, conflictConsumers(kase.before...))
+			reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			tree.editSource(t, conflictConsumers(kase.after...))
+			report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			file := oneFile(t, report)
+			updated := len(findingsOf(file, ConflictOutcomeAutoUpdated))
+			if kase.moved && (updated != 0 || !report.Blocked) {
+				t.Fatalf("a moved stage must be a conflict and never an auto-update: %+v", file.Findings)
+			}
+			if !kase.moved && (updated == 0 || report.Blocked) {
+				t.Fatalf("a stage edited in place must auto-update: %+v", file.Findings)
 			}
 		})
 	}
