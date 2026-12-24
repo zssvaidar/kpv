@@ -14,7 +14,11 @@
 package httpapi
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -1710,6 +1714,96 @@ func TestConflictsASwapBackAfterThePrecheckIsAConflict(t *testing.T) {
 	if !report.Blocked || len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
 		t.Fatalf("stages swapped against the graph must be conflicts, got %+v", file.Findings)
 	}
+}
+
+// savePipeline opens the pipeline and saves it back with one filter step
+// added, as an edit in the graph would, through the pipeline routes.
+func (tree *conflictTree) savePipeline(t *testing.T) response {
+	t.Helper()
+	document := documentFrom(t, tree.server.do(t, tree.server.allowed(openPath(url.Values{"root": {tree.root}, "directory": {"orders"}}))))
+	want := tree.server.allowed("/api/pipelines")
+	want.method = http.MethodPut
+	want.body = saveBody(t, document, document.Sha256, aFilterStep)
+	want.headers = http.Header{"Content-Type": {"application/json"}}
+	return tree.server.do(t, want)
+}
+
+// writeSourceRoute writes the tracked source through PUT
+// /api/pipelines/source, the way the user repairs a file from the tool.
+func (tree *conflictTree) writeSourceRoute(t *testing.T, text string) response {
+	t.Helper()
+	current, err := os.ReadFile(filepath.Join(tree.dir, filepath.FromSlash(conflictSourcePath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(current)
+	body, err := json.Marshal(map[string]any{
+		"root": tree.root, "directory": "orders", "path": conflictSourcePath, "text": text,
+		"expectedSha256": hex.EncodeToString(sum[:]),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := tree.server.allowed("/api/pipelines/source")
+	want.method = http.MethodPut
+	want.body = string(body)
+	want.headers = http.Header{"Content-Type": {"application/json"}}
+	return tree.server.do(t, want)
+}
+
+// TestConflictsAFileThatDoesNotParseBlocksTheSaveAndNotTheRepair: while a
+// tracked source does not parse the graph is its last good state, so a save
+// of the graph is refused with the report and pipeline.yaml keeps its bytes.
+// The source write stays open, because it is how the file is repaired, and
+// once it parses the save goes through. A standing conflict does not block a
+// save, and neither does a parser that could not run at all, which says
+// nothing about the file.
+func TestConflictsAFileThatDoesNotParseBlocksTheSaveAndNotTheRepair(t *testing.T) {
+	t.Run("a file that does not parse", func(t *testing.T) {
+		tree := newConflictTree(t, nil)
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		tree.editSource(t, conflictSourceWith("orders.in")+"\nfunc broken( {\n")
+
+		yaml := filepath.Join(tree.dir, "pipeline.yaml")
+		before, err := os.ReadFile(yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure := conflictFailureOf(t, tree.savePipeline(t), ConflictErrorKindConflict)
+		if failure.Report == nil || oneFile(t, *failure.Report).State != ConflictFileStateParseFailed {
+			t.Fatalf("want the report with the file that does not parse, got %+v", failure.Report)
+		}
+		if after, err := os.ReadFile(yaml); err != nil || string(after) != string(before) {
+			t.Fatalf("a refused save wrote pipeline.yaml: %v", err)
+		}
+
+		if answer := tree.writeSourceRoute(t, conflictSourceWith("orders.in")); answer.Status != http.StatusOK {
+			t.Fatalf("the repair through the source route answered %s", answer)
+		}
+		savedFrom(t, tree.savePipeline(t))
+	})
+
+	t.Run("a standing conflict", func(t *testing.T) {
+		tree := newConflictTree(t, nil)
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		tree.editSource(t, conflictSourceWith("ordrés.in"))
+		if report := reportOfAnswer(t, tree.query(t, conflictSourcePath)); !report.Blocked {
+			t.Fatalf("want a standing conflict, got %+v", report.Files)
+		}
+		savedFrom(t, tree.savePipeline(t))
+	})
+
+	t.Run("a parser that cannot run", func(t *testing.T) {
+		tree := newConflictTree(t, []conflicts.LanguageParser{{Language: pipeline.LanguageGo, Parser: parser.InProcess(
+			func(context.Context, []byte) ([]byte, error) { return nil, errors.New("the stub harness failed") },
+			parser.Options{},
+		)}})
+		report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		if file := oneFile(t, report); file.State != ConflictFileStateParseFailed {
+			t.Fatalf("want the harness failure as a parse failure, got %+v", file)
+		}
+		savedFrom(t, tree.savePipeline(t))
+	})
 }
 
 // TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated is the other

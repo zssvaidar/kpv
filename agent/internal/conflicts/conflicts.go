@@ -197,6 +197,12 @@ type File struct {
 	Findings []Finding
 	// Messages are the parser's warnings for a file that no longer parses.
 	Messages []string
+	// Unparseable is true only when the parser read the file and refused
+	// it, which is what blocks a pipeline save in internal/httpapi. A parser
+	// that could not run (no python3, a timeout, a crash) leaves it false,
+	// because that says nothing about the file, and so never blocks a save.
+	// It is internal and not in the schema.
+	Unparseable bool
 }
 
 // Report is what the last detection made of one pipeline.
@@ -250,6 +256,9 @@ type snapshot struct {
 	messages []string
 	stages   []*stage
 	findings []Finding
+	// unparseable is File.Unparseable: the last trigger's parser read the
+	// file and refused it.
+	unparseable bool
 	// established is whether the file has held a good parse at least once.
 	// A parse failure or a missing file never sets it, and nothing resets it.
 	established bool
@@ -370,8 +379,9 @@ func (s *Store) Check(ctx context.Context, location catalog.Location, staged fun
 // Precheck is Check without taking any update: it compares every tracked file
 // and answers the report, and the graph stays where it was, so an update it
 // finds is reported, and taken, by the next Derive or Check. The apply gate
-// in internal/httpapi runs it on every apply, because an apply that goes
-// through shows nobody the report. Its errors are Check's.
+// and the pipeline-save gate in internal/httpapi run it on every apply and
+// every save, because a request that goes through shows nobody the report.
+// Its errors are Check's.
 func (s *Store) Precheck(ctx context.Context, location catalog.Location, staged func(path string) bool) (*Report, error) {
 	return s.check(ctx, location, staged, false)
 }
@@ -629,7 +639,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 	source := []byte(file.Text)
 	result, parseErr := s.parsers[language].Parse(ctx, source)
 	if parseErr != nil {
-		s.markParseFailed(location, path, file.SHA256, []string{parserSentence(parseErr)})
+		s.markParseFailed(location, path, file.SHA256, []string{parserSentence(parseErr)}, false)
 		return nil
 	}
 	mapped, mapErr := mapping.Map(result, source, language)
@@ -638,7 +648,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 		return &Error{Kind: KindIO}
 	}
 	if result.Status == parser.ParserStatusUnparseable {
-		s.markParseFailed(location, path, file.SHA256, warningsOf(mapped))
+		s.markParseFailed(location, path, file.SHA256, warningsOf(mapped), true)
 		return nil
 	}
 	s.compare(location, path, file.SHA256, blocksOf(mapped, source), source, staged)
@@ -729,20 +739,23 @@ func objectOf(value pipeline.GraphBlock) map[string]any {
 func (s *Store) markMissing(location catalog.Location, path string) {
 	file := s.snapshotFor(location, path)
 	clearPending(file)
-	file.state, file.sha256, file.messages = Missing, "", nil
+	file.state, file.sha256, file.messages, file.unparseable = Missing, "", nil, false
 	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonMissing, Reliability: Unreliable, Message: Messages[ReasonMissing]}}
 	s.logger.Debug("a tracked source file is gone", "state", string(Missing))
 }
 
 // markParseFailed records a file that no longer parses: the last good stages
-// are kept and still drawn, the parser's own warnings are carried as the
-// messages, and stage, save and apply are blocked for the pipeline until a
-// clean reparse. No stage compare is attempted, so nothing is auto-updated
-// from a failed parse and the graph is never emptied.
-func (s *Store) markParseFailed(location catalog.Location, path, sha string, messages []string) {
+// are kept and still drawn, and the parser's own warnings are carried as the
+// messages. Until a clean reparse the apply is blocked (the gate reads the
+// report) and so is the pipeline save when the parser read the file and
+// refused it (unparseable; internal/httpapi's save gate); staging waits on
+// #97, which has not landed. The source write is left open on purpose: it is
+// how the file is repaired. No stage compare is attempted, so nothing is
+// auto-updated from a failed parse and the graph is never emptied.
+func (s *Store) markParseFailed(location catalog.Location, path, sha string, messages []string, unparseable bool) {
 	file := s.snapshotFor(location, path)
 	clearPending(file)
-	file.state, file.sha256 = ParseFailure, sha
+	file.state, file.sha256, file.unparseable = ParseFailure, sha, unparseable
 	file.messages = append([]string{}, messages...)
 	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonParseFailed, Reliability: Unreliable, Message: Messages[ReasonParseFailed]}}
 	s.logger.Debug("a tracked source file no longer parses", "state", string(ParseFailure), "warnings", len(messages))
@@ -785,7 +798,7 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 	file := s.snapshotFor(location, path)
 	clearPending(file)
 	establishing := !file.established
-	file.state, file.sha256, file.messages = Parsed, sha, nil
+	file.state, file.sha256, file.messages, file.unparseable = Parsed, sha, nil, false
 	if establishing {
 		file.stages = make([]*stage, 0, len(blocks))
 		for _, entry := range blocks {
@@ -1047,6 +1060,7 @@ func (s *Store) reportLocked(location catalog.Location) *Report {
 		entry := File{
 			Path: file.path, State: file.state, SHA256: file.sha256,
 			Findings: append([]Finding{}, file.findings...), Messages: append([]string{}, file.messages...),
+			Unparseable: file.unparseable,
 		}
 		if entry.State != Parsed {
 			report.Blocked = true

@@ -124,6 +124,12 @@ The pipeline endpoints (`pipelines.go`, #48, #78)
   `invalid` rather than a document the agent reads differently from the page.
   `changed` carries the current hash, never the file's bytes, and a rendering
   over 1 MiB is `tooLarge` (`413`)
+- with `Options.Conflicts` wired, the save first runs `conflicts.Precheck`
+  (`unparseableSource`): while a tracked source of the pipeline was read by
+  its parser and refused, the save answers the `ConflictError` kind
+  `conflict` (409) with the report (`writeConflictBlocked`) and writes
+  nothing. Conflicts, missing files, warnings and a parser that could not run
+  do not block it, and a `Precheck` error lets `catalog.Save` answer
 
 The source file endpoints (`sources.go`, #87)
 

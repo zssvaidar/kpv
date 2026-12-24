@@ -88,6 +88,15 @@ What this package may import is held by `source_test.go`;
   staged-text half of keepGraph (today it records the standing version only).
   `Forget` has no production caller, so closing a pipeline does not drop its
   snapshots; an agent restart does
+- a pipeline save (`PUT /api/pipelines`) runs `Precheck` first and is
+  refused with the report (`conflict` 409, nothing written) while a tracked
+  file is `File.Unparseable`: the parser read it and refused it, so the graph
+  is its last good state. A parser that could not run leaves `Unparseable`
+  false and never blocks a save; a conflict, a missing file or a warning does
+  not either, and a `Precheck` error lets `Save` answer. The source write
+  (`PUT /api/pipelines/source`) is not gated: it is how the file is repaired.
+  `Unparseable` is not in the schema
+  (`TestConflictsAFileThatDoesNotParseBlocksTheSaveAndNotTheRepair`)
 - the store's one mutex is held across the parser run in `visit`.
   The parser bound is `parser.DefaultTimeout` (10 s) per file unless the
   wiring sets `Options.Timeout`, and a timed-out parse is answered at the
@@ -99,15 +108,17 @@ What this package may import is held by `source_test.go`;
 
 What each refusal answers
 
-| Case                                                 | Query, resolve                             | Apply gate                     |
-| ---------------------------------------------------- | ------------------------------------------ | ------------------------------ |
-| a location the catalog refuses                       | the location's kind                        | the same kind, in #43's shape  |
-| a pipeline that does not open                        | `unreadable` 422                           | `unreadable` 422               |
-| no parser for the language                           | `unavailable` 503                          | `unavailable` 503              |
-| a tracked file over the cap, not text, a link        | that kind (query); a resolve reads no file | that kind                      |
-| an unresolved conflict, a parse failure, a lost file | in the report, `blocked` true              | `conflict` 409 with the report |
-| a resolve of no standing conflict                    | `notFound` 404                             |                                |
-| a malformed resolve, or keepGraph with no graph side | `invalid` 400                              |                                |
+| Case                                                 | Query, resolve                             | Apply gate                     | Pipeline save                  |
+| ---------------------------------------------------- | ------------------------------------------ | ------------------------------ | ------------------------------ |
+| a location the catalog refuses                       | the location's kind                        | the same kind, in #43's shape  | the save's own answer          |
+| a pipeline that does not open                        | `unreadable` 422                           | `unreadable` 422               | the save's own answer          |
+| no parser for the language                           | `unavailable` 503                          | `unavailable` 503              | saved                          |
+| a tracked file over the cap, not text, a link        | that kind (query); a resolve reads no file | that kind                      | saved                          |
+| a file the parser read and refused                   | in the report, `blocked` true              | `conflict` 409 with the report | `conflict` 409 with the report |
+| a parser that could not run (no python3, a timeout)  | in the report, `blocked` true              | `conflict` 409 with the report | saved                          |
+| an unresolved conflict, a lost file                  | in the report, `blocked` true              | `conflict` 409 with the report | saved                          |
+| a resolve of no standing conflict                    | `notFound` 404                             |                                |                                |
+| a malformed resolve, or keepGraph with no graph side | `invalid` 400                              |                                |                                |
 
 Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test.go`)
 
@@ -120,6 +131,6 @@ Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test
 | auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`, `TestConflictsASwapBackAfterThePrecheckIsAConflict`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated` |
 | concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsAReadableConcurrentEditIsAConflictAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized`                                                    |
 | an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                                                                                                                                     |
-| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                                                                                                                            |
+| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`, `TestConflictsAFileThatDoesNotParseBlocksTheSaveAndNotTheRepair`                                                                                                          |
 | an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`                                                                                                                        |
 | opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`                                                                                                                        |
