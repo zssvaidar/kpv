@@ -16,12 +16,14 @@ package httpapi
 import (
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
@@ -906,6 +908,13 @@ func TestTheConflictRoutesRefuseWhatTheyShould(t *testing.T) {
 		{"a lone surrogate", `{"root":"` + tree.root + `","resolutions":[{"path":"src/\ud800.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
 		{"a resolution twice", `{"root":"` + tree.root + `","resolutions":[{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepGraph"},{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepSource"}]}`, "application/json"},
 		{"something after the object", mustJSON(t, valid) + "{}", "application/json"},
+		{"a body over the cap", `{"root":"` + tree.root + `","resolutions":[{"path":"src/` + strings.Repeat("a", maxConflictsRequestBytes) + `.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
+		{"a body that is not UTF-8", `{"root":"` + tree.root + `","resolutions":[{"path":"src/` + "\xff" + `.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
+		{"a key in another case", `{"Root":"` + tree.root + `","resolutions":[{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
+		{"an empty root", `{"root":"","resolutions":[{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
+		{"an empty directory", `{"root":"` + tree.root + `","directory":"","resolutions":[{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepGraph"}]}`, "application/json"},
+		{"resolutions that is not an array", `{"root":"` + tree.root + `","resolutions":{"path":"src/main.go","blockId":"kafkaSource-1","choice":"keepGraph"}}`, "application/json"},
+		{"a member of the wrong type", `{"root":"` + tree.root + `","resolutions":["src/main.go"]}`, "application/json"},
 	} {
 		t.Run("resolve/"+kase.name, func(t *testing.T) {
 			want := tree.server.allowed("/api/pipelines/conflicts/resolve")
@@ -915,6 +924,13 @@ func TestTheConflictRoutesRefuseWhatTheyShould(t *testing.T) {
 			conflictFailureOf(t, tree.server.do(t, want), ConflictErrorKindInvalid)
 		})
 	}
+	// A path that is odd but printable is well formed: it names no standing
+	// conflict, which is notFound, not invalid.
+	t.Run("resolve/an odd but printable path", func(t *testing.T) {
+		odd := mustJSON(t, map[string]any{"root": tree.root, "directory": "orders",
+			"resolutions": []any{map[string]any{"path": "src/ ünï cødé ☃ (1).go", "blockId": "kafkaSource-1", "choice": "keepSource"}}})
+		conflictFailureOf(t, tree.post(t, "/api/pipelines/conflicts/resolve", odd), ConflictErrorKindNotFound)
+	})
 	sameTree(t, tree.root, before)
 }
 
@@ -1349,5 +1365,389 @@ func TestConflictsAMovedStageIsNeverAutoUpdated(t *testing.T) {
 				t.Fatalf("a stage edited in place must auto-update: %+v", file.Findings)
 			}
 		})
+	}
+}
+
+// TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk: a snapshot lives in
+// this process only. Forget drops a pipeline's, so a check finds nothing
+// tracked and the next derivation rebuilds the snapshot from the file as it
+// now reads, with no finding for an edit made before it; a second store over
+// the same catalog, which is what an agent restart is, starts empty too.
+func TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	tree.editSource(t, conflictSourceWith("orders.changed"))
+
+	tree.store.Forget(tree.location)
+	if forgotten := reportOfAnswer(t, tree.query(t, "")); len(forgotten.Files) != 0 || forgotten.Blocked {
+		t.Fatalf("a forgotten pipeline lists no file, got %+v", forgotten)
+	}
+	rebuilt := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	if rebuilt.State != ConflictFileStateParsed || len(rebuilt.Findings) != 0 {
+		t.Fatalf("the rebuilt snapshot finds nothing by definition, got %+v", rebuilt)
+	}
+	// The new baseline is the file as it read at the rebuild, not as it
+	// read before Forget: changing it back is an edit from orders.changed.
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	updated := findingsOf(oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))), ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Graph["topic"] != "orders.changed" || updated[0].Source["topic"] != "orders.in" {
+		t.Fatalf("want the rebuilt baseline orders.changed, got %+v", updated)
+	}
+
+	restarted, err := conflicts.New(tree.options.Pipelines,
+		[]conflicts.LanguageParser{{Language: pipeline.LanguageGo, Parser: goparser.New(parser.Options{})}}, discardLogger())
+	if err != nil {
+		t.Fatal(err)
+	}
+	options := tree.options
+	options.Conflicts = restarted
+	server := startServer(t, options)
+	answer := server.do(t, server.allowed("/api/pipelines/conflicts?root="+tree.root+"&directory=orders"))
+	if fresh := reportOfAnswer(t, answer); len(fresh.Files) != 0 || fresh.Blocked {
+		t.Fatalf("a second store over the same catalog starts empty, got %+v", fresh)
+	}
+}
+
+// TestConflictsTheCheckReparsesEveryTrackedFile: a query without a path is
+// the check every tracked file goes through, not only the first, so an edit
+// to the second file in path order is found there, and the file nobody
+// edited reports nothing.
+func TestConflictsTheCheckReparsesEveryTrackedFile(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.write(t, "src/a.go", conflictConsumers("a.in"))
+	reportOfAnswer(t, tree.query(t, "src/a.go"))
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+
+	tree.editSource(t, conflictSourceWith("orders.changed"))
+	report := reportOfAnswer(t, tree.query(t, ""))
+	if len(report.Files) != 2 || report.Files[0].Path != "src/a.go" || report.Files[1].Path != conflictSourcePath {
+		t.Fatalf("want src/a.go then src/main.go, got %+v", report.Files)
+	}
+	if len(report.Files[0].Findings) != 0 {
+		t.Fatalf("the file nobody edited reports nothing, got %+v", report.Files[0].Findings)
+	}
+	updated := findingsOf(report.Files[1], ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Source["topic"] != "orders.changed" {
+		t.Fatalf("the check reparsed the edited file, want its auto-update, got %+v", report.Files[1].Findings)
+	}
+}
+
+// TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated is the other
+// direction of TestAStageThatBecomesOpaqueIsAConflictWithBothVersions: a stage
+// the graph only holds as opaque code becomes a typed block, which takes a new
+// id and renumbers the opaque blocks after it. Nothing of that is a reliable
+// match on both sides, so nothing is auto-updated and every difference is a
+// conflict.
+func TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictSourceWith("ordrés.in"))
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, report)
+	if len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 || !report.Blocked {
+		t.Fatalf("an opaque stage that becomes typed is never auto-updated, got %+v", file.Findings)
+	}
+	byID := map[string]ConflictFinding{}
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		byID[blockIDOf(finding)] = finding
+	}
+	want := map[string]ConflictReason{
+		"kafkaSource-1":     ConflictReasonUnmatched,
+		"unsupportedCode-2": ConflictReasonUnreliableSource,
+		"unsupportedCode-3": ConflictReasonUnreliableSource,
+		"unsupportedCode-4": ConflictReasonUnmatched,
+	}
+	if len(byID) != len(want) {
+		t.Fatalf("want conflicts for %v, got %+v", want, file.Findings)
+	}
+	for id, reason := range want {
+		if finding, ok := byID[id]; !ok || finding.Reason != reason {
+			t.Errorf("want %s %s, got %+v", id, reason, byID[id])
+		}
+	}
+	if typed := byID["kafkaSource-1"]; typed.Graph != nil || typed.Source["topic"] != "orders.in" {
+		t.Fatalf("the typed stage carries a source side only, got %+v", typed)
+	}
+}
+
+// TestConflictsConcurrentTriggersAreSerialized: the store holds one mutex for
+// the whole of each trigger, so queries, checks and resolves on one pipeline
+// arriving at once never see a half-updated snapshot. Every query and check
+// answers 200, every conflict is resolved exactly once, and a resolve that
+// came second is notFound because the first already took it. It runs under
+// -race; TestTheConcurrentWriterRaceConflictsAndAppliesNothing is the
+// sequential race the issue names and stays as it is.
+func TestConflictsConcurrentTriggersAreSerialized(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	tree.editSource(t, conflictSourceWith("ordrés.in"))
+	ids := []string{}
+	for _, finding := range findingsOf(oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))), ConflictOutcomeConflict) {
+		ids = append(ids, blockIDOf(finding))
+	}
+	if len(ids) == 0 {
+		t.Fatal("there was no conflict to resolve, so this test asserts nothing")
+	}
+
+	const rounds = 4
+	var group sync.WaitGroup
+	var mutex sync.Mutex
+	resolvedOnce := map[string]int{}
+	unexpected := []string{}
+	note := func(what string, answer response) {
+		mutex.Lock()
+		defer mutex.Unlock()
+		unexpected = append(unexpected, what+": "+answer.String())
+	}
+	for round := 0; round < rounds; round++ {
+		group.Add(2)
+		go func() {
+			defer group.Done()
+			if answer := tree.query(t, conflictSourcePath); answer.Status != http.StatusOK {
+				note("query", answer)
+			}
+		}()
+		go func() {
+			defer group.Done()
+			if answer := tree.query(t, ""); answer.Status != http.StatusOK {
+				note("check", answer)
+			}
+		}()
+		for _, id := range ids {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				answer := tree.resolve(t, id, ConflictChoiceKeepSource)
+				switch answer.Status {
+				case http.StatusOK:
+					mutex.Lock()
+					resolvedOnce[id]++
+					mutex.Unlock()
+				case http.StatusNotFound:
+				default:
+					note("resolve "+id, answer)
+				}
+			}()
+		}
+	}
+	group.Wait()
+	if len(unexpected) != 0 {
+		t.Fatalf("want only 200s and, for a repeated resolve, 404s; got %v", unexpected)
+	}
+	for _, id := range ids {
+		if resolvedOnce[id] != 1 {
+			t.Errorf("%s was resolved %d times, want exactly once", id, resolvedOnce[id])
+		}
+	}
+	if settled := reportOfAnswer(t, tree.query(t, "")); settled.Blocked {
+		t.Fatalf("every conflict was resolved, so nothing blocks: %+v", settled)
+	}
+}
+
+// TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution: the conflict
+// gate is a stage-level compare and #43's drift check is a file-level one.
+// With every stage conflict resolved the gate passes, and an external edit to
+// a staged file is still #43's drift, in #43's shape, naming the file; nothing
+// is applied.
+func TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	revision := tree.stage(t, workcopy.Change{Path: conflictSourcePath, Text: []byte(conflictSourceWith("orders.staged"))})
+	tree.editSource(t, conflictSourceWith("ordrés.external"))
+
+	found := findingsOf(oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))), ConflictOutcomeConflict)
+	if len(found) == 0 {
+		t.Fatal("there was no conflict to resolve, so this test asserts nothing")
+	}
+	for _, finding := range found {
+		if answer := tree.resolve(t, blockIDOf(finding), ConflictChoiceKeepSource); answer.Status != http.StatusOK {
+			t.Fatalf("the resolve answered %s", answer)
+		}
+	}
+	if reportOfAnswer(t, tree.query(t, "")).Blocked {
+		t.Fatal("a resolved pipeline is no longer blocked")
+	}
+
+	before := sourcetest.Snapshot(t, tree.root)
+	failure := workcopyFailureOf(t, tree.apply(t, revision), WorkcopyErrorKindDrift)
+	if len(failure.Drift) != 1 || string(failure.Drift[0].Path) != conflictSourcePath || failure.Drift[0].Now != WorkcopyStateChanged {
+		t.Fatalf("want drift naming src/main.go as changed, got %+v", failure.Drift)
+	}
+	sameTree(t, tree.root, before)
+}
+
+// TestConflictsNothingOnTheResolvePathWritesToTheProject: a resolve records a
+// choice in session state and writes nothing, whichever choice it is, and
+// the project is snapshotted byte for byte around each one. Only the apply
+// writes, and then only the staged file: the opaque helper's text is intact.
+func TestConflictsNothingOnTheResolvePathWritesToTheProject(t *testing.T) {
+	for _, choice := range []ConflictChoice{ConflictChoiceKeepGraph, ConflictChoiceKeepSource} {
+		t.Run(string(choice), func(t *testing.T) {
+			tree := newConflictTree(t, nil)
+			reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+			tree.editSource(t, conflictSourceWith("ordrés.in"))
+			found := findingsOf(oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))), ConflictOutcomeConflict)
+			if len(found) == 0 {
+				t.Fatal("there was no conflict to resolve, so this test asserts nothing")
+			}
+
+			before := sourcetest.Snapshot(t, tree.root)
+			for _, finding := range found {
+				// keepGraph has nothing to keep for a stage only the source
+				// has, so that one stage takes the source in either case.
+				use := choice
+				if finding.Graph == nil {
+					use = ConflictChoiceKeepSource
+				}
+				if answer := tree.resolve(t, blockIDOf(finding), use); answer.Status != http.StatusOK {
+					t.Fatalf("the resolve answered %s", answer)
+				}
+				sameTree(t, tree.root, before)
+			}
+
+			if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
+				t.Fatalf("the apply answered %s", answer)
+			}
+			after := sourcetest.Snapshot(t, tree.root)
+			staged := filepath.Join("orders", "src", "extra.go")
+			if _, ok := after[staged]; !ok {
+				t.Fatalf("the staged file was not applied: %v", after)
+			}
+			delete(after, staged)
+			if !maps.Equal(after, before) {
+				t.Fatal("the apply wrote more than the staged file")
+			}
+			onDisk, err := os.ReadFile(filepath.Join(tree.dir, filepath.FromSlash(conflictSourcePath)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(string(onDisk), conflictHelper) {
+				t.Fatal("the opaque helper's text is no longer byte for byte what it was")
+			}
+		})
+	}
+}
+
+// TestConflictsReportsAndLogsCarryNoFileBytes: an opaque stage's version is
+// the hash of its text, never the text, and neither the store nor the routes
+// log a byte of a file. A marker inside an opaque function is in no answer —
+// the query, the resolve or the apply gate's — and in no log line.
+//
+// A syntax error is the parser's own message, and the Go parser's names the
+// one token it stopped at: "expected 'package', found MARKERq7z (line 1)".
+// That token is accepted and pinned here, and nothing else rides with it: not
+// the rest of its line, not the opaque text further down, and nothing in the
+// logs.
+func TestConflictsReportsAndLogsCarryNoFileBytes(t *testing.T) {
+	// withLoggedStore swaps the tree's store for one whose log is captured,
+	// served by a new server; the routes then log to tree.server.logs.
+	withLoggedStore := func(t *testing.T) (*conflictTree, *sourcetest.LockedBuffer) {
+		tree := newConflictTree(t, nil)
+		logs := &sourcetest.LockedBuffer{}
+		store, err := conflicts.New(tree.options.Pipelines,
+			[]conflicts.LanguageParser{{Language: pipeline.LanguageGo, Parser: goparser.New(parser.Options{})}},
+			slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tree.store, tree.options.Conflicts = store, store
+		tree.server = startServer(t, tree.options)
+		return tree, logs
+	}
+	noneOf := func(t *testing.T, where, text string, markers ...string) {
+		t.Helper()
+		for _, marker := range markers {
+			if strings.Contains(text, marker) {
+				t.Fatalf("%s carries %s: %s", where, marker, text)
+			}
+		}
+	}
+	withHelperLine := func(source, line string) string {
+		return strings.Replace(source, "\treturn append(value, '!')\n", "\t// "+line+"\n\treturn append(value, '!')\n", 1)
+	}
+
+	t.Run("an opaque function", func(t *testing.T) {
+		tree, logs := withLoggedStore(t)
+		tree.editSource(t, withHelperLine(conflictSourceWith("orders.in"), "MARKERa1b one opaque line"))
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+		tree.editSource(t, withHelperLine(conflictSourceWith("orders.in"), "MARKERq7z another opaque line"))
+
+		query := tree.query(t, conflictSourcePath)
+		found := findingsOf(oneFile(t, reportOfAnswer(t, query)), ConflictOutcomeConflict)
+		if len(found) != 1 || found[0].Reason != ConflictReasonUnreliableSource {
+			t.Fatalf("want one conflict on the edited opaque helper, got %+v", found)
+		}
+		gate := tree.apply(t, revision)
+		conflictFailureOf(t, gate, ConflictErrorKindConflict)
+		check := tree.query(t, "")
+		resolve := tree.resolve(t, blockIDOf(found[0]), ConflictChoiceKeepSource)
+		if resolve.Status != http.StatusOK {
+			t.Fatalf("the resolve answered %s", resolve)
+		}
+		markers := []string{"MARKERa1b", "MARKERq7z", "opaque line", "append(value"}
+		for name, answer := range map[string]response{"the query": query, "the check": check, "the apply gate": gate, "the resolve": resolve} {
+			noneOf(t, name, answer.Body, markers...)
+		}
+		noneOf(t, "the store's log", logs.String(), markers...)
+		noneOf(t, "the routes' log", tree.server.logs.String(), markers...)
+	})
+
+	t.Run("a syntax error", func(t *testing.T) {
+		tree, logs := withLoggedStore(t)
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+		tree.editSource(t, "MARKERq7z SURROUNDq7z\n"+withHelperLine(conflictSourceWith("orders.in"), "OPAQUEq7z"))
+
+		query := tree.query(t, conflictSourcePath)
+		file := oneFile(t, reportOfAnswer(t, query))
+		if file.State != ConflictFileStateParseFailed {
+			t.Fatalf("want a parseFailed file, got %+v", file)
+		}
+		const accepted = "expected 'package', found MARKERq7z (line 1)"
+		if len(file.Messages) != 1 || file.Messages[0] != accepted {
+			t.Fatalf("want the parser's one message %q, got %q", accepted, file.Messages)
+		}
+		gate := tree.apply(t, revision)
+		conflictFailureOf(t, gate, ConflictErrorKindConflict)
+		check := tree.query(t, "")
+		for name, answer := range map[string]response{"the query": query, "the check": check, "the apply gate": gate} {
+			noneOf(t, name, answer.Body, "SURROUNDq7z", "OPAQUEq7z", "append(value")
+			if strings.Count(answer.Body, "MARKERq7z") != strings.Count(answer.Body, accepted) {
+				t.Fatalf("%s carries the token outside the parser's message: %s", name, answer.Body)
+			}
+		}
+		noneOf(t, "the store's log", logs.String(), "MARKERq7z", "SURROUNDq7z", "OPAQUEq7z")
+		noneOf(t, "the routes' log", tree.server.logs.String(), "MARKERq7z", "SURROUNDq7z", "OPAQUEq7z")
+	})
+}
+
+// TestConflictsAGoPipelineIsParsedInProcess: the Go parser runs in this
+// process, so a Go pipeline needs no program on PATH. With PATH empty every
+// route answers 200 from a real parse and none answers unavailable.
+func TestConflictsAGoPipelineIsParsedInProcess(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	t.Setenv("PATH", "")
+
+	established := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	if established.State != ConflictFileStateParsed {
+		t.Fatalf("want a parsed file, got %+v", established)
+	}
+	tree.editSource(t, conflictSourceWith("ordrés.in"))
+	report := reportOfAnswer(t, tree.query(t, ""))
+	found := findingsOf(oneFile(t, report), ConflictOutcomeConflict)
+	if len(found) == 0 || !report.Blocked {
+		t.Fatalf("the check reparsed the edit, want conflicts, got %+v", report)
+	}
+	for _, finding := range found {
+		if answer := tree.resolve(t, blockIDOf(finding), ConflictChoiceKeepSource); answer.Status != http.StatusOK {
+			t.Fatalf("the resolve answered %s", answer)
+		}
+	}
+	if settled := reportOfAnswer(t, tree.query(t, conflictSourcePath)); settled.Blocked {
+		t.Fatalf("a resolved pipeline is not blocked, got %+v", settled)
 	}
 }
