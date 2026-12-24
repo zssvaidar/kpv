@@ -1,0 +1,116 @@
+/* Layout only. Colours, type and spacing as a system are #53. */
+
+.replay {
+  max-height: 60%;
+  overflow: auto;
+  padding: 0.5rem;
+  border-bottom: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+}
+
+.replay-head,
+.replay-message-nav,
+.replay-stage-nav {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.replay-stages {
+  display: flex;
+  gap: 0.25rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  flex-wrap: wrap;
+}
+
+.replay-stages button[aria-current='step'] {
+  font-weight: bold;
+}
+
+.replay-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.5rem;
+  align-items: start;
+}
+
+.replay-side {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.replay-diff {
+  border-collapse: collapse;
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+
+.replay-diff td {
+  padding: 0 0.25rem;
+  vertical-align: top;
+}
+
+.replay-marker {
+  text-align: center;
+  opacity: 0.7;
+}
+
+.replay-line code,
+.replay-text code {
+  white-space: pre;
+}
+
+.replay-diff tr.replay-change-changed {
+  background: color-mix(in srgb, #e90 20%, transparent);
+}
+
+.replay-diff tr.replay-change-added {
+  background: color-mix(in srgb, #3a3 20%, transparent);
+}
+
+.replay-diff tr.replay-change-removed {
+  background: color-mix(in srgb, #d33 20%, transparent);
+}
+
+.replay-text {
+  margin: 0;
+  overflow-x: auto;
+}
+
+.replay-text-line {
+  display: inline;
+}
+
+.replay-cap,
+.replay-meta,
+.replay-headers {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.replay-meta {
+  display: block;
+  margin-top: 0.5rem;
+}
+
+.replay-headers ul {
+  list-style: none;
+  display: inline-flex;
+  gap: 0.5rem;
+  padding: 0;
+  margin: 0;
+}
+
+.replay-failure,
+.replay-error-kind {
+  color: #b33;
+}
+
+.replay-encoding {
+  font-size: 0.75rem;
+  opacity: 0.8;
+}
