@@ -6,6 +6,7 @@ import "encoding/json"
 import "fmt"
 import "reflect"
 import "regexp"
+import "time"
 
 // The one thing a client may send the agent on the channel: which pipeline it
 // wants messages for. There is no command that reads, writes or starts anything,
@@ -156,13 +157,14 @@ func (j *ChannelMessage) UnmarshalJSON(value []byte) error {
 // channel's job is delivery, and what a log, a status or a deploy message contains
 // is defined by #34, #35 and #32 respectively. Nothing that authorizes a client
 // ever appears in it: the session token reaches the agent on the handshake and the
-// code that builds a payload cannot see it. A deploy payload is {event, deployId,
-// seq, step?, status?, stream?, lines?, report?}: event is started, step, output
-// or finished; seq is monotonic per deploy from 1; a step event carries step and
-// its status (running, ok, failed or skipped); an output event carries step,
-// stream (stdout or stderr) and redacted coalesced lines; a finished event carries
-// the final DeployReport. The channel has no replay: a late subscriber reconciles
-// through GET /api/pipelines/deploy instead.
+// code that builds a payload cannot see it. A status payload is statusPayload
+// below: {state, reason?, exitCode?, derivedAt}. A deploy payload is {event,
+// deployId, seq, step?, status?, stream?, lines?, report?}: event is started,
+// step, output or finished; seq is monotonic per deploy from 1; a step event
+// carries step and its status (running, ok, failed or skipped); an output event
+// carries step, stream (stdout or stderr) and redacted coalesced lines; a finished
+// event carries the final DeployReport. The channel has no replay: a late
+// subscriber reconciles through GET /api/pipelines/deploy instead.
 type ChannelPayload map[string]interface{}
 
 // The id of the pipeline a message is about. The pattern is the one
@@ -181,5 +183,126 @@ func (j *PipelineID) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s pattern match: must match %s", "", `^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
 	}
 	*j = PipelineID(plain)
+	return nil
+}
+
+type RuntimeState string
+
+const RuntimeStateFailed RuntimeState = "failed"
+const RuntimeStateNeverDeployed RuntimeState = "neverDeployed"
+const RuntimeStateRestarting RuntimeState = "restarting"
+const RuntimeStateRunning RuntimeState = "running"
+const RuntimeStateStopped RuntimeState = "stopped"
+const RuntimeStateUnknown RuntimeState = "unknown"
+
+var enumValues_RuntimeState = []interface{}{
+	"neverDeployed",
+	"stopped",
+	"running",
+	"restarting",
+	"failed",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RuntimeState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_RuntimeState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_RuntimeState, v)
+	}
+	*j = RuntimeState(v)
+	return nil
+}
+
+// The payload of a channel status message (#35), the shape that keeps the UI
+// current without polling. state is the derived RuntimeState. reason is present
+// exactly when state is unknown because Docker could not be reached, and never
+// otherwise. exitCode is present exactly when a container exited: failed, and
+// stopped by exit; a stopped pipeline with no container carries no exitCode.
+// derivedAt is the RFC3339 time of this derivation, so freshness is stated and
+// never implied.
+type StatusPayload struct {
+	// When this derivation ran, as an RFC3339 timestamp. Freshness is stated, never
+	// implied.
+	DerivedAt time.Time `json:"derivedAt" yaml:"derivedAt"`
+
+	// The exited container's exit code. Present exactly when a container exited
+	// (failed, and stopped by exit).
+	ExitCode *int `json:"exitCode,omitempty,omitzero" yaml:"exitCode,omitempty"`
+
+	// Why state is unknown because Docker could not be reached. Present exactly when
+	// state is unknown and Docker was unreachable.
+	Reason *StatusReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
+
+	// The derived runtime state.
+	State RuntimeState `json:"state" yaml:"state"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *StatusPayload) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["derivedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field derivedAt in StatusPayload: required")
+	}
+	if _, ok := raw["state"]; raw != nil && !ok {
+		return fmt.Errorf("field state in StatusPayload: required")
+	}
+	type Plain StatusPayload
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = StatusPayload(plain)
+	return nil
+}
+
+type StatusReason string
+
+const StatusReasonDaemonUnreachable StatusReason = "daemonUnreachable"
+const StatusReasonFailed StatusReason = "failed"
+const StatusReasonNotInstalled StatusReason = "notInstalled"
+const StatusReasonPermissionDenied StatusReason = "permissionDenied"
+const StatusReasonTimedOut StatusReason = "timedOut"
+const StatusReasonUnsupported StatusReason = "unsupported"
+
+var enumValues_StatusReason = []interface{}{
+	"notInstalled",
+	"daemonUnreachable",
+	"permissionDenied",
+	"failed",
+	"timedOut",
+	"unsupported",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *StatusReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_StatusReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_StatusReason, v)
+	}
+	*j = StatusReason(v)
 	return nil
 }

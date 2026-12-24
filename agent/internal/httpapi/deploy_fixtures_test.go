@@ -141,7 +141,21 @@ func deployPairingsHold(value any) bool {
 		if typed.Report != nil && typed.DeployID == nil {
 			return false
 		}
-		return true
+		switch typed.State {
+		case DeployRuntimeStateFailed:
+			if typed.ExitCode == nil {
+				return false
+			}
+		case DeployRuntimeStateStopped:
+			if typed.ExitCode != nil && *typed.ExitCode != 0 {
+				return false
+			}
+		default:
+			if typed.ExitCode != nil {
+				return false
+			}
+		}
+		return typed.Reason == nil || typed.State == DeployRuntimeStateUnknown
 	}
 	return true
 }

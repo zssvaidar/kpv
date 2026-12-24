@@ -118,7 +118,8 @@ func newDeployTree(t *testing.T) *deployTree {
 
 // putFakeDocker writes the stand-in docker beside the tree and puts its
 // directory first on PATH. The stand-in records argv to callsFile and
-// behaves by modeFile (ok, fail).
+// behaves by modeFile (ok, fail; for #35's compose ps: running, exit7,
+// daemon, and any other mode prints an empty ps).
 func (tree *deployTree) putFakeDocker(t *testing.T, base string) {
 	t.Helper()
 	bin := filepath.Join(base, "bin")
@@ -132,6 +133,13 @@ func (tree *deployTree) putFakeDocker(t *testing.T, base string) {
 		"if [ \"$1 $2\" = 'compose version' ]; then echo 'Docker Compose version v5.0'; exit 0; fi\n" +
 		"case \"$mode:$*\" in\n" +
 		"  fail:*' up -d --build'*) echo 'build failed: planted-boom' >&2; exit 1;;\n" +
+		"  *:*' ps -a --format json'*)\n" +
+		"    case \"$mode\" in\n" +
+		"      running) echo '{\"Name\":\"orders-up-1\",\"State\":\"running\",\"ExitCode\":0}';;\n" +
+		"      exit7) echo '{\"Name\":\"orders-up-1\",\"State\":\"exited\",\"ExitCode\":7}';;\n" +
+		"      daemon) echo 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock.' >&2; exit 1;;\n" +
+		"    esac\n" +
+		"    exit 0;;\n" +
 		"esac\n" +
 		"echo fake-ok; exit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {

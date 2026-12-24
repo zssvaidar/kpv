@@ -8,8 +8,12 @@ compose runs' redacted, coalesced output are published as they happen
 through the `Publisher` seam `httpapi` backs with the channel hub, one
 deploy per location at a time answers `busy` to a concurrent POST, and
 the status query and cancel route below read and steer the same
-in-memory state. Stop/recreate as a user operation is #33; this
-package's internal cleanup down is not it.
+in-memory state. Since #35 slice 1 this package also derives each
+pipeline's runtime status (running, stopped, failed, unknown, …) from
+compose ps and this service's operation records, pushes changes over
+the channel `status` kind and carries the derived fields on the status
+query. Stop/recreate as a user operation is #33; this package's
+internal cleanup down is not it.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
@@ -148,10 +152,12 @@ Builder-pinned bounds (`stream.go`, held by the burst/tail tests):
   disconnected by the hub, never waited for.
 
 `Status(location)` opens the pipeline (so wrong/unauthorized/
-unavailable roots map as a deploy's do) and answers from memory:
-running with deploy id, current step and tail; else the last finished
-report with its tail; else idle with an empty tail. The channel has
-no replay — this query is the late subscriber's reconcile.
+unavailable roots map as a deploy's do), derives runtime status on
+demand and notes it, and answers from memory: running with deploy id,
+current step and tail; else the last finished report with its tail;
+else idle with an empty tail. `Runtime` carries the derived fields
+below on every answer. The channel has no replay — this query is the
+late subscriber's reconcile.
 `Cancel(location)` cancels the running deploy's context through the
 stored cancel func and answers that status as it stood; the run's own
 cleanup path then downs the partial project and its `finished` event
@@ -160,24 +166,99 @@ nothing running it is kind `notFound` (a wrong root still answers its
 own kind first) and does nothing. No channel command starts or
 cancels anything; commands stay subscribe/unsubscribe.
 
+## Runtime status (#35, slice 1)
+
+The runtime state has six values (`RuntimeState`, copied from
+`channel.schema.json`): `running`, `restarting`, `failed`, `stopped`,
+`neverDeployed` and `unknown`. The exact rules live in
+`runtime_status.go`: a container whose `State` is `running` or
+`restarting` gives that state; an exited container with `ExitCode != 0`
+or `OOMKilled` true is `failed`, an exited container with code 0 is
+`stopped`, both carrying `exitCode`; any other container state
+(`created`, `paused`, `removing`, `dead`, an unknown word), disagreeing
+containers, unparseable ps JSON and derivation failures other than
+Docker unreachable are `unknown` with no reason, never coerced to
+running or stopped. A container's `OOMKilled` is accepted from canned
+ps JSON, but Docker Compose v5's `ps --format json` output does not
+carry that field (an OOM kill surfaces as an exited container with a
+non-zero code, which is already `failed`); that is the stated limit of
+the real-daemon path.
+
+**Precedence**, in order: (1) container truth from
+`process.RunCompose(DockerComposePs, project, dir)` —
+`docker compose -f generated/compose.yaml -p <project> ps -a --format
+json` (NDJSON one object per line as Compose emits, or a JSON array;
+the deploy code parses stdout and maps entries); (2) the service's
+last-operation record for the location
+(`RecordOperation(location, operation, succeeded)`), written by
+`Deploy` for its up outcome and its cleanup down outcome — `#33`'s
+user-facing Down and Recreate must call the same seam when they land
+(#33 has not landed on this branch; the seam is exported and
+documented there); any recorded operation, including a failed
+recreate, makes a no-container location `stopped`; (3) the presence of
+`generated/compose.yaml` in the guard-rooted pipeline directory, the
+cross-restart witness that a deploy once generated files. When
+`compose ps` with Docker reachable fails only because
+`generated/compose.yaml` is absent (real Compose exits before listing
+when the `-f` file does not exist), the derivation treats that as no
+containers and falls through to the record and compose-presence
+precedence; a ps failure while Docker is reachable and the compose
+file is present is `unknown` without a reason. Docker unreachable maps
+to `unknown` **with** `reason`, never `stopped`: ps `notFound` is
+`notInstalled`; a daemon or permission stderr is `daemonUnreachable`
+or `permissionDenied` (`prereq.DockerFailure` shares the probe's
+classifier); a timed-out/canceled ps is `timedOut`; a generic ps
+failure consults `prereq.Check`, taking Docker's kind when it is not
+`available` (`daemonUnreachable`, `failed`, …) and otherwise staying
+`unknown` without a reason. The `statusReason` values mirror prereq's
+Docker kinds: `notInstalled`, `daemonUnreachable`, `permissionDenied`,
+`failed`, `timedOut`, `unsupported`.
+
+**Cadence and transport.** A derivation loop ticks every
+**statusInterval = 2 s** over every location the service has a record
+for (a deploy or status query adds one); every tick starts one
+short-lived `docker compose ps` child per watched location, so the
+spawn cost is one bounded Docker CLI process per watched pipeline
+every 2 seconds (10 s timeout, 8 MiB stdout cap; a generic ps failure
+may additionally run `prereq.Check`'s probes). `httpapi.New` calls
+`Start` for the server's lifetime and `Shutdown`/`Close` call `Close`,
+which cancels an in-flight tick and waits for the loop to end; `Start`
+is idempotent. The status query also derives on demand. Derivation
+writes nothing, runs no compose mutation (ps is read-only), and logs
+kinds only; a tick over a location whose root can no longer be opened
+is `unknown` without a reason. A derived status is handed to
+`Publisher.PublishStatus(pipelineID, status)` only when `state`,
+`reason` or `exitCode` differs from the last published one for that
+pipeline (`derivedAt` alone never republishes), so a steady `running`
+does not heartbeat-spam the hub's 64-message queue. `httpapi` adapts
+that call to one `status` channel message with payload `{state,
+reason?, exitCode?, derivedAt}` (RFC3339); `reason` is present exactly
+when `state == unknown` and Docker could not be reached, `exitCode`
+exactly when a container exited. No hub change: the web subscribes
+then queries the status route, which now carries the same derived
+fields (`state`, `reason?`, `exitCode?`, `derivedAt`) through
+`deployStatusOf`.
+
 ## The process extension it stands on
 
-`internal/process` gained exactly two table entries and one entry
-point for this slice (`process/CLAUDE.md`, "RunCompose" there is the
-full rule): `DockerComposeUp` / `DockerComposeDown`, executable
-`docker`, `dockerEnv` passthrough, timeouts **10 minutes** (up: pulls
-and builds legitimately take minutes) and **2 minutes** (down),
-stdout cap **8 MiB** each. The argument lists are templates with the
-one `{project}` slot; `process` validates the project against
+`internal/process` gained the compose table entries and one entry
+point for #32 (`process/CLAUDE.md`, "RunCompose" there is the full
+rule): `DockerComposeUp` / `DockerComposeDown`, and #35's
+`DockerComposePs`, executable `docker`, `dockerEnv` passthrough,
+timeouts **10 minutes** (up: pulls and builds legitimately take
+minutes), **2 minutes** (down) and **10 seconds** (ps), stdout cap
+**8 MiB** each. The argument lists are templates with the one
+`{project}` slot; `process` validates the project against
 `^[a-z0-9][a-z0-9_-]*$` (64-byte cap) and the working directory
 (absolute, exists, is a directory) inside `process` before anything
 starts, substitutes, sets the child's directory, and otherwise behaves
 exactly as `Run` — the shared `execute` core. Slice 2's
 `RunComposeStreaming` is the same entry point with a line sink
 (`process/CLAUDE.md`): same validation, caps and group kill, lines
-delivered as they complete. `Run`'s own contract is unchanged, byte
-for byte. No caller-chosen flag, executable, environment or further
-argument exists anywhere on this path.
+delivered as they complete; ps is captured-stdout only, not streamed.
+`Run`'s own contract is unchanged, byte for byte. No caller-chosen
+flag, executable, environment or further argument exists anywhere on
+this path.
 
 ## Honest limits of the streamed tail
 
@@ -236,8 +317,11 @@ running deploy and answers its status as it stood. The schema is
 `schema/deploy.schema.json`; error kinds, pairings (steps in order,
 output only on up/cleanup, problem exactly when a step failed, each
 problem field with exactly its kind; a status's step exactly while
-running, no report while running) are held by the shared fixtures in
-both toolchains.
+running, no report while running, and #35's derived state/reason/
+exitCode/derivedAt pairings) are held by the shared fixtures in both
+toolchains. The status route carries the derived runtime fields on
+every answer; changed runtime status is pushed as a channel `status`
+message by `httpapi`'s publisher adapter.
 
 ## Tests
 
@@ -260,7 +344,7 @@ Feature first, through the real surfaces:
   validation at `process`'s own surface (a planted `../x`,
   leading-dash, uppercase and over-length project and a missing/file
   directory are refused before the fake docker records anything, and
-  `Run` refuses the two template entries outright);
+  `Run` refuses the three template entries outright);
   `internal/connectionenv/redact_test.go` holds every redacted form
   against the `.env` the mapping itself wrote, trailing prefixes
   included.
@@ -283,15 +367,39 @@ Feature first, through the real surfaces:
   variant at `process`'s surface; `internal/httpapi`'s
   `deploy_streaming_test.go` holds the status/cancel routes and the
   publisher adapter over the real channel.
+- `runtime_status_test.go` (#35, slice 1) — the same fake docker with
+  canned compose ps JSON through the real derivation surface: the
+  state matrix (running, restarting, exited-0 → stopped+exitCode 0,
+  exited-nonzero → failed+code, OOMKilled → failed, paused/created/dead
+  → unknown, agreeing/disagreeing containers, array output, malformed
+  JSON → unknown, neverDeployed, stopped from a down record, stopped
+  from a failed-recreate record, stopped from a generated compose file
+  without a record, Docker missing → unknown+notInstalled, daemon/
+  permission/failed/timeout reasons, Docker reachable ps failure with
+  compose present → unknown no reason, and that a record never coerces
+  Docker unreachable to stopped), guard-refusal derivation → unknown no
+  reason, dedup publish-on-change via `Status` and via the real tick
+  loop with `Close` stopping it, the derivation writes-nothing/no-
+  mutation snapshot assert, and Deploy's up/cleanup-down operation
+  records. The tick test shortens the unexported interval to 15 ms;
+  shipped default stays `statusInterval = 2 s`. Harness limits:
+  `OOMKilled` is not in real Compose v5 ps output (fixture-only);
+  `unsupported` mapping is unit-checked because `process` is only
+  unsupported off unix; timeout is driven with a canceled derivation
+  context rather than waiting 10 s. The real-Docker missing-compose
+  path is exercised by the gated test below
 - `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it
   unset): real build+up of a fixture service (no Kafka), a deliberate
   build failure (`RUN echo planted-build-boom && exit 1`) reporting
   the marker in its retained output with no container or network
-  left, double-deploy asserting exactly one running container, and a
+  left, double-deploy asserting exactly one running container, a
   cancel mid-build (`RUN sleep 45`, canceled at 3 s) leaving no
-  container or network, cleanup down included. Checked 2026-12-13:
-  Docker 29.1.3 (client and server), Docker Compose v5.5.0, BuildKit
-  v0.26.2 (buildx v0.23.0). Run them with:
+  container or network, cleanup down included, and the runtime-status
+  transition running→down→stopped (neverDeployed before deploy, running
+  after up, stopped after real compose down + operation record, and
+  stopped on a fresh store from the generated compose file alone).
+  Checked 2026-12-13: Docker 29.1.3 (client and server), Docker Compose
+  v5.5.0, BuildKit v0.26.2 (buildx v0.23.0). Run them with:
 
   ```sh
   cd agent && KPV_TEST_DOCKER=1 go test ./internal/deploy/ -count=1 -v -run '^TestDeployDocker'

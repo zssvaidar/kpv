@@ -15,13 +15,13 @@
     },
     {
       "name": "a-status-message",
-      "why": "The shape #35 will publish. The payload is open, so a status is whatever that issue decides it is.",
+      "why": "The shape #35 publishes: a status payload {state, reason?, exitCode?, derivedAt}. The payload is open in the envelope; its own shape is statusPayloads below, with the same cases the Go and TypeScript tests hold.",
       "message": {
         "kind": "status",
         "pipelineId": "orders-to-billing",
         "payload": {
           "state": "running",
-          "since": "2026-01-01T00:00:00Z"
+          "derivedAt": "2026-12-19T10:00:00Z"
         }
       }
     },
@@ -123,6 +123,242 @@
       }
     }
   ],
+  "statusPayloads": {
+    "valid": [
+      {
+        "name": "running",
+        "why": "a container for the project exists with State.Status running",
+        "body": { "state": "running", "derivedAt": "2026-12-19T10:00:00Z" }
+      },
+      {
+        "name": "restarting",
+        "why": "a container exists with State.Status restarting, which is determinable and not unknown",
+        "body": {
+          "state": "restarting",
+          "derivedAt": "2026-12-19T10:00:01Z"
+        }
+      },
+      {
+        "name": "failed with a non-zero exit code",
+        "why": "a container exited non-zero: failed carries the exit code",
+        "body": {
+          "state": "failed",
+          "exitCode": 137,
+          "derivedAt": "2026-12-19T10:00:02Z"
+        }
+      },
+      {
+        "name": "failed by OOMKilled with exit code zero",
+        "why": "OOMKilled true is failed regardless of the exit code, and the container exited so exitCode is present",
+        "body": {
+          "state": "failed",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:03Z"
+        }
+      },
+      {
+        "name": "stopped by exit zero",
+        "why": "a container exited 0: stopped with exitCode 0, distinct from down without a container",
+        "body": {
+          "state": "stopped",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:04Z"
+        }
+      },
+      {
+        "name": "stopped after down",
+        "why": "no container exists but the deploy-service record or generated compose.yaml shows it was deployed before; no container exited, so no exitCode",
+        "body": { "state": "stopped", "derivedAt": "2026-12-19T10:00:05Z" }
+      },
+      {
+        "name": "never deployed",
+        "why": "no container, no record and no generated compose.yaml on disk: distinct from stopped",
+        "body": {
+          "state": "neverDeployed",
+          "derivedAt": "2026-12-19T10:00:06Z"
+        }
+      },
+      {
+        "name": "unknown because Docker could not be reached",
+        "why": "Docker unreachable is unknown with a reason, never stopped",
+        "body": {
+          "state": "unknown",
+          "reason": "daemonUnreachable",
+          "derivedAt": "2026-12-19T10:00:07Z"
+        }
+      },
+      {
+        "name": "unknown for a transitional container state",
+        "why": "created, paused, removing and dead are unknown without a reason",
+        "body": { "state": "unknown", "derivedAt": "2026-12-19T10:00:08Z" }
+      },
+      {
+        "name": "unknown because docker is not installed",
+        "why": "notInstalled mirrors the prerequisite kind",
+        "body": {
+          "state": "unknown",
+          "reason": "notInstalled",
+          "derivedAt": "2026-12-19T10:00:09Z"
+        }
+      },
+      {
+        "name": "unknown because the docker socket is permission denied",
+        "why": "permissionDenied mirrors the prerequisite kind",
+        "body": {
+          "state": "unknown",
+          "reason": "permissionDenied",
+          "derivedAt": "2026-12-19T10:00:10Z"
+        }
+      },
+      {
+        "name": "unknown because checking docker failed",
+        "why": "failed is the prerequisite kind for an unrecognized docker failure, and the reason for an unknown derivation failure",
+        "body": {
+          "state": "unknown",
+          "reason": "failed",
+          "derivedAt": "2026-12-19T10:00:11Z"
+        }
+      },
+      {
+        "name": "unknown because docker timed out",
+        "why": "timedOut mirrors the prerequisite kind",
+        "body": {
+          "state": "unknown",
+          "reason": "timedOut",
+          "derivedAt": "2026-12-19T10:00:12Z"
+        }
+      },
+      {
+        "name": "unknown because docker is unsupported",
+        "why": "unsupported mirrors the prerequisite kind",
+        "body": {
+          "state": "unknown",
+          "reason": "unsupported",
+          "derivedAt": "2026-12-19T10:00:13Z"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no state",
+        "why": "every status carries the derived state",
+        "body": { "derivedAt": "2026-12-19T10:00:00Z" }
+      },
+      {
+        "name": "no derivedAt",
+        "why": "freshness is stated, never implied, so derivedAt is always present",
+        "body": { "state": "running" }
+      },
+      {
+        "name": "a state outside the six",
+        "why": "the runtime states are a closed set and paused is not one of them: it is unknown",
+        "body": { "state": "paused", "derivedAt": "2026-12-19T10:00:00Z" }
+      },
+      {
+        "name": "a reason outside the six",
+        "why": "reason mirrors the prerequisite kinds; missing is a Compose kind and is not a status reason",
+        "body": {
+          "state": "unknown",
+          "reason": "missing",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "exitCode that is not an integer",
+        "why": "a container exit code is an integer",
+        "body": {
+          "state": "failed",
+          "exitCode": "137",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "derivedAt that is not a string",
+        "why": "derivedAt is an RFC3339 timestamp string",
+        "body": { "state": "running", "derivedAt": 1800000000 }
+      },
+      {
+        "name": "an extra field",
+        "why": "the status payload is closed",
+        "body": {
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z",
+          "since": "2026-12-19T09:00:00Z"
+        }
+      }
+    ],
+    "pairingViolations": [
+      {
+        "name": "a reason on running",
+        "why": "reason is present exactly when state is unknown and Docker could not be reached",
+        "body": {
+          "state": "running",
+          "reason": "daemonUnreachable",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a reason on stopped",
+        "why": "reason is present exactly when state is unknown",
+        "body": {
+          "state": "stopped",
+          "reason": "daemonUnreachable",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "a reason on failed",
+        "why": "reason is present exactly when state is unknown",
+        "body": {
+          "state": "failed",
+          "exitCode": 1,
+          "reason": "failed",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exit code on running",
+        "why": "exitCode is present exactly when a container exited",
+        "body": {
+          "state": "running",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exit code on neverDeployed",
+        "why": "neverDeployed has no container and no exit",
+        "body": {
+          "state": "neverDeployed",
+          "exitCode": 0,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "an exit code on unknown",
+        "why": "unknown says nothing was known to exit",
+        "body": {
+          "state": "unknown",
+          "exitCode": 1,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "failed with no exit code",
+        "why": "failed is a container that exited, so the exit code is present",
+        "body": { "state": "failed", "derivedAt": "2026-12-19T10:00:00Z" }
+      },
+      {
+        "name": "stopped with a non-zero exit code",
+        "why": "stopped by exit is exited 0; a non-zero exit is failed",
+        "body": {
+          "state": "stopped",
+          "exitCode": 1,
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      }
+    ]
+  },
   "invalid": [
     {
       "name": "no-kind",

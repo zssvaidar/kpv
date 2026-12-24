@@ -32,9 +32,15 @@ import (
 )
 
 type recordingPublisher struct {
-	mu     sync.Mutex
-	events []Event
-	byPipe []string
+	mu       sync.Mutex
+	events   []Event
+	byPipe   []string
+	statuses []publishedStatus
+}
+
+type publishedStatus struct {
+	pipelineID string
+	status     RuntimeStatus
 }
 
 func (p *recordingPublisher) PublishDeploy(pipelineID string, event Event) {
@@ -42,6 +48,20 @@ func (p *recordingPublisher) PublishDeploy(pipelineID string, event Event) {
 	defer p.mu.Unlock()
 	p.events = append(p.events, event)
 	p.byPipe = append(p.byPipe, pipelineID)
+}
+
+func (p *recordingPublisher) PublishStatus(pipelineID string, status RuntimeStatus) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.statuses = append(p.statuses, publishedStatus{pipelineID: pipelineID, status: cloneRuntime(status)})
+}
+
+func (p *recordingPublisher) statusSnapshot() []publishedStatus {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]publishedStatus, len(p.statuses))
+	copy(out, p.statuses)
+	return out
 }
 
 func (p *recordingPublisher) snapshot() []Event {
@@ -437,6 +457,23 @@ func hubPublisher(hub *channel.Hub) Publisher {
 }
 
 type hubAdapter struct{ hub *channel.Hub }
+
+func (a hubAdapter) PublishStatus(pipelineID string, status RuntimeStatus) {
+	payload := channel.ChannelPayload{
+		"state":     string(status.State),
+		"derivedAt": status.DerivedAt.UTC().Format(time.RFC3339),
+	}
+	if status.Reason != "" {
+		payload["reason"] = string(status.Reason)
+	}
+	if status.ExitCode != nil {
+		payload["exitCode"] = *status.ExitCode
+	}
+	a.hub.Publish(channel.ChannelMessage{
+		Kind:       channel.ChannelMessageKindStatus,
+		PipelineID: channel.PipelineID(pipelineID), Payload: payload,
+	})
+}
 
 func (a hubAdapter) PublishDeploy(pipelineID string, event Event) {
 	payload := channel.ChannelPayload{

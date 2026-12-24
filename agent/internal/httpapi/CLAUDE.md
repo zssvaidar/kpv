@@ -183,19 +183,29 @@ The deploy endpoints (`deploy.go`, #32)
   rejection, like every other
 - slice 2 adds `GET /api/pipelines/deploy?root=&directory=` (the open
   route's query reader) answering `DeployStatus` — the running deploy,
-  the last finished report, or idle — and `POST
+  the last finished report, or idle, plus #35 slice 1's derived
+  runtime fields `state`, `reason?`, `exitCode?`, `derivedAt` from the
+  service's on-demand derivation — and `POST
 /api/pipelines/deploy/cancel` (the deploy body reader) cancelling
   the running deploy's context and answering its status as it stood;
   with nothing running it answers `notFound`. Both are answered with
   the same `DeployError` kinds and sentences; the status a late
   subscriber reconciles from goes through the one `deployReportOf`
-  conversion, so it is the finished event's report by construction
-- deploy progress publishes on the channel hub this server serves:
-  `New`, which builds the hub, calls `Deploy.SetPublisher` with an
-  adapter over it (`deployPublisher` in `deploy.go`), so the one hub
-  instance delivers subscriptions and publishes deploy events. The
-  adapter spells the payload `{event, deployId, seq, step?, status?,
-stream?, lines?, report?}` and converts the report once. A nil
+  conversion, so it is the finished event's report by construction,
+  and `deployStatusOf` maps the derived runtime status with `unknown`
+  as the empty-value fallback
+- deploy progress and runtime-status changes publish on the channel
+  hub this server serves: `New`, which builds the hub, calls
+  `Deploy.SetPublisher` with an adapter over it (`deployPublisher` in
+  `deploy.go`), so the one hub instance delivers subscriptions and
+  publishes deploy events and `status` messages. The adapter spells a
+  deploy payload `{event, deployId, seq, step?, status?, stream?,
+lines?, report?}` and converts the report once; a changed runtime
+  status becomes one `status` message with payload `{state, reason?,
+exitCode?, derivedAt}` (RFC3339), published by the service only on
+  change. `New` also starts the service's derivation tick
+  (`Deploy.Start`) when `Deploy` is wired, and `Shutdown` and `Close`
+  stop and wait for it (`Deploy.Close`) before closing the hub. A nil
   `Deploy` wires nothing, as it serves no deploy route
 - a build takes minutes, so the handler extends the connection's write
   deadline for this route alone (`deployWriteTimeout`, 15 minutes: the

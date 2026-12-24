@@ -40,6 +40,21 @@ export type DeployGeneratedPath = string;
 export type DeployStepName1 =
   'prerequisites' | 'environment' | 'generate' | 'up' | 'cleanup';
 /**
+ * The derived runtime state of the pipeline, every answer.
+ */
+export type DeployRuntimeState =
+  'neverDeployed' | 'stopped' | 'running' | 'restarting' | 'failed' | 'unknown';
+/**
+ * Why Docker could not be reached, present exactly when state is unknown because of that.
+ */
+export type DeployStatusReason =
+  | 'notInstalled'
+  | 'daemonUnreachable'
+  | 'permissionDenied'
+  | 'failed'
+  | 'timedOut'
+  | 'unsupported';
+/**
  * Why a deploy never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no deploy running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. busy: a deploy is already running for this pipeline; one deploy per pipeline at a time, and the running one is unaffected. io: a guard refusal resolving the opened directory, or anything else before the deploy could run.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
@@ -70,9 +85,30 @@ export type DeployRootReason =
   | 'changed'
   | 'overlaps'
   | 'io';
+/**
+ * The derived runtime state of a pipeline (#35), present on every DeployStatus. The same values, with the same meaning, as schema/channel.schema.json's RuntimeState; scripts/generate-schema.mjs holds the copy to the same enum.
+ *
+ * This interface was referenced by `DeployRequest`'s JSON-Schema
+ * via the `definition` "deployRuntimeState".
+ */
+export type DeployRuntimeState1 =
+  'neverDeployed' | 'stopped' | 'running' | 'restarting' | 'failed' | 'unknown';
+/**
+ * Why a pipeline's runtime state is unknown because Docker could not be reached, present exactly when state is unknown for that reason. The same values, with the same meaning, as schema/channel.schema.json's StatusReason; scripts/generate-schema.mjs holds the copy to the same enum.
+ *
+ * This interface was referenced by `DeployRequest`'s JSON-Schema
+ * via the `definition` "deployStatusReason".
+ */
+export type DeployStatusReason1 =
+  | 'notInstalled'
+  | 'daemonUnreachable'
+  | 'permissionDenied'
+  | 'failed'
+  | 'timedOut'
+  | 'unsupported';
 
 /**
- * Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface DeployRequest {
   /**
@@ -145,7 +181,7 @@ export interface DeployProblem {
   processKind?: string;
 }
 /**
- * Where a pipeline's deploy stands, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running.
+ * Where a pipeline's deploy stands and what its runtime is derived to be, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running. state, reason, exitCode and derivedAt are the runtime derivation (#35), on every answer: state is one of the six RuntimeStates copied from schema/channel.schema.json's runtimeState; reason is present exactly when state is unknown and Docker could not be reached, from the copied status reasons; exitCode is present exactly when a container exited (failed, and stopped by exit); derivedAt is the RFC3339 time of the derivation.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStatus".
@@ -165,6 +201,16 @@ export interface DeployStatus {
    */
   tail: string[];
   report?: DeployReport;
+  state: DeployRuntimeState;
+  reason?: DeployStatusReason;
+  /**
+   * The exited container's exit code, present exactly when a container exited (failed, and stopped by exit).
+   */
+  exitCode?: number;
+  /**
+   * When this runtime derivation ran, as an RFC3339 timestamp.
+   */
+  derivedAt: string;
 }
 /**
  * The answer to a deploy request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root and directory the request named. reason is present exactly when error is rootUnavailable; sentences (each unavailable prerequisite's own fixed sentence, Docker before Compose) exactly when error is prerequisites. Requests that ran — including an environment refusal, a generation conflict, a generator failure and a failed build — are answered with a DeployReport at 200 instead, never with this shape.

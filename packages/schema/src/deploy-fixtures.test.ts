@@ -135,12 +135,28 @@ const errorPaired = (failure: DeployError): boolean =>
   (failure.error === 'prerequisites') === (failure.sentences !== undefined);
 
 /** Whether a status keeps its pairings: step exactly while running, a
- * running deploy has an id and no report, a finished report its id. */
-const statusPaired = (status: DeployStatus): boolean =>
-  status.running === (status.step !== undefined) &&
-  (!status.running ||
-    (status.deployId !== undefined && status.report === undefined)) &&
-  (status.report === undefined || status.deployId !== undefined);
+ * running deploy has an id and no report, a finished report its id, reason
+ * only with unknown, and exitCode exactly when a container exited (failed,
+ * and stopped by exit zero). */
+const statusPaired = (status: DeployStatus): boolean => {
+  if (!(status.running === (status.step !== undefined))) return false;
+  if (
+    status.running &&
+    (status.deployId === undefined || status.report !== undefined)
+  ) {
+    return false;
+  }
+  if (status.report !== undefined && status.deployId === undefined)
+    return false;
+  if (status.state === 'failed') {
+    if (status.exitCode === undefined) return false;
+  } else if (status.state === 'stopped') {
+    if (status.exitCode !== undefined && status.exitCode !== 0) return false;
+  } else if (status.exitCode !== undefined) {
+    return false;
+  }
+  return status.reason === undefined || status.state === 'unknown';
+};
 
 const paired = (
   shape: 'request' | 'report' | 'error' | 'status',

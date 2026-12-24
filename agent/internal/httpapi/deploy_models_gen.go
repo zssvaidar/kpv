@@ -5,6 +5,7 @@ package httpapi
 import "encoding/json"
 import "fmt"
 import "reflect"
+import "time"
 import "unicode/utf8"
 
 // The answer to a deploy request that never ran: a kind and a fixed message for
@@ -271,10 +272,12 @@ func (j *DeployReport) UnmarshalJSON(value []byte) error {
 // now the bounded redacted tail of the run rather than a capture-until-end. GET
 // /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last
 // deploy (the channel has no replay, so this is how a late subscriber reconciles),
-// and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This
-// file is the single source of truth for those routes; the Go structs in the agent
-// and the TypeScript types and Zod schemas in @kpv/schema are generated from it
-// and must never be hand-edited.
+// now carrying the derived runtime state fields (#35, same pairing as
+// schema/channel.schema.json's StatusPayload), and POST
+// /api/pipelines/deploy/cancel cancels the running deploy's context. This file is
+// the single source of truth for those routes; the Go structs in the agent and the
+// TypeScript types and Zod schemas in @kpv/schema are generated from it and must
+// never be hand-edited.
 type DeployRequest struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -350,23 +353,81 @@ func (j *DeployRootReason) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Where a pipeline's deploy stands, answered by GET /api/pipelines/deploy and by a
-// successful cancel: running is true while a deploy runs for this pipeline, with
-// deployId naming it, step naming the step it is on, and tail the bounded redacted
-// lines written so far. When no deploy runs, report is the last finished deploy's
-// report if one finished in this agent's lifetime, and tail is that deploy's tail;
-// before any deploy, both are absent and tail is empty. report is never present
-// while running, and step is present exactly while running.
+type DeployRuntimeState string
+
+const DeployRuntimeStateFailed DeployRuntimeState = "failed"
+const DeployRuntimeStateNeverDeployed DeployRuntimeState = "neverDeployed"
+const DeployRuntimeStateRestarting DeployRuntimeState = "restarting"
+const DeployRuntimeStateRunning DeployRuntimeState = "running"
+const DeployRuntimeStateStopped DeployRuntimeState = "stopped"
+const DeployRuntimeStateUnknown DeployRuntimeState = "unknown"
+
+var enumValues_DeployRuntimeState = []interface{}{
+	"neverDeployed",
+	"stopped",
+	"running",
+	"restarting",
+	"failed",
+	"unknown",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployRuntimeState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DeployRuntimeState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DeployRuntimeState, v)
+	}
+	*j = DeployRuntimeState(v)
+	return nil
+}
+
+// Where a pipeline's deploy stands and what its runtime is derived to be, answered
+// by GET /api/pipelines/deploy and by a successful cancel: running is true while a
+// deploy runs for this pipeline, with deployId naming it, step naming the step it
+// is on, and tail the bounded redacted lines written so far. When no deploy runs,
+// report is the last finished deploy's report if one finished in this agent's
+// lifetime, and tail is that deploy's tail; before any deploy, both are absent and
+// tail is empty. report is never present while running, and step is present
+// exactly while running. state, reason, exitCode and derivedAt are the runtime
+// derivation (#35), on every answer: state is one of the six RuntimeStates copied
+// from schema/channel.schema.json's runtimeState; reason is present exactly when
+// state is unknown and Docker could not be reached, from the copied status
+// reasons; exitCode is present exactly when a container exited (failed, and
+// stopped by exit); derivedAt is the RFC3339 time of the derivation.
 type DeployStatus struct {
 	// The running deploy's id, matching its channel deploy messages. Present while
 	// running, and with the last finished report.
 	DeployID *string `json:"deployId,omitempty,omitzero" yaml:"deployId,omitempty"`
+
+	// When this runtime derivation ran, as an RFC3339 timestamp.
+	DerivedAt time.Time `json:"derivedAt" yaml:"derivedAt"`
+
+	// The exited container's exit code, present exactly when a container exited
+	// (failed, and stopped by exit).
+	ExitCode *int `json:"exitCode,omitempty,omitzero" yaml:"exitCode,omitempty"`
+
+	// Why Docker could not be reached, present exactly when state is unknown because
+	// of that.
+	Reason *DeployStatusReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
 
 	// Report corresponds to the JSON schema field "report".
 	Report *DeployReport `json:"report,omitempty,omitzero" yaml:"report,omitempty"`
 
 	// Whether a deploy is running for this pipeline right now.
 	Running bool `json:"running" yaml:"running"`
+
+	// The derived runtime state of the pipeline, every answer.
+	State DeployRuntimeState `json:"state" yaml:"state"`
 
 	// The step the running deploy is on. Present exactly when running is true.
 	Step *DeployStepName `json:"step,omitempty,omitzero" yaml:"step,omitempty"`
@@ -377,14 +438,58 @@ type DeployStatus struct {
 	Tail []string `json:"tail" yaml:"tail"`
 }
 
+type DeployStatusReason string
+
+const DeployStatusReasonDaemonUnreachable DeployStatusReason = "daemonUnreachable"
+const DeployStatusReasonFailed DeployStatusReason = "failed"
+const DeployStatusReasonNotInstalled DeployStatusReason = "notInstalled"
+const DeployStatusReasonPermissionDenied DeployStatusReason = "permissionDenied"
+const DeployStatusReasonTimedOut DeployStatusReason = "timedOut"
+const DeployStatusReasonUnsupported DeployStatusReason = "unsupported"
+
+var enumValues_DeployStatusReason = []interface{}{
+	"notInstalled",
+	"daemonUnreachable",
+	"permissionDenied",
+	"failed",
+	"timedOut",
+	"unsupported",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployStatusReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DeployStatusReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DeployStatusReason, v)
+	}
+	*j = DeployStatusReason(v)
+	return nil
+}
+
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *DeployStatus) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
+	if _, ok := raw["derivedAt"]; raw != nil && !ok {
+		return fmt.Errorf("field derivedAt in DeployStatus: required")
+	}
 	if _, ok := raw["running"]; raw != nil && !ok {
 		return fmt.Errorf("field running in DeployStatus: required")
+	}
+	if _, ok := raw["state"]; raw != nil && !ok {
+		return fmt.Errorf("field state in DeployStatus: required")
 	}
 	if _, ok := raw["tail"]; raw != nil && !ok {
 		return fmt.Errorf("field tail in DeployStatus: required")
