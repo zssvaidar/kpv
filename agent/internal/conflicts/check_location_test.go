@@ -113,7 +113,7 @@ func TestCheckValidatesTheLocationEvenWhenNothingIsTracked(t *testing.T) {
 			}
 			world := newCheckWorld(t, languages)
 			location := kase.location(t, world)
-			report, err := world.store.Check(context.Background(), location)
+			report, err := world.store.Check(context.Background(), location, nil)
 			if KindOf(err) != kase.want {
 				t.Fatalf("Check answered %+v, %v; want %s", report, err, kase.want)
 			}
@@ -125,7 +125,7 @@ func TestCheckValidatesTheLocationEvenWhenNothingIsTracked(t *testing.T) {
 
 	// The same pipeline, valid and with nothing derived, is the empty report.
 	world := newCheckWorld(t, goOnly())
-	report, err := world.store.Check(context.Background(), catalog.Location{Root: world.root, Directory: "orders"})
+	report, err := world.store.Check(context.Background(), catalog.Location{Root: world.root, Directory: "orders"}, nil)
 	if err != nil || len(report.Files) != 0 || report.Blocked {
 		t.Fatalf("a valid pipeline with nothing derived answered %+v, %v; want the empty report", report, err)
 	}

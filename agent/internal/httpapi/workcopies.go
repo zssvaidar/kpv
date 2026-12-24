@@ -194,7 +194,7 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 		// shape and one sentence per kind on this route whichever check
 		// saw it first.
 		if g.conflicts != nil {
-			blocking, err := g.conflicts.Check(r.Context(), location)
+			blocking, err := g.conflicts.Check(r.Context(), location, g.stagedPaths(location))
 			if err != nil {
 				g.logger.Debug("an apply's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
 				if refusal := gateLocationRefusal(err); refusal != nil {

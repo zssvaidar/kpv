@@ -29,9 +29,10 @@
 // when the mapping made it the typed block of its type, and unreliable when it
 // became an opaque unsupportedCode block (an invalid configuration, a region
 // no parser recognized, or a gap holding code). A reliable stage that matched
-// and whose source changed is auto-updated; everything else — either side
-// unreliable, no match for a block id, or a graph version the user chose to
-// keep whose source has changed again — is a conflict carrying both versions.
+// and whose source changed is auto-updated, unless its file also has a staged
+// change; everything else — either side unreliable, no match for a block id, a
+// graph version the user chose to keep whose source has changed again, or a
+// source edit under a staged change — is a conflict carrying both versions.
 //
 // A resolve acts only on the standing report: a resolution naming a path or
 // block id the report holds no conflict for is KindNotFound, there is no
@@ -101,6 +102,7 @@ const (
 	ReasonUnreliableGraph  Reason = "unreliableGraph"
 	ReasonUnmatched        Reason = "unmatched"
 	ReasonKeptGraph        Reason = "keptGraph"
+	ReasonStagedChange     Reason = "stagedChange"
 	ReasonOpaqueAdjacent   Reason = "opaqueAdjacent"
 	ReasonParseFailed      Reason = "parseFailed"
 	ReasonMissing          Reason = "missing"
@@ -114,6 +116,7 @@ var Messages = map[Reason]string{
 	ReasonUnreliableGraph:  "The version the graph holds for this stage is not a typed block, so it is not synchronized and both versions are kept.",
 	ReasonUnmatched:        "No stage of this block id is on the other side, so a match would be a guess; both sides are kept as they are.",
 	ReasonKeptGraph:        "This is the version you chose to keep, and the source has changed again since, so it was not overwritten.",
+	ReasonStagedChange:     "This file also has a staged change, so the source's version was not taken; both sides are kept as they are.",
 	ReasonOpaqueAdjacent:   "This change is next to a block the tool cannot read, so it may affect that block.",
 	ReasonParseFailed:      "This file no longer parses, so the graph keeps its last good state and nothing was compared.",
 	ReasonMissing:          "This file is no longer there, so the graph keeps its last good state and nothing was compared.",
@@ -298,7 +301,14 @@ func key(location catalog.Location) string {
 //
 // It answers the pipeline's whole report, so a caller sees the other tracked
 // files' standing findings beside this one's. Nothing is written.
-func (s *Store) Derive(ctx context.Context, location catalog.Location, path string) (*Report, error) {
+//
+// staged says whether a path has a staged change in the pipeline's working
+// copy (#43); nil means nothing is staged. A stage that would auto-update in a
+// file with a staged change is a stagedChange conflict instead, because the
+// staged change and the source's are two edits to one file. The caller works
+// it out before the call, so this package never imports internal/workcopy and
+// never holds its lock while the working copy is read.
+func (s *Store) Derive(ctx context.Context, location catalog.Location, path string, staged func(path string) bool) (*Report, error) {
 	if kind := catalog.CheckStagedPath(path); kind != "" {
 		return nil, &Error{Kind: ErrorKind(kind)}
 	}
@@ -313,7 +323,7 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 	}
 	files := s.sessions[key(location)]
 	_, tracked := files[path]
-	if fault := s.visit(ctx, location, language, path, tracked); fault != nil {
+	if fault := s.visit(ctx, location, language, path, tracked, isStaged(staged, path)); fault != nil {
 		return nil, fault
 	}
 	return s.reportLocked(location), nil
@@ -334,7 +344,9 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 //
 // The cost is one read of pipeline.yaml per call, tracked or not, and the
 // apply gate in internal/httpapi calls Check on every apply.
-func (s *Store) Check(ctx context.Context, location catalog.Location) (*Report, error) {
+//
+// staged is Derive's: whether a path has a staged change, nil for none.
+func (s *Store) Check(ctx context.Context, location catalog.Location, staged func(path string) bool) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	language, fault := s.languageOf(location)
@@ -346,11 +358,16 @@ func (s *Store) Check(ctx context.Context, location catalog.Location) (*Report, 
 		return s.reportLocked(location), nil
 	}
 	for _, path := range sortedPaths(files) {
-		if fault := s.visit(ctx, location, language, path, true); fault != nil {
+		if fault := s.visit(ctx, location, language, path, true, isStaged(staged, path)); fault != nil {
 			return nil, fault
 		}
 	}
 	return s.reportLocked(location), nil
+}
+
+// isStaged is staged(path), false when staged is nil.
+func isStaged(staged func(path string) bool, path string) bool {
+	return staged != nil && staged(path)
 }
 
 // Report answers the pipeline's standing report, from the last trigger, with
@@ -539,8 +556,9 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 // visit reads, parses, maps and compares one file. tracked says whether a
 // snapshot for it already exists: a file that is gone is KindNotFound for a
 // first derivation, which derived nothing, and the missing state for one that
-// was tracked, whose last good state stands.
-func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked bool) *Error {
+// was tracked, whose last good state stands. staged is whether the file has a
+// staged change, which compare reads.
+func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked, staged bool) *Error {
 	file, err := s.catalog.ReadSource(location, path)
 	if err != nil {
 		fault := fromCatalog(err)
@@ -566,7 +584,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 		s.markParseFailed(location, path, file.SHA256, warningsOf(mapped))
 		return nil
 	}
-	s.compare(location, path, file.SHA256, blocksOf(mapped, source), source)
+	s.compare(location, path, file.SHA256, blocksOf(mapped, source), source, staged)
 	return nil
 }
 
@@ -700,7 +718,11 @@ func (s *Store) snapshotFor(location catalog.Location, path string) *snapshot {
 // whose first derivation did not parse or was gone, which has no good state to
 // compare with. Its stages become the snapshot with both sides holding the
 // source version, and there are no findings, by definition.
-func (s *Store) compare(location catalog.Location, path, sha string, blocks []block, source []byte) {
+//
+// staged is whether the file has a staged change. It is read afresh at every
+// trigger and recorded nowhere, so a stage it held back auto-updates at the
+// first trigger after the staged change is discarded.
+func (s *Store) compare(location catalog.Location, path, sha string, blocks []block, source []byte, staged bool) {
 	file := s.snapshotFor(location, path)
 	establishing := !file.established
 	file.state, file.sha256, file.messages = Parsed, sha, nil
@@ -779,6 +801,10 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 		case shifted || found.unmatched:
 			found.unmatched = true
 			findings = append(findings, findingFor(found, ReasonUnmatched))
+		case staged:
+			// The file has a staged change, so the source's edit is the
+			// second of two: the graph does not advance and both are kept.
+			findings = append(findings, findingFor(found, ReasonStagedChange))
 		default:
 			// The finding is taken before the graph advances, so it carries
 			// the graph version as it stood and the source version it took.

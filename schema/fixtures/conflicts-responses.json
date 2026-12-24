@@ -370,6 +370,37 @@
         }
       },
       {
+        "name": "a staged change conflict",
+        "why": "the source changed a stage whose file also has a staged change, so neither side is taken and the apply is blocked",
+        "body": {
+          "root": "/home/user/code",
+          "files": [
+            {
+              "path": "main.go",
+              "state": "parsed",
+              "findings": [
+                {
+                  "outcome": "conflict",
+                  "reliability": "reliable",
+                  "reason": "stagedChange",
+                  "message": "This file also has a staged change, so the source's version was not taken; both sides are kept as they are.",
+                  "blockId": "kafkaSource-1",
+                  "graph": {
+                    "topic": "orders.in"
+                  },
+                  "source": {
+                    "topic": "orders.external"
+                  }
+                }
+              ],
+              "messages": [],
+              "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          ],
+          "blocked": true
+        }
+      },
+      {
         "name": "a kept graph warning",
         "why": "the source was edited and the graph was kept; a warning, not a block",
         "body": {

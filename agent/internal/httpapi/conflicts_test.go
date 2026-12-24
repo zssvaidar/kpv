@@ -654,6 +654,112 @@ func (tree *conflictTree) review(t *testing.T) WorkcopyReview {
 	return review
 }
 
+// discard drops what is staged through the discard route.
+func (tree *conflictTree) discard(t *testing.T, revision string) {
+	t.Helper()
+	body, err := json.Marshal(map[string]any{"root": tree.root, "directory": "orders", "revision": revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answer := tree.post(t, "/api/workcopies/discard", string(body)); answer.Status != http.StatusOK {
+		t.Fatalf("the discard answered %s", answer)
+	}
+}
+
+// topicConflict answers the conflict finding whose graph side reads one topic
+// and whose source side reads another, or fails the test.
+func topicConflict(t *testing.T, file ConflictFile, graph, source string) ConflictFinding {
+	t.Helper()
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		if finding.Graph["topic"] == graph && finding.Source["topic"] == source {
+			return finding
+		}
+	}
+	t.Fatalf("want a conflict with graph %s and source %s, got %+v", graph, source, file.Findings)
+	return ConflictFinding{}
+}
+
+// TestConflictsAReadableConcurrentEditIsAConflictAndAppliesNothing: a staged
+// change and an external edit to the same file are two edits, even when the
+// external one maps reliably. The source's version is not taken while the
+// file has a staged change, so the stage is a stagedChange conflict carrying
+// both versions, the apply is refused with the report and nothing is written,
+// and the staged change stays staged. A resolution clears the conflict and
+// leaves #43's own drift check to refuse the apply; a discard lets the next
+// query take the source.
+func TestConflictsAReadableConcurrentEditIsAConflictAndAppliesNothing(t *testing.T) {
+	setUp := func(t *testing.T) (*conflictTree, string) {
+		tree := newConflictTree(t, nil)
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		revision := tree.stage(t, workcopy.Change{Path: conflictSourcePath, Text: []byte(conflictSourceWith("orders.staged"))})
+		tree.editSource(t, conflictSourceWith("orders.external"))
+		return tree, revision
+	}
+	refused := func(t *testing.T, tree *conflictTree, revision string) {
+		t.Helper()
+		before := sourcetest.Snapshot(t, tree.root)
+		failure := conflictFailureOf(t, tree.apply(t, revision), ConflictErrorKindConflict)
+		if failure.Report == nil || !failure.Report.Blocked {
+			t.Fatalf("the gate's answer carries the blocked report, got %+v", failure)
+		}
+		finding := topicConflict(t, oneFile(t, *failure.Report), "orders.in", "orders.external")
+		if finding.Reason != ConflictReasonStagedChange || finding.Message != conflicts.Messages[conflicts.ReasonStagedChange] {
+			t.Fatalf("want the stagedChange reason and its sentence, got %+v", finding)
+		}
+		sameTree(t, tree.root, before)
+		review := tree.review(t)
+		if review.Revision == nil || string(*review.Revision) != revision || len(review.Files) != 1 ||
+			string(review.Files[0].Path) != conflictSourcePath {
+			t.Fatalf("the staged change is gone from the review: %+v", review)
+		}
+	}
+
+	t.Run("applied straight after the edit", func(t *testing.T) {
+		tree, revision := setUp(t)
+		refused(t, tree, revision)
+	})
+
+	t.Run("queried between the edit and the apply", func(t *testing.T) {
+		tree, revision := setUp(t)
+		report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		file := oneFile(t, report)
+		if !report.Blocked || len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
+			t.Fatalf("an edit under a staged change must not auto-update: %+v", file.Findings)
+		}
+		topicConflict(t, file, "orders.in", "orders.external")
+		refused(t, tree, revision)
+	})
+
+	for _, choice := range []ConflictChoice{ConflictChoiceKeepSource, ConflictChoiceKeepGraph} {
+		t.Run("resolved with "+string(choice), func(t *testing.T) {
+			tree, revision := setUp(t)
+			file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+			tree.resolveEvery(t, file, choice)
+			if report := reportOfAnswer(t, tree.query(t, "")); report.Blocked {
+				t.Fatalf("a resolved pipeline is still blocked: %+v", report.Files)
+			}
+			before := sourcetest.Snapshot(t, tree.root)
+			failure := workcopyFailureOf(t, tree.apply(t, revision), WorkcopyErrorKindDrift)
+			if len(failure.Drift) != 1 || string(failure.Drift[0].Path) != conflictSourcePath {
+				t.Fatalf("want drift naming src/main.go, got %+v", failure.Drift)
+			}
+			sameTree(t, tree.root, before)
+		})
+	}
+
+	t.Run("discarded", func(t *testing.T) {
+		tree, revision := setUp(t)
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		tree.discard(t, revision)
+		report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		file := oneFile(t, report)
+		updated := findingsOf(file, ConflictOutcomeAutoUpdated)
+		if report.Blocked || len(updated) != 1 || updated[0].Source["topic"] != "orders.external" {
+			t.Fatalf("with nothing staged the edit auto-updates: %+v", file.Findings)
+		}
+	})
+}
+
 // TestAResolvedConflictLetsTheApplyThrough: with the conflict resolved the
 // gate passes and #43's own apply runs on its own terms. The staged file here
 // is not the source the conflict was about, so #43's file-level drift does not
@@ -1381,6 +1487,9 @@ func conflictReasons(file ConflictFile) map[string][]ConflictReason {
 // resolveEvery resolves every conflict the file holds with one choice.
 func (tree *conflictTree) resolveEvery(t *testing.T, file ConflictFile, choice ConflictChoice) {
 	t.Helper()
+	if len(findingsOf(file, ConflictOutcomeConflict)) == 0 {
+		t.Fatalf("there was no conflict to resolve, so this test asserts nothing: %+v", file.Findings)
+	}
 	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
 		if answer := tree.resolve(t, blockIDOf(finding), choice); answer.Status != http.StatusOK {
 			t.Fatalf("the resolve of %s answered %s", blockIDOf(finding), answer)

@@ -280,6 +280,12 @@ The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
 - `GET /api/pipelines/conflicts?root=&directory=&path=` with a `path` derives
   that file: the first time establishes its snapshot, later times reparse and
   compare. Without one it rechecks every tracked file. It watches nothing
+- the query route and the apply gate read the working copy's review first
+  (`stagedPaths`, before the conflicts store takes its lock) and pass the
+  staged paths to `Derive` or `Check`: an edit under a staged change is a
+  `stagedChange` conflict, never an auto-update. With no `Workcopies`, or one
+  answering `unavailable`, nothing is staged; any other refusal counts every
+  path as staged
 - `POST /api/pipelines/conflicts/resolve` takes `{root, directory?,
 resolutions}`, each resolution exactly `path`, `blockId` and `choice`
   (`keepGraph` or `keepSource`), read token by token, at most 262144 bytes.

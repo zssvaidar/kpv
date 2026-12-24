@@ -61,12 +61,13 @@ export const conflictReasonSchema = z
     'unreliableGraph',
     'unmatched',
     'keptGraph',
+    'stagedChange',
     'opaqueAdjacent',
     'parseFailed',
     'missing',
   ])
   .describe(
-    "Why the finding is what it is, one reason per outcome kind. updated: both sides reliable, matched and differing, so the graph took the source (outcome autoUpdated). unreliableSource: the stage is opaque in the source as it now reads. unreliableGraph: the version the graph holds for it is opaque. unmatched: no stage of that block id is on the other side, because an insertion or a deletion shifted the ordinals or the stage was added or removed, which fails closed rather than guessing a match. keptGraph: the graph version is one the user chose to keep and the source has changed again since, so it is not overwritten silently. opaqueAdjacent: the changed stage's range abuts an opaque block's, with only whitespace between, so the change may affect code the tool cannot read (outcome warning). parseFailed: the file no longer parses (outcome parseFailed). missing: the file is no longer there (outcome parseFailed, pipeline-level). The four conflict reasons are unreliableSource, unreliableGraph, unmatched and keptGraph.",
+    "Why the finding is what it is, one reason per outcome kind. updated: both sides reliable, matched and differing, so the graph took the source (outcome autoUpdated). unreliableSource: the stage is opaque in the source as it now reads. unreliableGraph: the version the graph holds for it is opaque. unmatched: no stage of that block id is on the other side, because an insertion or a deletion shifted the ordinals or the stage was added or removed, which fails closed rather than guessing a match. keptGraph: the graph version is one the user chose to keep and the source has changed again since, so it is not overwritten silently. stagedChange: the stage would auto-update, but its file also has a staged change in the working copy (#43), so the source's version is not taken and both sides are kept. opaqueAdjacent: the changed stage's range abuts an opaque block's, with only whitespace between, so the change may affect code the tool cannot read (outcome warning). parseFailed: the file no longer parses (outcome parseFailed). missing: the file is no longer there (outcome parseFailed, pipeline-level). The five conflict reasons are unreliableSource, unreliableGraph, unmatched, keptGraph and stagedChange.",
   );
 
 export const conflictFindingSchema = z
@@ -118,7 +119,7 @@ export const conflictFileSchema = z
   })
   .strict()
   .describe(
-    "One tracked source file. sha256 is the hash of the exact bytes the last trigger read and is present exactly when state is parsed or parseFailed — a file that is gone was not read. messages carries the parser's own warnings for a parseFailed file and is empty otherwise; it never carries the file's bytes.",
+    "One tracked source file. sha256 is the hash of the exact bytes the last trigger read and is present exactly when state is parsed or parseFailed — a file that is gone was not read. messages carries the parser's own warnings for a parseFailed file and is empty otherwise; it can name a token or a character the parser stopped at, and never carries a line of the file.",
   );
 
 export const conflictReportSchema = z

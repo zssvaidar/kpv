@@ -8,6 +8,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/conflicts"
+	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
 
 // The conflict endpoints (#44, slice 1): GET /api/pipelines/conflicts answers
@@ -104,10 +105,37 @@ func (g *guard) conflictsQueryRoute() http.HandlerFunc {
 // establishes its snapshot the first time and reparses and compares
 // afterwards, and no path rechecks every file already tracked.
 func (g *guard) deriveOrCheck(r *http.Request, location catalog.Location, path string) (*conflicts.Report, error) {
+	staged := g.stagedPaths(location)
 	if path != "" {
-		return g.conflicts.Derive(r.Context(), location, path)
+		return g.conflicts.Derive(r.Context(), location, path, staged)
 	}
-	return g.conflicts.Check(r.Context(), location)
+	return g.conflicts.Check(r.Context(), location, staged)
+}
+
+// stagedPaths answers which paths have a staged change in the pipeline's
+// working copy (#43), which the conflict compare holds back from an
+// auto-update. It reads the review before the conflicts store takes its lock,
+// so the two stores' locks are never held together. With no working-copy
+// service, or one with no config directory (unavailable), nothing is staged.
+// Any other refusal means what is staged is not known, so every path counts
+// as staged and nothing auto-updates.
+func (g *guard) stagedPaths(location catalog.Location) func(path string) bool {
+	if g.workcopies == nil {
+		return nil
+	}
+	review, err := g.workcopies.Review(location)
+	if err != nil {
+		if workcopy.KindOf(err) == workcopy.KindUnavailable {
+			return nil
+		}
+		g.logger.Debug("what is staged was not read for a conflict check", "kind", string(workcopy.KindOf(err)))
+		return func(string) bool { return true }
+	}
+	paths := make(map[string]bool, len(review.Files))
+	for _, file := range review.Files {
+		paths[file.Path] = true
+	}
+	return func(path string) bool { return paths[path] }
 }
 
 // conflictsResolveRoute answers POST /api/pipelines/conflicts/resolve.

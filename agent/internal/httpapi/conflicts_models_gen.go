@@ -160,7 +160,8 @@ func (j *ConflictError) UnmarshalJSON(value []byte) error {
 // One tracked source file. sha256 is the hash of the exact bytes the last trigger
 // read and is present exactly when state is parsed or parseFailed — a file that is
 // gone was not read. messages carries the parser's own warnings for a parseFailed
-// file and is empty otherwise; it never carries the file's bytes.
+// file and is empty otherwise; it can name a token or a character the parser
+// stopped at, and never carries a line of the file.
 type ConflictFile struct {
 	// What the last compare found, in source order with the pipeline-level findings
 	// first. A stage both sides agree on produces no finding.
@@ -382,6 +383,7 @@ const ConflictReasonKeptGraph ConflictReason = "keptGraph"
 const ConflictReasonMissing ConflictReason = "missing"
 const ConflictReasonOpaqueAdjacent ConflictReason = "opaqueAdjacent"
 const ConflictReasonParseFailed ConflictReason = "parseFailed"
+const ConflictReasonStagedChange ConflictReason = "stagedChange"
 const ConflictReasonUnmatched ConflictReason = "unmatched"
 const ConflictReasonUnreliableGraph ConflictReason = "unreliableGraph"
 const ConflictReasonUnreliableSource ConflictReason = "unreliableSource"
@@ -393,6 +395,7 @@ var enumValues_ConflictReason = []interface{}{
 	"unreliableGraph",
 	"unmatched",
 	"keptGraph",
+	"stagedChange",
 	"opaqueAdjacent",
 	"parseFailed",
 	"missing",
