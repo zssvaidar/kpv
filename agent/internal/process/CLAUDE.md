@@ -76,7 +76,8 @@ them:
     copy, dereference or `new(exec.Cmd)`). Of the command it selects only
     `cmdSelections`, `Start` and `Wait` only as a callee, `Cancel` only as
     an assignment's target. `os.Stat` is on `processObjectAllowlist` for
-    `RunCompose`'s directory validation alone, and `internal/process` is
+    `RunCompose`'s directory validation alone (shared by
+    `RunComposeFollowing`), and `internal/process` is
     on the filesystem scan's allowed map for that one Stat; both state
     their reason in `boundary_test.go`
   - nothing made in `execute` leaves it: the package's one function literal is
@@ -132,7 +133,7 @@ them:
   the `{project}` template slot, and `Run` refuses any template holder:
   handed one, `Run` answers `invalidProgram` before anything starts (it
   tells by the slot in the entry's arguments), so the `{project}` slot
-  can be filled only by `RunCompose` (see below) — never executed
+  can be filled only by the compose entry points (see below) — never executed
   literally. All three are `docker` with `dockerEnv` passthrough and an
   8 MiB stdout cap: up is
   `compose -f generated/compose.yaml -p {project} up -d --build` with a
@@ -165,16 +166,31 @@ them:
   stderr; `probeArgs` and `substituteProbe` (`probe.go`) do the validation and
   substitution here, and nothing is filled by the caller
 
+  #34 adds `DockerComposeLogs`, the fourth compose entry, for deploy's
+  container log follower: `compose -f generated/compose.yaml -p
+{project} logs --follow --no-color --no-log-prefix --tail=0`, the
+  same `docker` and `dockerEnv` passthrough, a **24-hour** timeout as a
+  lifetime safety bound, `Limits.Follow` true and an 8 MiB `MaxStdout`
+  kept positive only because the table check requires one. Follow mode
+  makes stdout a discard writer that is never capped and never triggers
+  `outputTooLarge`; lines reach the sink through the `lineWriter` and
+  stderr keeps its usual `retainedBuffer` first 64 KiB. Compose merges
+  the containers' stdout and stderr onto its own stdout, so every
+  delivered line is `StreamStdout` (probed; `deploy/CLAUDE.md`). `Run`
+  refuses it like the other template entries, and `RunCompose` /
+  `RunComposeStreaming` refuse it by name before anything starts
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:
   `TestMain` hands a run whose first argument is the fake's marker to the
   fake (`fake_test.go` here, `internal/parser/fake_test.go`)
-- `RunCompose(ctx, name, project, dir)` (compose.go, #32) is one of the two
-  entry points besides `Run` (`RunProbe` is the other), and only
-  `DockerComposeUp`, `DockerComposeDown` or `DockerComposePs` may name
-  it — any other name is `invalidArgument` before anything starts. It
-  validates inside this
+- `RunCompose(ctx, name, project, dir)` (compose.go, #32) is one of the
+  three compose entry points besides `Run` (`RunProbe` is its own entry
+  point), and only `DockerComposeUp`, `DockerComposeDown` or
+  `DockerComposePs` may name it — any other name, `DockerComposeLogs`
+  included, is `invalidArgument` before anything starts. It validates
+  inside this
   package, before starting anything: `project` against
   `^[a-z0-9][a-z0-9_-]*$` capped at 64 bytes (the leading-dash and
   separator shapes a flag injection or a path would need are refused by
@@ -191,10 +207,11 @@ them:
   executable, environment value or further argument reaches the child:
   the project is the only substitution, validated here. `Run`'s own
   contract is unchanged; `internal/deploy` is on `processImporters`
-  for this entry point alone
+  for this entry point, `RunComposeStreaming` and `RunComposeFollowing`
 - `RunComposeStreaming(ctx, name, project, dir, sink)` (compose.go +
-  stream.go, #32 slice 2) is `RunCompose` with a line sink: the same
-  three entries, the same `composeArgs` validation (a nil sink is
+  stream.go, #32 slice 2) is `RunCompose` with a line sink: up and
+  down only (ps is `invalidArgument` here, captured through
+  `RunCompose` and never streamed), the same `composeArgs` validation (a nil sink is
   `invalidArgument` before anything starts), and the same shared
   `execute` core — still the one `exec.CommandContext` in the package,
   so no boundary allowlist gained an entry. What streaming adds is
@@ -213,8 +230,19 @@ them:
   blocking — a blocked sink is pipe backpressure on the child.
   `RunCompose` passing a nil sink takes the pre-existing path
   untouched, and `Run` byte for byte is unchanged
-- `RunProbe(ctx, name, slots, stdin)` (probe.go, #25) is the other
-  entry point besides `Run`: only the four probe entries may name it, any
+- `RunComposeFollowing(ctx, project, dir, sink)` (compose.go, #34) is
+  the `DockerComposeLogs` entry's only entry point: the same project and
+  directory validation and shared `execute` core, a nil sink is
+  `invalidArgument` before anything starts, stdout is delivered linewise
+  and discarded (follow mode, no cap kill), stderr is retained as
+  usual, and the run ends on process exit, the 24-hour timeout or the
+  context (deploy cancels it). Compose merges the containers' stdout and
+  stderr onto its own stdout, so delivered lines are `StreamStdout`;
+  the fake-docker tests also exercise stderr delivery for the error path.
+  The sink contract is `LineSink`'s: concurrent across streams, never
+  blocking
+- `RunProbe(ctx, name, slots, stdin)` (probe.go, #25) is its own
+  entry point besides `Run` and the three compose ones: only the four probe entries may name it, any
   other name is `invalidArgument` before anything starts. It validates every
   slot the entry holds (and refuses a slot an entry does not hold, or an
   unfilled one) inside this package, substitutes the template's whole
@@ -222,7 +250,7 @@ them:
   group kill and kinds, and writes `stdin` (the probe script) then closes it.
   `internal/probe` is on `processImporters` for this entry point alone; it
   accepts `RunProbe`'s four entries (and `process.KindOf`), never `Run`,
-  `RunCompose` or `ForTest`
+  `RunCompose`, `RunComposeStreaming`, `RunComposeFollowing` or `ForTest`
 - `Run` takes nothing else from its caller. Input reaches the child only as
   `stdin`, written and then closed; a child that exits 0 without reading it
   succeeds

@@ -126,3 +126,50 @@ func TestRedactStripsTrailingCredentialPrefixes(t *testing.T) {
 		t.Errorf("Redact stripped a mid-text prefix that no cut left there: %q", got)
 	}
 }
+
+// Redactor resolves the plan's credential set once: the function it
+// answers keeps redacting the values that were resolved when it was built,
+// even after the store no longer holds the connection, and it agrees with
+// Redact on the same text while the store still does. A follower holds one
+// redactor for its whole life (#34).
+func TestRedactorResolvesTheCredentialSetOnce(t *testing.T) {
+	t.Parallel()
+	p := newProject(t)
+	p.create(t, saslSSL(t, "src-conn", knownPassword))
+	p.create(t, plaintext("dst-conn", "broker-2:9092"))
+	plan := Plan{
+		Source:      Block{ID: "in", Connection: "src-conn"},
+		Destination: Block{ID: "out", Connection: "dst-conn"},
+	}
+	if _, err := p.apply(t, plan); err != nil {
+		t.Fatal(err)
+	}
+	material := testPEMs(t)
+	pemBody := strings.Split(material.certificate, "\n")[1]
+	text := strings.Join([]string{
+		"password=" + knownPassword,
+		"pem-line=" + pemBody,
+		"plain=kept",
+	}, "\n")
+	redactor := p.mapping.Redactor(plan)
+	expected := p.mapping.Redact(plan, text)
+	// Drop the store's record: a fresh Redact resolves nothing now, but the
+	// redactor already built still holds the resolved values.
+	p.mapping.store = &oneConnection{}
+	if got := redactor(text); got != expected {
+		t.Errorf("Redactor differs from Redact on the same text:\ngot  %q\nwant %q", got, expected)
+	}
+	if got := redactor(text); strings.Contains(got, knownPassword) || strings.Contains(got, pemBody) {
+		t.Errorf("the redactor built before the store changed left a credential: %q", got)
+	}
+	if !strings.Contains(redactor(text), "plain=kept") {
+		t.Errorf("the redactor dropped ordinary text: %q", redactor(text))
+	}
+	if got := p.mapping.Redact(plan, knownPassword); got != knownPassword {
+		t.Errorf("a fresh Redact after the store changed still redacted: %q", got)
+	}
+	// A trailing prefix is still stripped by the frozen redactor.
+	if got := redactor("padding\n" + knownPassword[:10]); got != "padding\n" {
+		t.Errorf("the frozen redactor left a trailing credential prefix: %q", got)
+	}
+}

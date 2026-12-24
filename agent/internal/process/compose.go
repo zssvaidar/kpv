@@ -31,7 +31,8 @@ const projectSlot = "{project}"
 const maxProjectLength = 64
 
 // RunCompose runs name — DockerComposeUp, DockerComposeDown or
-// DockerComposePs and no other table entry — as
+// DockerComposePs and no other table entry (DockerComposeLogs included:
+// it belongs to RunComposeFollowing) — as
 //
 //	docker compose -f generated/compose.yaml -p <project> up -d --build
 //	docker compose -f generated/compose.yaml -p <project> down
@@ -45,6 +46,9 @@ const maxProjectLength = 64
 // was captured (stdout is empty when the cap killed the run), and the
 // error is the same *Error Run answers.
 func RunCompose(ctx context.Context, name Name, project, dir string) (Output, error) {
+	if name != DockerComposeUp && name != DockerComposeDown && name != DockerComposePs {
+		return Output{}, &Error{Kind: KindInvalidArgument}
+	}
 	args, err := composeArgs(name, project, dir)
 	if err != nil {
 		return Output{}, err
@@ -53,14 +57,18 @@ func RunCompose(ctx context.Context, name Name, project, dir string) (Output, er
 	return execute(ctx, program, args, dir, nil, nil)
 }
 
-// composeArgs is the validation both entry points share: only the compose
-// entries, a project matching the pattern and a directory that is
-// absolute, present and a directory, all refused as KindInvalidArgument
-// before anything starts, and the template's one slot substituted. It
-// answers the argument list only; the caller re-looks-up its entry, found
-// whenever this answers nil error, so no Program is built here.
+// composeArgs is the validation the compose entry points share: only the
+// four compose entries, a project matching the pattern and a directory that
+// is absolute, present and a directory, all refused as KindInvalidArgument
+// before anything starts, and the template's one slot substituted. Each
+// public entry point refuses the names it does not serve before calling
+// this, so up, down and ps never run through RunComposeFollowing, ps never
+// runs through RunComposeStreaming, and logs never runs through RunCompose
+// or RunComposeStreaming. It answers the argument list only; the caller
+// re-looks-up its entry, found whenever this answers nil error, so no
+// Program is built here.
 func composeArgs(name Name, project, dir string) ([]string, error) {
-	if name != DockerComposeUp && name != DockerComposeDown && name != DockerComposePs {
+	if name != DockerComposeUp && name != DockerComposeDown && name != DockerComposePs && name != DockerComposeLogs {
 		return nil, &Error{Kind: KindInvalidArgument}
 	}
 	program, found := Lookup(name)
@@ -78,9 +86,9 @@ func composeArgs(name Name, project, dir string) ([]string, error) {
 }
 
 // RunComposeStreaming is RunCompose with its output delivered linewise to
-// sink as the child writes it (#32, slice 2): the same compose entries,
-// the same project and directory validation inside this package, the same
-// timeout, stdout cap (counted here, before any redaction the caller
+// sink as the child writes it (#32, slice 2): the up and down entries
+// only (ps is captured, never streamed), the same project and directory
+// validation inside this package, the same timeout, stdout cap (counted here, before any redaction the caller
 // does), retained stderr in the returned Output, group kill and error
 // kinds — only the delivery differs. Lines arrive without their newline,
 // a partial final line is flushed at the end of the run, and a line longer
@@ -90,6 +98,9 @@ func composeArgs(name Name, project, dir string) ([]string, error) {
 // contract). A nil sink is KindInvalidArgument before anything starts:
 // streaming with nowhere to stream to is a caller mistake, not a run.
 func RunComposeStreaming(ctx context.Context, name Name, project, dir string, sink LineSink) (Output, error) {
+	if name != DockerComposeUp && name != DockerComposeDown {
+		return Output{}, &Error{Kind: KindInvalidArgument}
+	}
 	if sink == nil {
 		return Output{}, &Error{Kind: KindInvalidArgument}
 	}
@@ -98,6 +109,29 @@ func RunComposeStreaming(ctx context.Context, name Name, project, dir string, si
 		return Output{}, err
 	}
 	program, _ := Lookup(name)
+	return execute(ctx, program, args, dir, nil, sink)
+}
+
+// RunComposeFollowing runs DockerComposeLogs — following the project's
+// container logs — and delivers its output linewise to sink (#34). It is
+// the logs entry's only entry point: the project and directory get the same
+// validation as RunCompose, nothing else can be named, and sink must not be
+// nil. The run is a follow-mode run over the shared execute core: stdout is
+// delivered to sink and discarded rather than retained or capped (no
+// outputTooLarge kill), stderr is kept as usual, and the run ends on exit,
+// its 24-hour timeout or the context. Compose merges the containers'
+// stdout and stderr onto its own stdout, so every delivered line is
+// StreamStdout (probe in deploy/CLAUDE.md); lines arrive without newline and
+// a partial final line is flushed at the end, as with RunComposeStreaming.
+func RunComposeFollowing(ctx context.Context, project, dir string, sink LineSink) (Output, error) {
+	if sink == nil {
+		return Output{}, &Error{Kind: KindInvalidArgument}
+	}
+	args, err := composeArgs(DockerComposeLogs, project, dir)
+	if err != nil {
+		return Output{}, err
+	}
+	program, _ := Lookup(DockerComposeLogs)
 	return execute(ctx, program, args, dir, nil, sink)
 }
 

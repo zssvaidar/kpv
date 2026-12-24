@@ -13,8 +13,11 @@ in-memory state. Since #35 slice 1 this package also derives each
 pipeline's runtime status (running, stopped, failed, unknown, …) from
 compose ps and this service's operation records, pushes changes over
 the channel `status` kind and carries the derived fields on the status
-query. Stop/recreate as a user operation is #33; this package's
-internal cleanup down is not it.
+query. Container log streaming (#34, slice 1) adds one follower per
+pipeline location, owned here, feeding a bounded redacted in-memory
+ring and channel log events; its snapshot route is below.
+Stop/recreate as a user operation is #33; this package's internal
+cleanup down is not it.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
@@ -243,9 +246,11 @@ short-lived `docker compose ps` child per watched location, so the
 spawn cost is one bounded Docker CLI process per watched pipeline
 every 2 seconds (10 s timeout, 8 MiB stdout cap; a generic ps failure
 may additionally run `prereq.Check`'s probes). `httpapi.New` calls
-`Start` for the server's lifetime and `Shutdown`/`Close` call `Close`,
-which cancels an in-flight tick and waits for the loop to end; `Start`
-is idempotent. The status query also derives on demand. Derivation
+`Start` for the server's lifetime and `Shutdown`/`Close` call the
+store's one `Close` (the lifecycle bullet under "Container log
+streaming" below): the store is marked closed first, the in-flight
+tick is cancelled and waited for, and no tick starts afterwards;
+`Start` is idempotent. The status query also derives on demand. Derivation
 writes nothing, runs no compose mutation (ps is read-only), and logs
 kinds only; a tick over a location whose root can no longer be opened
 is `unknown` without a reason. A derived status is handed to
@@ -261,16 +266,111 @@ then queries the status route, which now carries the same derived
 fields (`state`, `reason?`, `exitCode?`, `derivedAt`) through
 `deployStatusOf`.
 
+## Container log streaming (#34, slice 1)
+
+One follower per pipeline location, owned by this service
+(`logs.go`), independent of the deploy single flight and running even
+with no viewers:
+
+- **Lifecycle.** A successful up starts a follower (`startFollower`)
+  with a new generation id (`log-` plus 16 lowercase hex from
+  `crypto/rand`) and a fresh ring. The next `Deploy` stops the previous
+  follower as `replaced` just before its own up; if that up fails no
+  new follower starts and the old ring stays queryable with `ended:
+replaced`. A deploy blocked earlier (by validation, an environment
+  refusal or a generation failure) never reaches that stop, so the
+  running follower keeps its generation and keeps following.
+  Cleanup-down stops the follower as `stopped` before down
+  (`stopFollower`, the one-method seam #33's Down/Recreate will call).
+  The follower's own process exit is `stopped` on exit 0 and `failed`
+  on an error (non-zero exit, signal, timeout); each follower ends
+  once, publishing one `ended` event and retaining its ring. One
+  follower per location; a live record is never replaced by a second.
+  `Store.Close()` is the one close for everything the store runs in
+  the background, the runtime status tick and every follower: it
+  marks the store closed first, so no tick and no follower starts
+  afterwards (`startFollower` checks under the same lock that adds a
+  follower), requests reason `stopped` before cancelling anything,
+  cancels the tick and every follower, waits for the tick to return
+  and for the followers within **5 s** in total, and is safe before
+  `Start` and more than once. `httpapi.Server.Close` and `Shutdown`
+  call it before closing the channel, so an `ended` event still has a
+  hub.
+- **Ring.** At most **1,000 lines** and **1 MiB of redacted line text**,
+  whichever binds first; the oldest line is evicted from the front and
+  `droppedBefore` counts evictions. Each line gets `seq` from 1 in
+  arrival order under the ring's mutex; lines are retained contiguously
+  oldest-first (`firstSeq` is the first retained line's seq, `lastSeq`
+  the last assigned seq, 0 before any line). Each line is capped at
+  **4,096 bytes** after redaction on a rune boundary with
+  `…[truncated]` appended. A snapshot copies its slice, isolated from
+  later appends or evictions. Nothing is written to disk.
+- **Redaction at source.** The sink redacts each line before truncation,
+  ring append or publishing with a frozen redactor closure
+  `connectionenv.Redactor(plan)` resolved once at follower start from
+  the pipeline's source and destination connection credential values,
+  replacing them with `[redacted]`. The claim is limited to those
+  resolved credential values — a value the user sets in their own code
+  is not redacted. The agent's own log carries kinds, counts and ended
+  reasons only, never a line and never a credential value.
+- **Channel log events.** Published through the separate one-method
+  `LogPublisher` seam (`PublishLog`), which `httpapi`'s
+  `deployPublisher` implements alongside `Publisher`: `{event:
+"lines", generation, lines: [{seq, stream, text}]}` and `{event:
+"ended", generation, seq, reason}`, routed by the envelope's
+  `pipelineId`. `lines` has no top-level seq; `ended`'s seq is the
+  generation's last seq; neither carries a token. Pending lines flush
+  every **100 ms** or at **50 lines**, and at most **200 lines** are
+  published per 100 ms window; lines past that cap stay in the ring but
+  are not published, so a reader sees an explicit seq gap (the snapshot
+  has them). The sink never blocks; `Publish` is the hub's non-blocking
+  call.
+- **Snapshot and reconcile.** `GET /api/pipelines/logs?root=&directory=`
+  answers `DeployLogs` (`{generation?, following, ended?, lastSeq,
+firstSeq?, droppedBefore, lines}`). Before any follower has run it
+  answers `{following: false, lastSeq: 0, droppedBefore: 0, lines:
+[]}` with no generation. A viewer subscribes first and then reads
+  the snapshot, deduplicating by `(generation, seq)`. `following` is
+  false after cleanup-down and `ended` keeps the reason.
+
+Probe verdicts (Docker 29.1.3 client/server, Docker Compose v5.5.0):
+
+- `--tail=0` is accepted and starts at the current end of each
+  container's logs: everything the container wrote before the follower
+  attached is **lost** to the new generation. It is a live tail, not a
+  history or replay API.
+- Compose merges the containers' stdout and stderr onto its own stdout
+  (its stderr file descriptor is empty), so every delivered line in
+  practice has stream `out`; the process's `err` label stays for
+  stderr delivery (represented by the fake-docker failure test) and no
+  UI may claim stdio separation.
+- The follower exits 0 when its service stops; it stays alive across
+  `docker restart` and captures the restarted container's new lines;
+  with no project it exits 0 with empty output. Compose can also emit
+  its own control lines (such as an exit notice for a stopped
+  container) as ordinary out lines.
+
+Honest limits: lines emitted before the follower attaches are lost by
+`--tail=0`; container stdout and stderr cannot be told apart; the ring
+and snapshot are memory-only (no persistence across agent restart),
+and runtime state is the Runtime status section's, not derived from
+log lines; build logs are not streamed here and no
+structured stage events exist; the web viewer is slice 2.
+
 ## The process extension it stands on
 
-`internal/process` gained the compose table entries and one entry
-point for #32 (`process/CLAUDE.md`, "RunCompose" there is the full
-rule): `DockerComposeUp` / `DockerComposeDown`, and #35's
-`DockerComposePs`, executable `docker`, `dockerEnv` passthrough,
-timeouts **10 minutes** (up: pulls and builds legitimately take
-minutes), **2 minutes** (down) and **10 seconds** (ps), stdout cap
-**8 MiB** each. The argument lists are templates with the one
-`{project}` slot; `process` validates the project against
+`internal/process` gained four compose table entries and three entry
+points for this package (`process/CLAUDE.md`, "RunCompose" there is
+the full rule): `DockerComposeUp` / `DockerComposeDown` (#32), #35's
+`DockerComposePs` and #34's `DockerComposeLogs`, executable `docker`,
+`dockerEnv` passthrough, timeouts **10 minutes** (up: pulls and builds
+legitimately take minutes), **2 minutes** (down), **10 seconds** (ps)
+and **24 hours** (logs, a lifetime safety bound; deploy's cancel is
+the normal end), stdout cap **8 MiB** each (logs runs in follow mode,
+so its stdout is delivered and discarded, never capped). `RunCompose`
+takes up, down and ps, `RunComposeStreaming` up and down only, and
+`RunComposeFollowing` logs only. The argument lists are templates
+with the one `{project}` slot; `process` validates the project against
 `^[a-z0-9][a-z0-9_-]*$` (64-byte cap) and the working directory
 (absolute, exists, is a directory) inside `process` before anything
 starts, substitutes, sets the child's directory, and otherwise behaves
@@ -335,17 +435,22 @@ second concurrent deploy `busy` at 409), and a ran deploy answers
 `DeployReport` at 200. Beside it, slice 2's `GET
 /api/pipelines/deploy?root=&directory=` answers `DeployStatus`, and
 `POST /api/pipelines/deploy/cancel` (the same strict body) cancels the
-running deploy and answers its status as it stood. The schema is
-`schema/deploy.schema.json`; error kinds, pairings (six steps in order,
-output only on up/cleanup, findings always present and empty when clean,
-`blockId` absent exactly on a pipeline-level finding, `syntaxUnchecked`
-only as a warning and the other five kinds only as errors, the
-validation step failed exactly when an error-level finding is reported,
-problem exactly when a step failed with `validationFailed` only on the
-failed validation step, each other problem field with exactly its kind;
-a status's step exactly while running, no report while running, and
-#35's derived state/reason/exitCode/derivedAt pairings) are held by the
-shared fixtures in both toolchains. The status route carries the derived
+running deploy and answers its status as it stood. #34 slice 1 adds
+`GET /api/pipelines/logs?root=&directory=` answering `DeployLogs` from
+the follower's ring, with the same location `DeployError` kinds as the
+status query and a nil service answering the uniform rejection. The
+schema is `schema/deploy.schema.json`; error kinds, pairings (six steps
+in order, output only on up/cleanup, findings always present and empty
+when clean, `blockId` absent exactly on a pipeline-level finding,
+`syntaxUnchecked` only as a warning and the other five kinds only as
+errors, the validation step failed exactly when an error-level finding
+is reported, problem exactly when a step failed with `validationFailed`
+only on the failed validation step, each other problem field with
+exactly its kind; a status's step exactly while running, no report
+while running, and #35's derived state/reason/exitCode/derivedAt
+pairings; a logs snapshot's generation/following/ended, firstSeq/lines,
+contiguous seqs, lastSeq and droppedBefore) are held by the shared
+fixtures in both toolchains. The status route carries the derived
 runtime fields on every answer; changed runtime status is pushed as a
 channel `status` message by `httpapi`'s publisher adapter.
 
@@ -376,7 +481,7 @@ Feature first, through the real surfaces:
   validation at `process`'s own surface (a planted `../x`,
   leading-dash, uppercase and over-length project and a missing/file
   directory are refused before the fake docker records anything, and
-  `Run` refuses the three template entries outright);
+  `Run` refuses the four compose template entries outright);
   `internal/connectionenv/redact_test.go` holds every redacted form
   against the `.env` the mapping itself wrote, trailing prefixes
   included.
@@ -430,11 +535,36 @@ Feature first, through the real surfaces:
   unsupported off unix; timeout is driven with a canceled derivation
   context rather than waiting 10 s. The real-Docker missing-compose
   path is exercised by the gated test below
+- `logs_test.go` (#34, slice 1) — ring bounds and eviction, snapshot
+  isolation, generation format, redaction/truncation/order and no
+  credential or line in the agent log, follower lifecycle (start after
+  up, replaced on the next deploy even when its up fails, fresh
+  generation and ring on successful re-deploy, cleanup stopped, Close
+  stopped and idempotent), ended stopped/failed, stderr as `err`,
+  failed first up starting no follower, coalescing batch/cap and seq
+  gaps, and the exact follower argv. The one `Close` is held by
+  `TestCloseStopsTheStatusTickAndTheFollowerTogether` (tick and
+  follower end together, one ended event, no status after Close),
+  `TestNoFollowerStartsAfterClose` (a deploy after Close still runs
+  its up but starts no follower), and
+  `TestADeployBlockedByValidationLeavesTheFollowerRunning` (same
+  generation, still following, no ended event).
+  `internal/httpapi/logs_test.go`
+  holds the snapshot route, its empty and failure answers, server
+  shutdown stopping the follower, and the channel `log` payloads over
+  a real client; `internal/process/compose_test.go` and
+  `stream_test.go` hold the follower entry and follow mode; shared
+  schema fixtures add the `logs` shape and its pairing violations.
+  `docker_test.go` also has a real-follower case (below).
 - `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it
   unset): real build+up of a fixture service (no Kafka), a deliberate
   build failure (`RUN echo planted-build-boom && exit 1`) reporting
   the marker in its retained output with no container or network
-  left, double-deploy asserting exactly one running container, a
+  left, double-deploy asserting exactly one running container,
+  `TestDeployDockerLogFollowerCapturesRestartsAndEndsOnDown` (real
+  compose logs capture the container's post-attach lines as `out`,
+  survive `docker restart`, and end `stopped` with the ring retained on
+  compose down), a
   cancel mid-build (`RUN sleep 45`, canceled at 3 s) leaving no
   container or network, cleanup down included, and the runtime-status
   transition running→down→stopped (neverDeployed before deploy, running
@@ -489,9 +619,12 @@ Harness limits, named: the docker tests need a daemon and registry
 pulls (alpine, python slim, the kafka image) — network and disk; the
 missing-docker cases need PATH control (the un-gated feature tests
 hold those); the cancel timing uses a fixture build that sleeps; the
-broker e2e needs both variables and, on a fresh machine, several
+real log follower case needs Docker and `alpine:3.22`; the broker e2e
+needs both variables and, on a fresh machine, several
 minutes of pulls and a pip install. CI wiring of docker tests is
-#93's, not re-added here.
+#93's, not re-added here. `--tail=0`'s lost boot lines are a probe
+verdict and are deliberately not a timing-sensitive assertion in the
+real-docker test.
 
 **Deferred:** the TLS-connection deploy e2e. No TLS-enabled broker
 fixture exists in #89's harness today; it stays with #68 slice 2 /

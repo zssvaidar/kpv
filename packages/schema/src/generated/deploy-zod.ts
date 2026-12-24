@@ -287,6 +287,87 @@ export const deployErrorSchema = z
     "The answer to a deploy request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root and directory the request named. reason is present exactly when error is rootUnavailable; sentences (each unavailable prerequisite's own fixed sentence, Docker before Compose) exactly when error is prerequisites. Requests that ran — including an environment refusal, a generation conflict, a generator failure and a failed build — are answered with a DeployReport at 200 instead, never with this shape.",
   );
 
+export const logStreamSchema = z
+  .enum(['out', 'err'])
+  .describe(
+    "Which output stream a log line came from: out for stdout, err for stderr. Compose merges the containers' stdout and stderr onto its own stdout (probed; see internal/deploy/CLAUDE.md), so a deployed follower in practice delivers out lines; both labels stay for the process's two streams.",
+  );
+
+export const logLineSchema = z
+  .object({
+    seq: z
+      .number()
+      .int()
+      .gte(1)
+      .describe(
+        "The line's sequence number within its generation, assigned in arrival order from 1 under the ring's lock. A gap in published lines is a line that stayed in the ring but was not published; the snapshot's retained lines are contiguous.",
+      ),
+    stream: logStreamSchema,
+    text: z
+      .string()
+      .describe(
+        "The line's redacted text, without its trailing newline, at most 4096 bytes before the truncation marker.",
+      ),
+  })
+  .strict()
+  .describe(
+    "One retained container log line of a follower generation. text is redacted at source — every resolved credential value of the pipeline's source and destination connections replaced with [redacted] — and capped at 4096 bytes on a rune boundary after redaction, with …[truncated] appended when cut. No credential value and no line is written to disk or to the agent's own log.",
+  );
+
+export const logEndedReasonSchema = z
+  .enum(['stopped', 'replaced', 'failed'])
+  .describe(
+    'Why a follower generation ended: stopped when its process exited cleanly, a cleanup-down or agent shutdown stopped it; replaced when the next deploy stopped it before its own up; failed when its process exited with an error (a non-zero exit, signal, timeout or start failure).',
+  );
+
+export const deployLogsSchema = z
+  .object({
+    generation: z
+      .string()
+      .regex(new RegExp('^log-[0-9a-f]{16}$'))
+      .describe(
+        "The current or last generation's id: log- plus 16 lowercase hex characters from crypto/rand, minted anew for each successful up. Absent before any follower has run for the location.",
+      )
+      .optional(),
+    following: z
+      .boolean()
+      .describe(
+        "Whether the current generation's follower is live right now. False before any follower and after one ended, including while a re-deploy's up has stopped the old one and not yet succeeded.",
+      ),
+    ended: logEndedReasonSchema.optional(),
+    lastSeq: z
+      .number()
+      .int()
+      .gte(0)
+      .describe(
+        "The highest seq assigned in the generation, 0 when no line has been written or before any follower. Matches the last retained line's seq when lines is non-empty.",
+      ),
+    firstSeq: z
+      .number()
+      .int()
+      .gte(1)
+      .describe(
+        "The seq of the first retained line, present exactly when lines is non-empty. Lines before it were evicted by the ring's bounds and counted by droppedBefore.",
+      )
+      .optional(),
+    droppedBefore: z
+      .number()
+      .int()
+      .gte(0)
+      .describe(
+        'How many lines were evicted from the front of the ring under its line and byte caps; 0 when none and before any follower.',
+      ),
+    lines: z
+      .array(logLineSchema)
+      .describe(
+        'The retained lines, oldest first. Always present, empty before any follower or when nothing has been written.',
+      ),
+  })
+  .strict()
+  .describe(
+    "A pipeline's container log state, answered by GET /api/pipelines/logs?root=&directory= (#34, slice 1). A successful deploy starts one follower for the pipeline location; the next deploy stops it as replaced before its own up; cleanup-down and agent shutdown stop it as stopped; its own process exit is stopped on exit 0 and failed otherwise. The ring holds at most 1000 lines and 1 MiB of redacted line text, whichever binds first; nothing is persisted. Before any follower has run, generation, firstSeq and ended are absent, following is false, lastSeq and droppedBefore are 0 and lines is empty. generation is present whenever a follower has run for the location (current or last); following is true exactly while that generation's follower is live; ended is present exactly when generation is present and following is false. firstSeq is present exactly when lines is non-empty and equals the first retained line's seq; lastSeq equals the last retained line's seq when lines is non-empty, and is 0 when lines is empty.",
+  );
+
 export const deployRequestSchema = z
   .object({
     root: z.string().min(1).describe('The root the pipeline is in, as listed.'),
@@ -300,5 +381,5 @@ export const deployRequestSchema = z
   })
   .strict()
   .describe(
-    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the pre-deploy validation (#36), the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the pre-deploy validation (#36), the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. A logs snapshot query (#34, slice 1) is GET /api/pipelines/logs (root and directory as the open route takes them), answering DeployLogs for the pipeline's current or last container log follower; its location failures are DeployError kinds from the same subset the status query uses (invalid, notAuthorized, rootUnavailable, notFound, unreadable, io). This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
   );

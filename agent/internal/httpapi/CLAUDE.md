@@ -11,7 +11,8 @@ Adding a route
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
   `/api/pipelines/source`, `/api/pipelines/files`,
-  `/api/pipelines/generated`, `/api/pipelines/deploy`, `/api/imports`,
+  `/api/pipelines/generated`, `/api/pipelines/deploy`,
+  `/api/pipelines/logs`, `/api/imports`,
   `/api/connections` and `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
@@ -211,19 +212,33 @@ The deploy endpoints (`deploy.go`, #32)
   included) with an empty list rendered as `[]` and never `null`, and
   `deployStatusOf` maps the derived runtime status with `unknown`
   as the empty-value fallback
-- deploy progress and runtime-status changes publish on the channel
-  hub this server serves: `New`, which builds the hub, calls
-  `Deploy.SetPublisher` with an adapter over it (`deployPublisher` in
-  `deploy.go`), so the one hub instance delivers subscriptions and
-  publishes deploy events and `status` messages. The adapter spells a
-  deploy payload `{event, deployId, seq, step?, status?, stream?,
-lines?, report?}` and converts the report once; a changed runtime
-  status becomes one `status` message with payload `{state, reason?,
-exitCode?, derivedAt}` (RFC3339), published by the service only on
-  change. `New` also starts the service's derivation tick
-  (`Deploy.Start`) when `Deploy` is wired, and `Shutdown` and `Close`
-  stop and wait for it (`Deploy.Close`) before closing the hub. A nil
-  `Deploy` wires nothing, as it serves no deploy route
+- #34 slice 1 adds `GET /api/pipelines/logs?root=&directory=`
+  (`logs.go`, the open route's query reader) answering `DeployLogs` —
+  the pipeline's current or last container log follower's bounded ring
+  from the deploy service's memory; before any follower it answers
+  `{following: false, lastSeq: 0, droppedBefore: 0, lines: []}`, and
+  its location failures are the same `DeployError` kinds and sentences
+  as the status query. `logs_test.go` holds the route, the empty and
+  failure answers, shutdown stopping the follower, and the channel
+  payloads over a real client
+- deploy progress, runtime-status changes and container log events
+  publish on the channel hub this server serves: `New`, which builds
+  the hub, calls `Deploy.SetPublisher` with an adapter over it
+  (`deployPublisher` in `deploy.go`), so the one hub instance delivers
+  subscriptions and publishes deploy events, `status` messages and
+  `log` messages. The adapter spells a deploy payload `{event,
+deployId, seq, step?, status?, stream?, lines?, report?}` and
+  converts the report once; a changed runtime status becomes one
+  `status` message with payload `{state, reason?, exitCode?,
+derivedAt}` (RFC3339), published by the service only on change; and
+  it also implements deploy's separate `LogPublisher` (`PublishLog` in
+  `logs.go`), publishing channel `log` payloads `{event: "lines",
+generation, lines}` or `{event: "ended", generation, seq, reason}`
+  with no top-level seq on lines and never a token. `New` also starts
+  the service's derivation tick (`Deploy.Start`) when `Deploy` is
+  wired, and `Shutdown` and `Close` call `Deploy.Close`, which stops
+  the tick and the log followers and waits for them, before closing
+  the hub. A nil `Deploy` wires nothing, as it serves no deploy route
 - a build takes minutes, so the handler extends the connection's write
   deadline for this route alone (`deployWriteTimeout`, 15 minutes: the
   process up bound plus its cleanup bound plus margin); the server's
@@ -370,5 +385,8 @@ The server and the token
   `fmt`, `slog` and `encoding/json`, and the plaintext lives in a closure, not a
   field, because `fmt` prints an unexported field without calling its methods.
   Do not add a field that holds it (`token.go`, `token_test.go`)
-- `Shutdown` and `Close` close the channel first, because `net/http` neither
-  closes nor waits for a hijacked connection
+- `Shutdown` and `Close` stop the deploy service's status tick and log
+  followers first (`s.deploy.Close()`, when `Options.Deploy` is wired:
+  the tick waited for, the followers cancelled with a bounded wait,
+  `ended` reason stopped, ring retained), then close the channel,
+  because `net/http` neither closes nor waits for a hijacked connection

@@ -85,6 +85,9 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(deployPattern, g.deployRoute())
 	mux.Handle(deployStatusPattern, g.deployStatusRoute())
 	mux.Handle(deployCancelPattern, g.deployCancelRoute())
+	// The container log snapshot (#34, slice 1), beside them; see logsPattern
+	// in logs.go.
+	mux.Handle(logsPattern, g.deployLogsRoute())
 	// The replay endpoint (#29), for the same reason again; see
 	// replayPattern in replay.go.
 	mux.Handle(replayPattern, g.replayRoute())

@@ -236,3 +236,72 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 		t.Fatalf("after restart runtime is %+v, want stopped without exitCode", status.Runtime)
 	}
 }
+
+// The #34 log follower against real Compose: --tail=0 starts empty,
+// lines the container writes after the follower attaches arrive redacted
+// and labelled out (compose merges stdout and stderr onto its own
+// stdout), the follower survives docker restart and captures the new
+// container's lines, and compose down ends it cleanly as stopped while
+// the ring stays queryable.
+func TestDeployDockerLogFollowerCapturesRestartsAndEndsOnDown(t *testing.T) {
+	requireDocker(t)
+	tree := newDeployTree(t, "FROM alpine:3.22\nCMD [\"sh\",\"-c\",\"sleep 2; echo planted-real-log-out; echo planted-real-log-err >&2; sleep 3600\"]\n")
+	cleanupProject(t, tree)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("deploy problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
+	countText := func(lines []LogLine, text string) int {
+		n := 0
+		for _, line := range lines {
+			if line.Text == text {
+				n++
+			}
+		}
+		return n
+	}
+	snap := waitLogs(t, tree, tree.location(), "the real container's two lines", func(s *LogsSnapshot) bool {
+		return s.Following && countText(s.Lines, "planted-real-log-out") == 1 && countText(s.Lines, "planted-real-log-err") == 1
+	})
+	// Compose merges the container's stdout and stderr onto its own
+	// stdout, so every delivered line is out, even the stderr echo.
+	for _, line := range snap.Lines {
+		if line.Stream != logStreamOut {
+			t.Errorf("real compose log line %+v has stream %q, want out", line, line.Stream)
+		}
+	}
+	generation := snap.Generation
+	if generation == "" {
+		t.Fatal("the real follower has no generation")
+	}
+
+	// A docker restart keeps the logs follower alive; the restarted
+	// container prints its lines again after its 2 s lead-in.
+	ids := composePs(t, tree)
+	if len(ids) != 1 {
+		t.Fatalf("the project has %d containers, want 1", len(ids))
+	}
+	runDocker(t, tree.pipe, "restart", ids[0])
+	restarted := waitLogs(t, tree, tree.location(), "the restarted container's lines", func(s *LogsSnapshot) bool {
+		return s.Following && countText(s.Lines, "planted-real-log-out") >= 2 && countText(s.Lines, "planted-real-log-err") >= 2
+	})
+	if restarted.Generation != generation {
+		t.Errorf("generation changed across docker restart: %s -> %s", generation, restarted.Generation)
+	}
+
+	// Compose down stops the containers; the follower process exits cleanly
+	// and the service retains the generation and ring with ended stopped.
+	runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down")
+	ended := waitLogs(t, tree, tree.location(), "the follower to end stopped on down", func(s *LogsSnapshot) bool {
+		return !s.Following && s.Ended == logReasonStopped
+	})
+	if ended.Generation != generation || countText(ended.Lines, "planted-real-log-out") < 2 {
+		t.Errorf("after down the snapshot is %+v, want generation %s and its retained ring", ended, generation)
+	}
+}

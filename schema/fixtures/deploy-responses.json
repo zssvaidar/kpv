@@ -753,6 +753,191 @@
       }
     ]
   },
+  "logs": {
+    "valid": [
+      {
+        "name": "no follower yet",
+        "why": "before any follower has run for the location: no generation, not following, no seqs, dropped count 0 and an empty lines array",
+        "body": {
+          "following": false,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "a following generation with lines",
+        "why": "a live follower's generation with redacted out and err lines, contiguous seqs from 1",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "lastSeq": 2,
+          "firstSeq": 1,
+          "droppedBefore": 0,
+          "lines": [
+            { "seq": 1, "stream": "out", "text": "consumer started" },
+            { "seq": 2, "stream": "err", "text": "…[truncated]" }
+          ]
+        }
+      },
+      {
+        "name": "a following generation with no lines yet",
+        "why": "a follower starts with an empty ring and a generation; ended is absent while following",
+        "body": {
+          "generation": "log-00000000000000aa",
+          "following": true,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "a replaced generation with an evicted front",
+        "why": "a stopped follower keeps its ring; firstSeq names the oldest retained line and droppedBefore counts what the ring evicted, so droppedBefore is firstSeq - 1 and the retained lines are contiguous",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": false,
+          "ended": "replaced",
+          "lastSeq": 7,
+          "firstSeq": 5,
+          "droppedBefore": 4,
+          "lines": [
+            { "seq": 5, "stream": "out", "text": "line five" },
+            { "seq": 6, "stream": "out", "text": "line six" },
+            { "seq": 7, "stream": "out", "text": "line seven" }
+          ]
+        }
+      },
+      {
+        "name": "a stopped generation with one line",
+        "why": "clean exit or shutdown records stopped and retains the ring for the snapshot",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": false,
+          "ended": "stopped",
+          "lastSeq": 1,
+          "firstSeq": 1,
+          "droppedBefore": 0,
+          "lines": [{ "seq": 1, "stream": "err", "text": "the last word" }]
+        }
+      },
+      {
+        "name": "a failed generation that wrote no line",
+        "why": "a follower that failed before writing anything still has a generation, its ended reason, lastSeq 0 and an empty lines array",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": false,
+          "ended": "failed",
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no lines",
+        "why": "lines is always present, empty when nothing has been written",
+        "body": { "following": false, "lastSeq": 0, "droppedBefore": 0 }
+      },
+      {
+        "name": "an unknown ended reason",
+        "why": "ended is stopped, replaced or failed",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": false,
+          "ended": "paused",
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "an extra field",
+        "why": "a logs snapshot is closed: no token or underlying error text may ride along",
+        "body": {
+          "following": false,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": [],
+          "token": "secret"
+        }
+      },
+      {
+        "name": "a generation id that is not log- plus 16 hex",
+        "why": "generation is minted as log- plus 16 lowercase hex characters",
+        "body": {
+          "generation": "log-xyz",
+          "following": true,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "a firstSeq of 0",
+        "why": "the first retained line's seq starts at 1",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "firstSeq": 0,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "a negative lastSeq",
+        "why": "lastSeq is 0 or a positive seq",
+        "body": {
+          "following": false,
+          "lastSeq": -1,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "a line with the wrong stream label",
+        "why": "stream is out or err, as the internal ring labels them",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "lastSeq": 1,
+          "firstSeq": 1,
+          "droppedBefore": 0,
+          "lines": [
+            { "seq": 1, "stream": "stdout", "text": "consumer started" }
+          ]
+        }
+      },
+      {
+        "name": "a line with seq 0",
+        "why": "seq starts at 1 within a generation",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "lastSeq": 0,
+          "firstSeq": 0,
+          "droppedBefore": 0,
+          "lines": [{ "seq": 0, "stream": "out", "text": "consumer started" }]
+        }
+      },
+      {
+        "name": "a line with an extra field",
+        "why": "a line is exactly seq, stream and text; no timestamp or raw output rides along",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "lastSeq": 1,
+          "firstSeq": 1,
+          "droppedBefore": 0,
+          "lines": [
+            { "seq": 1, "stream": "out", "text": "consumer started", "ts": 1 }
+          ]
+        }
+      }
+    ]
+  },
   "pairingViolations": {
     "reports": [
       {
@@ -1246,6 +1431,96 @@
           "state": "stopped",
           "exitCode": 1,
           "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      }
+    ],
+    "logs": [
+      {
+        "name": "ended while following",
+        "why": "ended is absent while following; only a generation that stopped is ended",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "ended": "stopped",
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "not following with a generation and no ended",
+        "why": "ended is present exactly when generation is present and following is false",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": false,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "ended with no generation",
+        "why": "no follower has run when generation is absent, so neither following nor ended can be set",
+        "body": {
+          "following": false,
+          "ended": "stopped",
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "firstSeq with no lines",
+        "why": "firstSeq is present exactly when lines is non-empty",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "firstSeq": 1,
+          "lastSeq": 0,
+          "droppedBefore": 0,
+          "lines": []
+        }
+      },
+      {
+        "name": "lastSeq ahead of the last retained line",
+        "why": "when lines is non-empty lastSeq equals the last retained line's seq",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "firstSeq": 1,
+          "lastSeq": 3,
+          "droppedBefore": 0,
+          "lines": [
+            { "seq": 1, "stream": "out", "text": "one" },
+            { "seq": 2, "stream": "out", "text": "two" }
+          ]
+        }
+      },
+      {
+        "name": "a gap in retained lines",
+        "why": "the retained lines are contiguous, seqs ascending by one from firstSeq",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "firstSeq": 1,
+          "lastSeq": 3,
+          "droppedBefore": 0,
+          "lines": [
+            { "seq": 1, "stream": "out", "text": "one" },
+            { "seq": 3, "stream": "out", "text": "three" }
+          ]
+        }
+      },
+      {
+        "name": "droppedBefore disagreeing with firstSeq",
+        "why": "droppedBefore counts the evicted front, so it is firstSeq - 1 when lines is non-empty",
+        "body": {
+          "generation": "log-0123456789abcdef",
+          "following": true,
+          "firstSeq": 6,
+          "lastSeq": 6,
+          "droppedBefore": 4,
+          "lines": [{ "seq": 6, "stream": "out", "text": "six" }]
         }
       }
     ]

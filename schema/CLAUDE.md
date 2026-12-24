@@ -234,7 +234,12 @@ What a schema change can break without the change looking wrong
   exactly when `prerequisites`, neither with `busy`; a status's `step`
   exactly when running, no `report` while running, a `deployId` while
   running and with a finished report, and the #35 derived fields with
-  the pairings above) are held by
+  the pairings above; a logs snapshot's `generation` and `ended` absent
+  together before any follower and present/following paired after one,
+  `firstSeq` exactly when `lines` is non-empty and equal to the first
+  retained seq, retained lines contiguous, `lastSeq` the last retained
+  seq or 0 when empty, `droppedBefore` equal to `firstSeq - 1` when
+  non-empty and 0 when empty) are held by
   `deploy-fixtures.test.ts` and `httpapi/deploy_fixtures_test.go` with
   `pairingViolations`; the fixtures include `deployFinding` cases with
   every level and kind (the kinds slice 1 does not emit yet marked as
@@ -242,12 +247,20 @@ What a schema change can break without the change looking wrong
   validation report and a warning-only report that proceeds through all
   six steps (fixture-held until slice 2 emits warnings). A report never
   holds a credential value: the up output is the bounded redacted tail,
-  redacted by the service before it is returned (deploy/CLAUDE.md). The
-  channel's `deploy` kind (#32, slice 2) joins `channel.schema.json`'s
-  enum; its payload stays the open object the channel design keeps,
-  narrowed and validated in web's `deploy/channel.ts` and held by
-  `channel-messages.json` in both toolchains (the deploy report fixture
-  there carries the six steps and empty findings too)
+  redacted by the service before it is returned (deploy/CLAUDE.md).
+  `deployLogs` (#34, slice 1) is the `GET /api/pipelines/logs` answer;
+  `logLine`'s text is redacted at source and capped at 4096 bytes with
+  `…[truncated]`, lines never carry a token. The channel's `deploy`
+  kind (#32, slice 2) and `log` kind (#34, slice 1) join
+  `channel.schema.json`'s enum; their payloads stay the open object the
+  channel design keeps, narrowed and validated in web's
+  `deploy/channel.ts` and held by `channel-messages.json` in both
+  toolchains (the deploy report fixture there carries the six steps and
+  empty findings too). The `log` payload contract is described in
+  `channelPayload` (lines and ended shapes, ended reason enum values,
+  no top-level seq, no token); `logLine`/`logStream`/`logEndedReason`
+  live in `deploy.schema.json` because only that schema generates the
+  snapshot types
 - `import.schema.json` (#96, slice B) copies `pipelines.schema.json`'s
   `pipelineRootReason` as `importRootReason`; generation fails when they
   differ. Its pairings (a list root's `reason` exactly when unavailable,

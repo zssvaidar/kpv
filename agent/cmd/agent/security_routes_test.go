@@ -472,6 +472,14 @@ var routeTable = map[string]routeRow{
 		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds,
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
 	},
+	// The container log snapshot query (#34, slice 1). The valid query
+	// answers following:false for the fixture pipeline, which has no
+	// follower until a deploy succeeds; failures are the same location
+	// kinds the status query answers.
+	"GET /api/pipelines/logs": {
+		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
 	"POST /api/pipelines/deploy/cancel": {
 		body: []string{"root", "directory"}, cap: deployCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployStatusKinds, text: "directory",

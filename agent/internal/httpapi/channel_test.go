@@ -740,8 +740,9 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// in sources_test.go, and the files pattern is #91's, held to it in
 	// sourcefiles_test.go. The six working-copy patterns are #43's, held to it
 	// in workcopies_test.go. The two generated-files patterns are #70's,
-	// held to it in generated_test.go. The deploy pattern is #32's, held
-	// to it in deploy_test.go. The three import patterns are #96's, held
+	// held to it in generated_test.go. The three deploy patterns are #32's,
+	// held to it in deploy_test.go, and the logs pattern is #34's, held to
+	// it in logs_test.go. The three import patterns are #96's, held
 	// to it in imports_test.go. The replay pattern is #29's, held to it in
 	// replay_test.go.
 	want := map[string]bool{
@@ -753,7 +754,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"connectionsUpdatePattern": true, "connectionsDeletePattern": true, "connectionsSamplePattern": true, "connectionsProbePattern": true,
 		"sourceReadPattern": true, "sourceWritePattern": true, "sourceFilesPattern": true,
 		"generatedPreviewPattern": true, "generatedResolvePattern": true, "deployPattern": true,
-		"deployStatusPattern": true, "deployCancelPattern": true, "replayPattern": true,
+		"deployStatusPattern": true, "deployCancelPattern": true, "logsPattern": true, "replayPattern": true,
 		"importsListPattern": true, "importsDetectPattern": true, "importsPattern": true,
 		"workcopiesListPattern": true, "workcopyReviewPattern": true, "workcopyApplyPattern": true,
 		"workcopyRestorePattern": true, "workcopyDiscardPattern": true, "workcopySnapshotPattern": true,

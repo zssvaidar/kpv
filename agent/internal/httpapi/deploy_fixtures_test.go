@@ -29,16 +29,18 @@ type deployFixtureFile struct {
 	Reports           directoryFixtureSet `json:"reports"`
 	Errors            directoryFixtureSet `json:"errors"`
 	Statuses          directoryFixtureSet `json:"statuses"`
+	Logs              directoryFixtureSet `json:"logs"`
 	PairingViolations struct {
 		Reports  []directoryFixtureCase `json:"reports"`
 		Errors   []directoryFixtureCase `json:"errors"`
 		Statuses []directoryFixtureCase `json:"statuses"`
+		Logs     []directoryFixtureCase `json:"logs"`
 	} `json:"pairingViolations"`
 }
 
 // deploySchemaSet is every shape in the deploy schema, compiled.
 type deploySchemaSet struct {
-	request, report, failure, status *jsonschema.Schema
+	request, report, failure, status, logs *jsonschema.Schema
 }
 
 func deploySchemas(t *testing.T) deploySchemaSet {
@@ -67,6 +69,7 @@ func deploySchemas(t *testing.T) deploySchemaSet {
 		report:  compile("#/$defs/deployReport"),
 		failure: compile("#/$defs/deployError"),
 		status:  compile("#/$defs/deployStatus"),
+		logs:    compile("#/$defs/deployLogs"),
 	}
 }
 
@@ -81,13 +84,13 @@ func loadDeployFixtures(t *testing.T) deployFixtureFile {
 		t.Fatalf("decode the shared deploy fixtures: %v", err)
 	}
 	for name, set := range map[string]directoryFixtureSet{
-		"requests": loaded.Requests, "reports": loaded.Reports, "errors": loaded.Errors, "statuses": loaded.Statuses,
+		"requests": loaded.Requests, "reports": loaded.Reports, "errors": loaded.Errors, "statuses": loaded.Statuses, "logs": loaded.Logs,
 	} {
 		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
 		}
 	}
-	if len(loaded.PairingViolations.Reports) == 0 || len(loaded.PairingViolations.Errors) == 0 || len(loaded.PairingViolations.Statuses) == 0 {
+	if len(loaded.PairingViolations.Reports) == 0 || len(loaded.PairingViolations.Errors) == 0 || len(loaded.PairingViolations.Statuses) == 0 || len(loaded.PairingViolations.Logs) == 0 {
 		t.Fatal("there are no pairing violations, so the pairings are not tested")
 	}
 	return loaded
@@ -187,6 +190,42 @@ func deployPairingsHold(value any) bool {
 			}
 		}
 		return typed.Reason == nil || typed.State == DeployRuntimeStateUnknown
+	case *DeployLogs:
+		// Before any follower: no generation, following false, no ended,
+		// no seqs or dropped lines, empty lines. With a generation:
+		// following true exactly without ended, false exactly with ended.
+		// firstSeq rides exactly with non-empty lines and names the first
+		// retained seq; droppedBefore is firstSeq - 1; retained seqs are
+		// contiguous and lastSeq is the last of them. Empty lines means
+		// lastSeq and droppedBefore are 0 and firstSeq is absent.
+		if typed.Generation == nil {
+			return !typed.Following && typed.Ended == nil && typed.FirstSeq == nil &&
+				typed.LastSeq == 0 && typed.DroppedBefore == 0 && len(typed.Lines) == 0
+		}
+		if typed.Following && typed.Ended != nil {
+			return false
+		}
+		if !typed.Following && typed.Ended == nil {
+			return false
+		}
+		if len(typed.Lines) == 0 {
+			return typed.FirstSeq == nil && typed.LastSeq == 0 && typed.DroppedBefore == 0
+		}
+		if typed.FirstSeq == nil || *typed.FirstSeq != typed.Lines[0].Seq {
+			return false
+		}
+		if typed.LastSeq != typed.Lines[len(typed.Lines)-1].Seq {
+			return false
+		}
+		if typed.DroppedBefore != *typed.FirstSeq-1 {
+			return false
+		}
+		for i := range typed.Lines {
+			if typed.Lines[i].Seq != *typed.FirstSeq+i {
+				return false
+			}
+		}
+		return true
 	}
 	return true
 }
@@ -225,6 +264,7 @@ func TestTheDeployFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{"report", fixtures.Reports, schemas.report, func() any { return &DeployReport{} }},
 		{"error", fixtures.Errors, schemas.failure, func() any { return &DeployError{} }},
 		{"status", fixtures.Statuses, schemas.status, func() any { return &DeployStatus{} }},
+		{"logs", fixtures.Logs, schemas.logs, func() any { return &DeployLogs{} }},
 	} {
 		for _, fixture := range group.set.Valid {
 			t.Run(group.name+"/"+fixture.Name, func(t *testing.T) {
@@ -264,6 +304,7 @@ func TestTheDeployFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{fixtures.PairingViolations.Reports, schemas.report, func() any { return &DeployReport{} }},
 		{fixtures.PairingViolations.Errors, schemas.failure, func() any { return &DeployError{} }},
 		{fixtures.PairingViolations.Statuses, schemas.status, func() any { return &DeployStatus{} }},
+		{fixtures.PairingViolations.Logs, schemas.logs, func() any { return &DeployLogs{} }},
 	} {
 		for _, fixture := range group.cases {
 			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {

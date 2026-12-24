@@ -3,13 +3,43 @@
   "valid": [
     {
       "name": "a-log-message",
-      "why": "The shape #34 will publish: a kind, the pipeline it is about, and a payload with the line in it.",
+      "why": "Any log payload is an envelope-valid object; the container log contract #34 publishes is pinned by the two cases below.",
       "message": {
         "kind": "log",
         "pipelineId": "orders-to-billing",
         "payload": {
           "line": "consumer started",
           "stream": "stdout"
+        }
+      }
+    },
+    {
+      "name": "a-log-lines-message",
+      "why": "The log payload #34 slice 1 publishes for followed lines: a generation and its redacted, length-capped lines, with no top-level seq and never a token.",
+      "message": {
+        "kind": "log",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "lines",
+          "generation": "log-0123456789abcdef",
+          "lines": [
+            { "seq": 1, "stream": "out", "text": "consumer started" },
+            { "seq": 2, "stream": "err", "text": "…[truncated]" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "a-log-ended-message",
+      "why": "The log payload #34 slice 1 publishes when a follower generation ends: its generation, its last seq and why it stopped (stopped, replaced or failed).",
+      "message": {
+        "kind": "log",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "ended",
+          "generation": "log-0123456789abcdef",
+          "seq": 42,
+          "reason": "replaced"
         }
       }
     },

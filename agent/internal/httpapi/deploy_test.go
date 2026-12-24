@@ -50,8 +50,10 @@ runtimeConfiguration:
 // compose one, over a fake docker on PATH.
 type deployTree struct {
 	home, root string
+	base       string
 	server     *testServer
 	store      *connections.Store
+	deploy     *deploy.Store
 	callsFile  string
 	modeFile   string
 }
@@ -77,7 +79,7 @@ func newDeployTree(t *testing.T) *deployTree {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tree := &deployTree{home: filepath.Join(base, "home")}
+	tree := &deployTree{base: base, home: filepath.Join(base, "home")}
 	tree.root = filepath.Join(tree.home, "code")
 	mustMkdir(t, tree.root)
 	guard, err := projectfs.New()
@@ -112,6 +114,7 @@ func newDeployTree(t *testing.T) *deployTree {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tree.deploy = deployer
 	tree.server = startServer(t, Options{Browser: browser, Roots: roots, Pipelines: pipelines, Deploy: deployer})
 	tree.putFakeDocker(t, base)
 	return tree
@@ -127,11 +130,20 @@ func (tree *deployTree) putFakeDocker(t *testing.T, base string) {
 	mustMkdir(t, bin)
 	tree.callsFile = filepath.Join(base, "docker-calls")
 	tree.modeFile = filepath.Join(base, "docker-mode")
+	logsLines := filepath.Join(base, "logs-lines")
+	logsMode := filepath.Join(base, "logs-mode")
 	script := "#!/bin/sh\n" +
 		"printf '%s\\n' \"$*\" >> " + strconv.Quote(tree.callsFile) + "\n" +
 		"mode=ok; if [ -f " + strconv.Quote(tree.modeFile) + " ]; then read mode < " + strconv.Quote(tree.modeFile) + "; fi\n" +
 		"if [ \"$1\" = info ]; then echo 29.0; exit 0; fi\n" +
 		"if [ \"$1 $2\" = 'compose version' ]; then echo 'Docker Compose version v5.0'; exit 0; fi\n" +
+		"case \"$*\" in\n" +
+		"  *' logs '*)\n" +
+		"    if [ -f " + strconv.Quote(logsLines) + " ]; then cat " + strconv.Quote(logsLines) + "; fi\n" +
+		"    lm=exit; if [ -f " + strconv.Quote(logsMode) + " ]; then read lm < " + strconv.Quote(logsMode) + "; fi\n" +
+		"    if [ \"$lm\" = hold ]; then sleep 30; fi\n" +
+		"    exit 0;;\n" +
+		"esac\n" +
 		"case \"$mode:$*\" in\n" +
 		"  fail:*' up -d --build'*) echo 'build failed: planted-boom' >&2; exit 1;;\n" +
 		"  *:*' ps -a --format json'*)\n" +

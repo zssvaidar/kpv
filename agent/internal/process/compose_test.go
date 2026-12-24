@@ -105,7 +105,7 @@ func TestRunComposeRefusesAnInvalidDirectoryBeforeAnythingStarts(t *testing.T) {
 
 func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
 	dir := fakeDocker(t)
-	for _, name := range []Name{DockerInfo, DockerComposeVersion, Python3Version, NodeVersion, PythonParser, NodeParser, "noSuchProgram"} {
+	for _, name := range []Name{DockerInfo, DockerComposeVersion, Python3Version, NodeVersion, PythonParser, NodeParser, DockerComposeLogs, "noSuchProgram"} {
 		_, err := RunCompose(context.Background(), name, "orders-abc123", dir)
 		if KindOf(err) != KindInvalidArgument {
 			t.Errorf("name %q: kind is %s, want invalidArgument (only the compose entries may use RunCompose)", name, KindOf(err))
@@ -116,18 +116,19 @@ func TestRunComposeRefusesAnyOtherTableEntry(t *testing.T) {
 	}
 }
 
-// N2: the compose entries run only through RunCompose, never
+// N2: the compose entries run only through their compose entry points
+// (RunCompose, RunComposeStreaming, RunComposeFollowing), never
 // through Run — Run refuses a template entry before anything starts,
 // rather than executing it with a literal {project} argument.
 func TestRunRefusesTheComposeTemplateEntries(t *testing.T) {
 	dir := fakeDocker(t)
-	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs} {
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs, DockerComposeLogs} {
 		program, found := Lookup(name)
 		if !found {
 			t.Fatalf("%s is not in the program table", name)
 		}
 		if _, err := Run(context.Background(), program, nil); KindOf(err) != KindInvalidProgram {
-			t.Errorf("Run(%s): kind is %s (%v), want invalidProgram (compose entries run only through RunCompose)", name, KindOf(err), err)
+			t.Errorf("Run(%s): kind is %s (%v), want invalidProgram (compose entries run only through their compose entry points)", name, KindOf(err), err)
 		}
 	}
 	if calls := dockerCalls(t, dir); calls != "" {
@@ -205,5 +206,67 @@ func TestValidProjectMatchesTheComposePattern(t *testing.T) {
 		if _, ok := substitute(template, "proj"); ok {
 			t.Errorf("template %v substituted, want refusal (one whole-argument slot exactly)", template)
 		}
+	}
+}
+
+func TestRunComposeFollowingRunsTheLogsEntry(t *testing.T) {
+	dir := fakeDocker(t)
+	recorder := newLineRecorder()
+	if _, err := RunComposeFollowing(context.Background(), "orders-abc123", dir, recorder.sink()); err != nil {
+		t.Fatal(err)
+	}
+	calls := dockerCalls(t, dir)
+	want := "/docker <compose> <-f> <generated/compose.yaml> <-p> <orders-abc123> <logs> <--follow> <--no-color> <--no-log-prefix> <--tail=0>\n" + dir + "\n"
+	if !strings.HasSuffix(calls, want) {
+		t.Fatalf("the logs run was:\n%s\nwant:\n%s", calls, want)
+	}
+	if got := recorder.of(StreamStdout); !equalLines(got, []string{"fake-out"}) {
+		t.Errorf("stdout lines are %q, want the fake docker's one line", got)
+	}
+	if got := recorder.of(StreamStderr); !equalLines(got, []string{"fake-err"}) {
+		t.Errorf("stderr lines are %q, want the fake docker's one line", got)
+	}
+}
+
+func TestRunComposeFollowingRefusesBadInputBeforeAnythingStarts(t *testing.T) {
+	dir := fakeDocker(t)
+	recorder := newLineRecorder()
+	for _, project := range []string{"../x", "-leading-dash", "Uppercase", strings.Repeat("a", maxProjectLength+1)} {
+		if _, err := RunComposeFollowing(context.Background(), project, dir, recorder.sink()); KindOf(err) != KindInvalidArgument {
+			t.Errorf("project %q: kind is %s, want invalidArgument", project, KindOf(err))
+		}
+	}
+	for _, bad := range []string{"relative", dir + "\x00x"} {
+		if _, err := RunComposeFollowing(context.Background(), "orders-abc123", bad, recorder.sink()); KindOf(err) != KindInvalidArgument {
+			t.Errorf("dir %q: kind is %s, want invalidArgument", bad, KindOf(err))
+		}
+	}
+	if _, err := RunComposeFollowing(context.Background(), "orders-abc123", dir, nil); KindOf(err) != KindInvalidArgument {
+		t.Errorf("nil sink: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("a refused logs run started docker anyway: %s", calls)
+	}
+}
+
+func TestRunComposeStreamingRefusesTheLogsEntry(t *testing.T) {
+	dir := fakeDocker(t)
+	recorder := newLineRecorder()
+	if _, err := RunComposeStreaming(context.Background(), DockerComposeLogs, "orders-abc123", dir, recorder.sink()); KindOf(err) != KindInvalidArgument {
+		t.Errorf("logs entry through RunComposeStreaming: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("RunComposeStreaming ran the logs entry: %s", calls)
+	}
+}
+
+func TestRunComposeStreamingRefusesThePsEntry(t *testing.T) {
+	dir := fakeDocker(t)
+	recorder := newLineRecorder()
+	if _, err := RunComposeStreaming(context.Background(), DockerComposePs, "orders-abc123", dir, recorder.sink()); KindOf(err) != KindInvalidArgument {
+		t.Errorf("ps entry through RunComposeStreaming: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if calls := dockerCalls(t, dir); calls != "" {
+		t.Errorf("RunComposeStreaming ran the ps entry: %s", calls)
 	}
 }

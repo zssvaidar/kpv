@@ -166,3 +166,36 @@ func TestRunComposeStreamingValidatesExactlyLikeRunCompose(t *testing.T) {
 		t.Errorf("stderr lines are %q, want the fake docker's one line", got)
 	}
 }
+
+func TestFollowingDiscardsStdoutWithoutCapKill(t *testing.T) {
+	recorder := newLineRecorder()
+	program := fakeProgram(t, Limits{Timeout: 10 * time.Second, MaxStdout: 1, Follow: true}, "lines")
+	out, err := execute(context.Background(), program, program.args, "/", nil, recorder.sink())
+	if err != nil {
+		t.Fatalf("following run: %v", err)
+	}
+	if len(out.Stdout) != 0 {
+		t.Errorf("following run retained stdout %q, want none", out.Stdout)
+	}
+	if string(out.Stderr) != "err-1\nerr-2\nerr-tail" {
+		t.Errorf("retained stderr is %q, want the full stream", out.Stderr)
+	}
+	if got := recorder.of(StreamStdout); !equalLines(got, []string{"out-1", "out-2", "out-tail"}) {
+		t.Errorf("stdout lines are %q, want all three even past MaxStdout=1", got)
+	}
+	if got := recorder.of(StreamStderr); !equalLines(got, []string{"err-1", "err-2", "err-tail"}) {
+		t.Errorf("stderr lines are %q, want the full stream", got)
+	}
+}
+
+func TestFollowingEndsAtItsTimeout(t *testing.T) {
+	recorder := newLineRecorder()
+	program := fakeProgram(t, Limits{Timeout: 200 * time.Millisecond, MaxStdout: 1 << 20, Follow: true}, "line-then-sleep")
+	_, err := execute(context.Background(), program, program.args, "/", nil, recorder.sink())
+	if KindOf(err) != KindTimedOut {
+		t.Fatalf("kind is %s (%v), want timedOut", KindOf(err), err)
+	}
+	if got := recorder.of(StreamStdout); !equalLines(got, []string{"before-cancel"}) {
+		t.Errorf("stdout lines are %q, want the one line written before the sleep", got)
+	}
+}

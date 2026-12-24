@@ -58,6 +58,11 @@ const (
 	// best-effort guarantee that no container outlives a run that timed
 	// out or was interrupted, never a user operation of its own.
 	DockerRemoveProbe Name = "dockerRemoveProbe"
+	// DockerComposeLogs follows a project's container logs (#34): docker
+	// compose logs with the generated file, the validated {project} slot
+	// and --follow. Deploy owns one follower per pipeline location for
+	// the life of a successful up.
+	DockerComposeLogs Name = "dockerComposeLogs"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -69,13 +74,14 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // variable names passed through from the agent, a timeout and a stdout cap.
 // Nothing in a request can add to or change an entry.
 //
-// #38, #39, #51, #32, #35 and #25 each add their own entries here, as a
-// reviewed edit to this one file, with a Name constant above it. The four #51
-// entries are internal/prereq's probes; PythonParser is
+// #38, #39, #51, #32, #35, #34 and #25 each add their own entries here, as
+// a reviewed edit to this one file, with a Name constant above it. The four
+// #51 entries are internal/prereq's probes; PythonParser is
 // internal/pythonparser's (#38), NodeParser internal/tsparser's (#39); the
-// three DockerCompose entries are internal/deploy's (#32, #35), the only
-// entries with a {project} slot, run only through RunCompose (compose.go);
-// the four DockerProbe entries are internal/probe's (#25), with the {tag},
+// four DockerCompose entries are internal/deploy's (#32, #35, #34), the
+// only entries with a {project} slot: up, down and ps run only through
+// RunCompose (up and down also through RunComposeStreaming) and logs only
+// through RunComposeFollowing (compose.go); the four DockerProbe entries are internal/probe's (#25), with the {tag},
 // {context}, {container} and {envfile} slots, run only through RunProbe
 // (probe.go). Run refuses every entry holding a slot, so a slot is never
 // executed literally.
@@ -134,6 +140,16 @@ var programs = map[Name]Program{
 	DockerRemoveProbe: newProgram("docker",
 		[]string{"rm", "-f", "{container}"}, dockerEnv,
 		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
+	// #34's follower: --tail=0 starts at the current end of each
+	// container's logs (no replay into the new generation), and Compose
+	// v5.5.0 accepts it (probe recorded in deploy/CLAUDE.md). Follow mode
+	// (Limits.Follow) discards stdout instead of retaining or capping it,
+	// so MaxStdout is kept positive only because the table check requires
+	// one; the 24-hour timeout is the follower's lifetime safety bound,
+	// and cancellation by deploy is the normal end.
+	DockerComposeLogs: newProgram("docker",
+		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "logs", "--follow", "--no-color", "--no-log-prefix", "--tail=0"}, dockerEnv,
+		Limits{Timeout: 24 * time.Hour, MaxStdout: 8 << 20, Follow: true}),
 }
 
 // Lookup answers the table's entry for name.
