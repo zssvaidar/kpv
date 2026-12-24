@@ -38,11 +38,13 @@ const baseState = (fields: Partial<DeployState>): DeployState => ({
 const cleanReport: DeployReport = {
   steps: [
     { step: 'prerequisites', status: 'ok' },
+    { step: 'validation', status: 'ok' },
     { step: 'environment', status: 'ok' },
     { step: 'generate', status: 'ok' },
     { step: 'up', status: 'ok', output: 'fake-up-ok\n' },
     { step: 'cleanup', status: 'skipped' },
   ],
+  findings: [],
 };
 
 const render = (state: DeployState, offline: string | null = null) =>

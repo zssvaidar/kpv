@@ -4,9 +4,16 @@
 import { z } from 'zod';
 
 export const deployStepNameSchema = z
-  .enum(['prerequisites', 'environment', 'generate', 'up', 'cleanup'])
+  .enum([
+    'prerequisites',
+    'validation',
+    'environment',
+    'generate',
+    'up',
+    'cleanup',
+  ])
   .describe(
-    "The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).",
+    "The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), validation (the pre-deploy validation check, which writes nothing; an error finding stops the deploy here), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).",
   );
 
 export const deployStepStatusSchema = z
@@ -31,8 +38,51 @@ export const deployStepSchema = z
     "One step of a deploy. output is present only on the up step, and on the cleanup step when its down run wrote anything: that run's bounded redacted tail (its last lines, stdout and stderr interleaved as they arrived; the same bound the status query's tail shares), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.",
   );
 
+export const deployFindingLevelSchema = z
+  .enum(['error', 'warning'])
+  .describe(
+    'What a finding does to deployment: error blocks the deploy at the validation step; warning is reported and deployment proceeds.',
+  );
+
+export const deployFindingKindSchema = z
+  .enum([
+    'schema',
+    'requiredConfig',
+    'connection',
+    'syntax',
+    'syntaxUnchecked',
+    'source',
+  ])
+  .describe(
+    "Which pre-deploy check a finding came from: schema is pipeline schema validation (pipeline.Validate, duplicate step identifiers included); requiredConfig is a required configuration the schema does not state; connection is a connection reference that does not resolve to a usable connection; syntax is custom-code text that does not parse; syntaxUnchecked is a syntax check that could not run because the language's toolchain is absent; source is a custom-code file the agent could not read. Slice 1 emits schema and requiredConfig only; the rest arrive with slice 2.",
+  );
+
+export const deployFindingSchema = z
+  .object({
+    level: deployFindingLevelSchema,
+    kind: deployFindingKindSchema,
+    blockId: z
+      .string()
+      .min(1)
+      .describe(
+        'The id of the block the finding belongs to. Absent when the finding belongs to the pipeline rather than a block.',
+      )
+      .optional(),
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        "A fixed sentence for the finding's kind and cause, the same for every finding of that kind and cause.",
+      ),
+  })
+  .strict()
+  .describe(
+    "One finding of the pre-deploy validation (#36): structured data, never a formatted string, quoting no credential value, no file content and no absolute path. level is error (blocks the deploy) or warning (deployment proceeds). kind names the check that produced it: schema (pipeline schema validation, including duplicate step identifiers), requiredConfig (a required configuration beyond the schema's own rules missing), connection (a connection reference that does not resolve; slice 2), syntax (custom-code syntax that does not parse; slice 2), syntaxUnchecked (a syntax check that cannot run because its language toolchain is absent, a warning only; slice 2) or source (a custom-code file that cannot be read; slice 2). Slice 1 emits schema and requiredConfig findings only. blockId names the block the finding belongs to; it is absent for a pipeline-level finding, never pointed at an arbitrary block.",
+  );
+
 export const deployProblemKindSchema = z
   .enum([
+    'validationFailed',
     'conflicts',
     'generatorFailed',
     'generateFailed',
@@ -40,7 +90,7 @@ export const deployProblemKindSchema = z
     'upFailed',
   ])
   .describe(
-    "Why a deploy that ran did not complete: conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy before anything is generated and names the variable, block and connection it is about, never a value; upFailed is the compose up run failing, after which the cleanup step's down has already been attempted.",
+    "Why a deploy that ran did not complete: validationFailed is the pre-deploy validation reporting at least one error-level finding, listed in findings, which stops the deploy before the environment write and generation, touching no image, container or broker; conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy before anything is generated and names the variable, block and connection it is about, never a value; upFailed is the compose up run failing, after which the cleanup step's down has already been attempted.",
   );
 
 export const deployGeneratedPathSchema = z
@@ -97,7 +147,7 @@ export const deployProblemSchema = z
   })
   .strict()
   .describe(
-    "Why a deploy that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed, the process outcome's kind word. No other combination is sent.",
+    "Why a deploy that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed, the process outcome's kind word; validationFailed carries none of them, its reason being the error-level findings in the report. No other combination is sent.",
   );
 
 export const deployReportSchema = z
@@ -105,13 +155,18 @@ export const deployReportSchema = z
     steps: z
       .array(deployStepSchema)
       .describe(
-        'All five steps, in order: prerequisites, environment, generate, up, cleanup. A step that was not reached is skipped: cleanup is skipped whenever the up step did not fail, and every step after a failed one is skipped.',
+        'All six steps, in order: prerequisites, validation, environment, generate, up, cleanup. A step that was not reached is skipped: cleanup is skipped whenever the up step did not fail, and every step after a failed one is skipped.',
+      ),
+    findings: z
+      .array(deployFindingSchema)
+      .describe(
+        'Every finding the pre-deploy validation reported, in its own deterministic order; empty when the check found nothing. An error-level finding stops the deploy at the validation step; warnings only are returned and the deploy proceeds.',
       ),
     problem: deployProblemSchema.optional(),
   })
   .strict()
   .describe(
-    "The answer whenever a deploy ran (200): every step in running order — prerequisites, environment, generate, up, cleanup — with its status, and problem exactly when the deploy did not complete cleanly (some step failed). A report never carries a credential value: the up and cleanup steps' output is redacted before it is returned.",
+    "The answer whenever a deploy ran (200): every step in running order — prerequisites, validation, environment, generate, up, cleanup — with its status, findings from the pre-deploy validation (#36; empty when clean, warnings ride along and deployment proceeds), and problem exactly when the deploy did not complete cleanly (some step failed). A report never carries a credential value: the up and cleanup steps' output is redacted before it is returned.",
   );
 
 export const deployRuntimeStateSchema = z
@@ -245,5 +300,5 @@ export const deployRequestSchema = z
   })
   .strict()
   .describe(
-    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
+    "Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the pre-deploy validation (#36), the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.",
   );

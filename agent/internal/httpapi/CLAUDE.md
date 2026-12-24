@@ -206,8 +206,10 @@ The deploy endpoints (`deploy.go`, #32)
   with nothing running it answers `notFound`. Both are answered with
   the same `DeployError` kinds and sentences; the status a late
   subscriber reconciles from goes through the one `deployReportOf`
-  conversion, so it is the finished event's report by construction,
-  and `deployStatusOf` maps the derived runtime status with `unknown`
+  conversion, so it is the finished event's report by construction;
+  the conversion copies the pre-deploy validation findings (block id
+  included) with an empty list rendered as `[]` and never `null`, and
+  `deployStatusOf` maps the derived runtime status with `unknown`
   as the empty-value fallback
 - deploy progress and runtime-status changes publish on the channel
   hub this server serves: `New`, which builds the hub, calls
@@ -234,7 +236,8 @@ exitCode?, derivedAt}` (RFC3339), published by the service only on
   `deploy_test.go` has the rejection matrix, the location kinds and the
   end-to-end route over a fake docker, `deploy_streaming_test.go` the
   status/cancel routes and the adapter over the real channel;
-  `deploy_fixtures_test.go` holds the shared fixtures
+  `deploy_fixtures_test.go` holds the shared fixtures, including the six
+  step order and the finding level/kind/block-id pairings
 
 The import endpoints (`importer.go`, #96, slice B)
 

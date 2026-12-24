@@ -20,13 +20,16 @@
 // Options.Deploy and imports only this package of the pieces here.
 //
 // The steps, in order, each named in the report: prerequisites
-// (prereq.Check; Docker and Compose v2 must be available), environment
-// (connectionenv.Apply, whose refusal stops before anything is generated
-// or built), generate (codegen.Run; a conflict or a generator failure
-// stops before anything is built or started), up (the one compose call,
-// which builds through the compose file's build section then starts),
-// and cleanup (compose down, only after a failed up, under a fresh
-// bounded context).
+// (prereq.Check; Docker and Compose v2 must be available), validation
+// (predeploy.Check over the opened pipeline document; an error finding
+// stops before the environment is written or anything is generated and
+// is reported as problem validationFailed with the findings),
+// environment (connectionenv.Apply, whose refusal stops before anything
+// is generated or built), generate (codegen.Run; a conflict or a
+// generator failure stops before anything is built or started), up (the
+// one compose call, which builds through the compose file's build
+// section then starts), and cleanup (compose down, only after a failed
+// up, under a fresh bounded context).
 package deploy
 
 import (
@@ -40,6 +43,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
+	"github.com/zssvaidar/kpv/agent/internal/predeploy"
 	"github.com/zssvaidar/kpv/agent/internal/prereq"
 	"github.com/zssvaidar/kpv/agent/internal/process"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
@@ -68,6 +72,7 @@ type StepName string
 // The step names, in running order.
 const (
 	StepPrerequisites StepName = "prerequisites"
+	StepValidation    StepName = "validation"
 	StepEnvironment   StepName = "environment"
 	StepGenerate      StepName = "generate"
 	StepUp            StepName = "up"
@@ -100,6 +105,11 @@ type Step struct {
 type ProblemKind string
 
 const (
+	// ProblemValidationFailed stops a deploy at validation (#36): the
+	// pre-deploy check found at least one error-level finding, listed in
+	// the report's Findings. Nothing was written, generated or built; the
+	// problem names no paths or other field.
+	ProblemValidationFailed ProblemKind = "validationFailed"
 	// ProblemConflicts stops a deploy at generate: hand-edited or
 	// otherwise conflicting generated files, listed in Paths. Nothing
 	// was built or started; the environment write stands.
@@ -135,11 +145,17 @@ type Problem struct {
 	ProcessKind string
 }
 
+// Finding is one pre-deploy validation finding (#36), as
+// internal/predeploy reports it.
+type Finding = predeploy.Finding
+
 // Report is a deploy's answer whenever the operation ran: every step in
-// order, and its problem when it did not complete cleanly.
+// order, the pre-deploy validation's findings (always present, empty
+// when clean), and its problem when it did not complete cleanly.
 type Report struct {
-	Steps   []Step
-	Problem *Problem
+	Steps    []Step
+	Findings []Finding
+	Problem  *Problem
 }
 
 // cleanupTimeout bounds the fresh context a cleanup down runs under. The
@@ -330,11 +346,12 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 
 	report := &Report{Steps: []Step{
 		{Step: StepPrerequisites, Status: StatusOK},
+		{Step: StepValidation, Status: StatusSkipped},
 		{Step: StepEnvironment, Status: StatusSkipped},
 		{Step: StepGenerate, Status: StatusSkipped},
 		{Step: StepUp, Status: StatusSkipped},
 		{Step: StepCleanup, Status: StatusSkipped},
-	}}
+	}, Findings: []Finding{}}
 	setStatus := func(step StepName, status StepStatus) *Step {
 		for i := range report.Steps {
 			if report.Steps[i].Step == step {
@@ -351,7 +368,7 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 		return report, nil
 	}
 	skipFrom := func(step StepName) {
-		order := []StepName{StepPrerequisites, StepEnvironment, StepGenerate, StepUp, StepCleanup}
+		order := []StepName{StepPrerequisites, StepValidation, StepEnvironment, StepGenerate, StepUp, StepCleanup}
 		for i, later := range order {
 			if later == step {
 				for _, skipped := range order[i:] {
@@ -364,6 +381,28 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 
 	sess.emitStep(StepPrerequisites, statusRunning)
 	sess.emitStep(StepPrerequisites, string(StatusOK))
+
+	// Validation precedes the environment write and generation (#36):
+	// an error finding stops the deploy here, writing nothing (no .env,
+	// no generated files) and starting no compose run beyond the
+	// prerequisite probes. Warnings ride along in the report and the
+	// deploy proceeds.
+	sess.emitStep(StepValidation, statusRunning)
+	findings := predeploy.Check(runCtx, predeploy.Input{JSON: found.document.JSON})
+	if findings == nil {
+		findings = make([]Finding, 0)
+	}
+	report.Findings = findings
+	if hasErrorFinding(findings) {
+		setStatus(StepValidation, StatusFailed)
+		report.Problem = &Problem{Kind: ProblemValidationFailed}
+		s.logger.Debug("a deploy stopped at validation", "kind", string(ProblemValidationFailed))
+		sess.emitStep(StepValidation, string(StatusFailed))
+		skipFrom(StepEnvironment)
+		return finish()
+	}
+	setStatus(StepValidation, StatusOK)
+	sess.emitStep(StepValidation, string(StatusOK))
 
 	// The environment, before generation: a refused mapping writes no
 	// generated files, and both steps precede any docker invocation
@@ -436,6 +475,17 @@ func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *St
 	}
 	s.RecordOperation(found.document.Location, OperationDown, true)
 	sess.emitStep(StepCleanup, string(StatusOK))
+}
+
+// hasErrorFinding reports whether any finding blocks the deploy: an
+// error-level finding does, a warning rides along and does not.
+func hasErrorFinding(findings []Finding) bool {
+	for _, finding := range findings {
+		if finding.Level == predeploy.LevelError {
+			return true
+		}
+	}
+	return false
 }
 
 // unavailablePrerequisites is the sentences of the entries deploy cannot

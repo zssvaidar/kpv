@@ -102,6 +102,132 @@ func (j *DeployError) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// One finding of the pre-deploy validation (#36): structured data, never a
+// formatted string, quoting no credential value, no file content and no absolute
+// path. level is error (blocks the deploy) or warning (deployment proceeds). kind
+// names the check that produced it: schema (pipeline schema validation, including
+// duplicate step identifiers), requiredConfig (a required configuration beyond the
+// schema's own rules missing), connection (a connection reference that does not
+// resolve; slice 2), syntax (custom-code syntax that does not parse; slice 2),
+// syntaxUnchecked (a syntax check that cannot run because its language toolchain
+// is absent, a warning only; slice 2) or source (a custom-code file that cannot be
+// read; slice 2). Slice 1 emits schema and requiredConfig findings only. blockId
+// names the block the finding belongs to; it is absent for a pipeline-level
+// finding, never pointed at an arbitrary block.
+type DeployFinding struct {
+	// The id of the block the finding belongs to. Absent when the finding belongs to
+	// the pipeline rather than a block.
+	BlockID *string `json:"blockId,omitempty,omitzero" yaml:"blockId,omitempty"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind DeployFindingKind `json:"kind" yaml:"kind"`
+
+	// Level corresponds to the JSON schema field "level".
+	Level DeployFindingLevel `json:"level" yaml:"level"`
+
+	// A fixed sentence for the finding's kind and cause, the same for every finding
+	// of that kind and cause.
+	Message string `json:"message" yaml:"message"`
+}
+
+type DeployFindingKind string
+
+const DeployFindingKindConnection DeployFindingKind = "connection"
+const DeployFindingKindRequiredConfig DeployFindingKind = "requiredConfig"
+const DeployFindingKindSchema DeployFindingKind = "schema"
+const DeployFindingKindSource DeployFindingKind = "source"
+const DeployFindingKindSyntax DeployFindingKind = "syntax"
+const DeployFindingKindSyntaxUnchecked DeployFindingKind = "syntaxUnchecked"
+
+var enumValues_DeployFindingKind = []interface{}{
+	"schema",
+	"requiredConfig",
+	"connection",
+	"syntax",
+	"syntaxUnchecked",
+	"source",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployFindingKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DeployFindingKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DeployFindingKind, v)
+	}
+	*j = DeployFindingKind(v)
+	return nil
+}
+
+type DeployFindingLevel string
+
+const DeployFindingLevelError DeployFindingLevel = "error"
+const DeployFindingLevelWarning DeployFindingLevel = "warning"
+
+var enumValues_DeployFindingLevel = []interface{}{
+	"error",
+	"warning",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployFindingLevel) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DeployFindingLevel {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DeployFindingLevel, v)
+	}
+	*j = DeployFindingLevel(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployFinding) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in DeployFinding: required")
+	}
+	if _, ok := raw["level"]; raw != nil && !ok {
+		return fmt.Errorf("field level in DeployFinding: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in DeployFinding: required")
+	}
+	type Plain DeployFinding
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.BlockID != nil && utf8.RuneCountInString(string(*plain.BlockID)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "blockId", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = DeployFinding(plain)
+	return nil
+}
+
 // A path relative to generated/, segments separated by /. Only its presence is
 // shaped here: the generator framework's own path rules remain the authority.
 type DeployGeneratedPath string
@@ -126,7 +252,8 @@ func (j *DeployGeneratedPath) UnmarshalJSON(value []byte) error {
 // generatorFailed, naming the failing generator; variable, blockId and connection
 // with environmentRefused, each present when the refusal names it (a refusal
 // naming a variable never names its value); processKind with upFailed, the process
-// outcome's kind word. No other combination is sent.
+// outcome's kind word; validationFailed carries none of them, its reason being the
+// error-level findings in the report. No other combination is sent.
 type DeployProblem struct {
 	// The id of the block the refusal is about. Present only with kind
 	// environmentRefused when the refusal names one.
@@ -165,8 +292,10 @@ const DeployProblemKindEnvironmentRefused DeployProblemKind = "environmentRefuse
 const DeployProblemKindGenerateFailed DeployProblemKind = "generateFailed"
 const DeployProblemKindGeneratorFailed DeployProblemKind = "generatorFailed"
 const DeployProblemKindUpFailed DeployProblemKind = "upFailed"
+const DeployProblemKindValidationFailed DeployProblemKind = "validationFailed"
 
 var enumValues_DeployProblemKind = []interface{}{
+	"validationFailed",
 	"conflicts",
 	"generatorFailed",
 	"generateFailed",
@@ -228,17 +357,24 @@ func (j *DeployProblem) UnmarshalJSON(value []byte) error {
 }
 
 // The answer whenever a deploy ran (200): every step in running order —
-// prerequisites, environment, generate, up, cleanup — with its status, and problem
-// exactly when the deploy did not complete cleanly (some step failed). A report
-// never carries a credential value: the up and cleanup steps' output is redacted
-// before it is returned.
+// prerequisites, validation, environment, generate, up, cleanup — with its status,
+// findings from the pre-deploy validation (#36; empty when clean, warnings ride
+// along and deployment proceeds), and problem exactly when the deploy did not
+// complete cleanly (some step failed). A report never carries a credential value:
+// the up and cleanup steps' output is redacted before it is returned.
 type DeployReport struct {
+	// Every finding the pre-deploy validation reported, in its own deterministic
+	// order; empty when the check found nothing. An error-level finding stops the
+	// deploy at the validation step; warnings only are returned and the deploy
+	// proceeds.
+	Findings []DeployFinding `json:"findings" yaml:"findings"`
+
 	// Problem corresponds to the JSON schema field "problem".
 	Problem *DeployProblem `json:"problem,omitempty,omitzero" yaml:"problem,omitempty"`
 
-	// All five steps, in order: prerequisites, environment, generate, up, cleanup. A
-	// step that was not reached is skipped: cleanup is skipped whenever the up step
-	// did not fail, and every step after a failed one is skipped.
+	// All six steps, in order: prerequisites, validation, environment, generate, up,
+	// cleanup. A step that was not reached is skipped: cleanup is skipped whenever
+	// the up step did not fail, and every step after a failed one is skipped.
 	Steps []DeployStep `json:"steps" yaml:"steps"`
 }
 
@@ -247,6 +383,9 @@ func (j *DeployReport) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
+	}
+	if _, ok := raw["findings"]; raw != nil && !ok {
+		return fmt.Errorf("field findings in DeployReport: required")
 	}
 	if _, ok := raw["steps"]; raw != nil && !ok {
 		return fmt.Errorf("field steps in DeployReport: required")
@@ -263,21 +402,21 @@ func (j *DeployReport) UnmarshalJSON(value []byte) error {
 // Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest —
 // the pipeline addressed by its root and directory as GET /api/pipelines/open
 // takes them — and answers a DeployReport at 200 whenever the operation ran: the
-// prerequisites check, the connection environment write, generation, and one
-// docker compose up -d --build, each named as a step, with a best-effort compose
-// down cleanup after a failed up. A request that could not be served is answered
-// with a DeployError instead, including busy when a deploy is already running for
-// that pipeline. Slice 2 streams the run over the channel's deploy messages as it
-// happens; the POST still answers the final report, whose up and cleanup output is
-// now the bounded redacted tail of the run rather than a capture-until-end. GET
-// /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last
-// deploy (the channel has no replay, so this is how a late subscriber reconciles),
-// now carrying the derived runtime state fields (#35, same pairing as
-// schema/channel.schema.json's StatusPayload), and POST
-// /api/pipelines/deploy/cancel cancels the running deploy's context. This file is
-// the single source of truth for those routes; the Go structs in the agent and the
-// TypeScript types and Zod schemas in @kpv/schema are generated from it and must
-// never be hand-edited.
+// prerequisites check, the pre-deploy validation (#36), the connection environment
+// write, generation, and one docker compose up -d --build, each named as a step,
+// with a best-effort compose down cleanup after a failed up. A request that could
+// not be served is answered with a DeployError instead, including busy when a
+// deploy is already running for that pipeline. Slice 2 streams the run over the
+// channel's deploy messages as it happens; the POST still answers the final
+// report, whose up and cleanup output is now the bounded redacted tail of the run
+// rather than a capture-until-end. GET /api/pipelines/deploy answers the
+// DeployStatus of the pipeline's current or last deploy (the channel has no
+// replay, so this is how a late subscriber reconciles), now carrying the derived
+// runtime state fields (#35, same pairing as schema/channel.schema.json's
+// StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running
+// deploy's context. This file is the single source of truth for those routes; the
+// Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema
+// are generated from it and must never be hand-edited.
 type DeployRequest struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -531,9 +670,11 @@ const DeployStepNameEnvironment DeployStepName = "environment"
 const DeployStepNameGenerate DeployStepName = "generate"
 const DeployStepNamePrerequisites DeployStepName = "prerequisites"
 const DeployStepNameUp DeployStepName = "up"
+const DeployStepNameValidation DeployStepName = "validation"
 
 var enumValues_DeployStepName = []interface{}{
 	"prerequisites",
+	"validation",
 	"environment",
 	"generate",
 	"up",

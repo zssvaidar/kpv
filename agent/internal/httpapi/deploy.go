@@ -337,7 +337,23 @@ func writeDeployError(w http.ResponseWriter, err error) {
 // output the service redacted is passed through exactly; a step with no
 // output carries none here either.
 func deployReportOf(report *deploy.Report) DeployReport {
-	out := DeployReport{Steps: make([]DeployStep, 0, len(report.Steps))}
+	findings := make([]DeployFinding, 0, len(report.Findings))
+	for _, finding := range report.Findings {
+		converted := DeployFinding{
+			Level:   DeployFindingLevel(finding.Level),
+			Kind:    DeployFindingKind(finding.Kind),
+			Message: finding.Message,
+		}
+		if finding.BlockID != nil {
+			blockID := *finding.BlockID
+			converted.BlockID = &blockID
+		}
+		findings = append(findings, converted)
+	}
+	out := DeployReport{
+		Steps:    make([]DeployStep, 0, len(report.Steps)),
+		Findings: findings,
+	}
 	for _, step := range report.Steps {
 		converted := DeployStep{
 			Step:   DeployStepName(step.Step),

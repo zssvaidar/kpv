@@ -26,6 +26,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
+	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
 
 const deployPipelineYAML = `id: orders
@@ -260,6 +261,7 @@ func TestDeployRouteEndToEnd(t *testing.T) {
 		status DeployStepStatus
 	}{
 		{DeployStepNamePrerequisites, DeployStepStatusOk},
+		{DeployStepNameValidation, DeployStepStatusOk},
 		{DeployStepNameEnvironment, DeployStepStatusOk},
 		{DeployStepNameGenerate, DeployStepStatusOk},
 		{DeployStepNameUp, DeployStepStatusOk},
@@ -271,6 +273,9 @@ func TestDeployRouteEndToEnd(t *testing.T) {
 	}
 	if report.Problem != nil {
 		t.Errorf("a clean deploy carries a problem: %+v", report.Problem)
+	}
+	if report.Findings == nil || len(report.Findings) != 0 {
+		t.Errorf("a clean deploy's findings are %+v, want an empty list", report.Findings)
 	}
 	up := deployStepOf(t, report, DeployStepNameUp)
 	if up.Output == nil || !strings.Contains(*up.Output, "fake-ok") {
@@ -396,6 +401,101 @@ func TestDeployBodiesItWillNotReasonAboutAreInvalid(t *testing.T) {
 	deployFailureOf(t, tree.post(t, padded, "application/json"), DeployErrorKindInvalid)
 	exact := valid + strings.Repeat(" ", maxDeployRequestBytes-len(valid))
 	deployReportAnswer(t, tree.post(t, exact, "application/json"))
+}
+
+func TestDeployValidationBlocksBeforeWritingThroughTheRoute(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.createConnection(t, "src-conn", "src-broker:9092")
+	tree.createConnection(t, "dst-conn", "dst-broker:9092")
+	tree.writePipeline(t, "orders", deployPipelineYAML+`processingSteps:
+  - id: enrich
+    type: customCode
+    configuration:
+      entrypoint: enrich
+`)
+	before := sourcetest.Snapshot(t, tree.root)
+
+	report := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	for i, want := range []struct {
+		step   DeployStepName
+		status DeployStepStatus
+	}{
+		{DeployStepNamePrerequisites, DeployStepStatusOk},
+		{DeployStepNameValidation, DeployStepStatusFailed},
+		{DeployStepNameEnvironment, DeployStepStatusSkipped},
+		{DeployStepNameGenerate, DeployStepStatusSkipped},
+		{DeployStepNameUp, DeployStepStatusSkipped},
+		{DeployStepNameCleanup, DeployStepStatusSkipped},
+	} {
+		if got := report.Steps[i]; got.Step != want.step || got.Status != want.status {
+			t.Errorf("step %d is %+v, want %s %s", i, got, want.step, want.status)
+		}
+	}
+	if report.Problem == nil || report.Problem.Kind != DeployProblemKindValidationFailed {
+		t.Errorf("problem is %+v, want validationFailed", report.Problem)
+	}
+	if len(report.Findings) != 1 {
+		t.Fatalf("findings are %+v, want one requiredConfig error for enrich", report.Findings)
+	}
+	finding := report.Findings[0]
+	if finding.Level != DeployFindingLevelError || finding.Kind != DeployFindingKindRequiredConfig ||
+		finding.BlockID == nil || *finding.BlockID != "enrich" ||
+		finding.Message != "this custom-code step names no custom code file" {
+		t.Errorf("finding is %+v, want the fixed requiredConfig error on enrich", finding)
+	}
+	sameTreeText(t, "a validation failure", before, sourcetest.Snapshot(t, tree.root))
+	if _, err := os.Lstat(filepath.Join(tree.root, "orders", ".env")); !os.IsNotExist(err) {
+		t.Error("a validation failure wrote a .env")
+	}
+	if _, err := os.Lstat(filepath.Join(tree.root, "orders", "generated")); !os.IsNotExist(err) {
+		t.Error("a validation failure generated files")
+	}
+	calls, err := os.ReadFile(tree.callsFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 {
+		t.Error("no prerequisite probe ran before validation")
+	}
+	if strings.Contains(string(calls), "compose -f") || strings.Contains(string(calls), " up ") {
+		t.Errorf("a validation failure ran compose:\n%s", calls)
+	}
+
+	// The validation failure released the single-flight slot: the same
+	// deploy can run again and is stopped at validation again, not busy.
+	again := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	if again.Problem == nil || again.Problem.Kind != DeployProblemKindValidationFailed {
+		t.Errorf("a second blocked deploy answered %+v, want validationFailed not busy", again)
+	}
+}
+
+func TestDeployValidationBlocksDeadLetterWithoutTopicThroughTheRoute(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.createConnection(t, "src-conn", "src-broker:9092")
+	tree.createConnection(t, "dst-conn", "dst-broker:9092")
+	tree.writePipeline(t, "orders", deployPipelineYAML+`processingSteps:
+  - id: check
+    type: validate
+    configuration:
+      rules:
+        - field: order.id
+      onInvalid: deadLetter
+`)
+	before := sourcetest.Snapshot(t, tree.root)
+
+	report := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	if got := deployStepOf(t, report, DeployStepNameValidation); got.Status != DeployStepStatusFailed {
+		t.Errorf("validation is %s, want failed", got.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != DeployProblemKindValidationFailed {
+		t.Errorf("problem is %+v, want validationFailed", report.Problem)
+	}
+	if len(report.Findings) != 1 || report.Findings[0].Kind != DeployFindingKindRequiredConfig ||
+		report.Findings[0].BlockID == nil || *report.Findings[0].BlockID != "check" ||
+		report.Findings[0].Message != "this validate step routes invalid messages to a dead-letter topic but names none" {
+		t.Errorf("findings are %+v, want the fixed requiredConfig error on check", report.Findings)
+	}
+	sameTreeText(t, "a dead-letter validation failure", before, sourcetest.Snapshot(t, tree.root))
 }
 
 func TestDeployLocationFailuresAreTheirKinds(t *testing.T) {
