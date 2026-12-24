@@ -15,9 +15,11 @@
 //     one reparses and compares;
 //  2. a staged graph edit, which Check runs after the write-back stages it
 //     (#97, not landed; see the seam on Resolve);
-//  3. the apply pre-check, which Check runs before internal/workcopy's Apply
-//     (the gate itself is in internal/httpapi, so no workcopy -> conflicts
-//     import exists and workcopy is unchanged).
+//  3. the apply pre-check, which Precheck runs before internal/workcopy's
+//     Apply (the gate itself is in internal/httpapi, so no workcopy ->
+//     conflicts import exists and workcopy is unchanged). It compares and
+//     takes no update, because an apply that goes through shows nobody the
+//     report; the next Derive or Check reports the update and takes it.
 //
 // Snapshots are session state, kept in memory in this process and nowhere
 // else, exactly as #96's imported model is kept nowhere between sessions:
@@ -80,7 +82,9 @@ type Outcome string
 // The outcomes, schema/conflicts.schema.json's conflictOutcome.
 const (
 	// AutoUpdated is a reliable matched stage whose source changed: the
-	// graph block took the source configuration and the snapshot advanced.
+	// graph block takes the source configuration, and the snapshot advances
+	// when the Derive or Check that reports it ends (a Precheck reports it
+	// and leaves it to the next of those).
 	AutoUpdated Outcome = "autoUpdated"
 	// Conflict is a stage that may not be synchronized on a guess; both
 	// versions are kept and the apply is blocked until it is resolved.
@@ -230,6 +234,10 @@ type stage struct {
 	settled        map[string]any
 	hasSettled     bool
 	unmatched      bool
+	// pending marks an update the last compare found and has not taken yet:
+	// Derive and Check take it once every file was visited, so it is taken
+	// only by a trigger whose report names it. Every compare clears it first.
+	pending bool
 }
 
 // snapshot is one tracked source file's session state: the hash of the bytes
@@ -326,11 +334,15 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 	if fault := s.visit(ctx, location, language, path, tracked, isStaged(staged, path)); fault != nil {
 		return nil, fault
 	}
-	return s.reportLocked(location), nil
+	report := s.reportLocked(location)
+	s.advancePending(location)
+	return report, nil
 }
 
-// Check runs the staged-edit and apply-gate triggers: every file already
-// tracked for the pipeline is reparsed, remapped and compared again.
+// Check runs the staged-edit trigger and the query route's recheck: every
+// file already tracked for the pipeline is reparsed, remapped and compared
+// again. The apply gate runs Precheck, the same compare without taking an
+// update.
 //
 // The pipeline is opened through the catalog first, on every call, so the
 // location is validated as every other pipeline route validates it: a root
@@ -342,11 +354,29 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 // answers an empty report, which is not a claim that there is no divergence,
 // only that nothing was derived here to compare with.
 //
-// The cost is one read of pipeline.yaml per call, tracked or not, and the
-// apply gate in internal/httpapi calls Check on every apply.
+// The cost is one read of pipeline.yaml per call, tracked or not.
 //
 // staged is Derive's: whether a path has a staged change, nil for none.
+//
+// An update the compare finds is taken (the graph advances to the source)
+// only after every file was visited without an error, and the report answered
+// carries the graph version from before it: an update is taken only by a
+// trigger whose report names it. A check that stops at an error takes none,
+// so the next one reports them.
 func (s *Store) Check(ctx context.Context, location catalog.Location, staged func(path string) bool) (*Report, error) {
+	return s.check(ctx, location, staged, true)
+}
+
+// Precheck is Check without taking any update: it compares every tracked file
+// and answers the report, and the graph stays where it was, so an update it
+// finds is reported, and taken, by the next Derive or Check. The apply gate
+// in internal/httpapi runs it on every apply, because an apply that goes
+// through shows nobody the report. Its errors are Check's.
+func (s *Store) Precheck(ctx context.Context, location catalog.Location, staged func(path string) bool) (*Report, error) {
+	return s.check(ctx, location, staged, false)
+}
+
+func (s *Store) check(ctx context.Context, location catalog.Location, staged func(path string) bool, advance bool) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	language, fault := s.languageOf(location)
@@ -362,7 +392,34 @@ func (s *Store) Check(ctx context.Context, location catalog.Location, staged fun
 			return nil, fault
 		}
 	}
-	return s.reportLocked(location), nil
+	report := s.reportLocked(location)
+	if advance {
+		s.advancePending(location)
+	}
+	return report, nil
+}
+
+// advancePending takes every update the last compares found in the
+// pipeline: the graph side of each pending stage becomes its source side.
+// The caller holds the mutex and has already drawn the report.
+func (s *Store) advancePending(location catalog.Location) {
+	for _, file := range s.sessions[key(location)] {
+		for _, found := range file.stages {
+			if !found.pending {
+				continue
+			}
+			found.graph, found.hasGraph, found.graphReliable = copyOf(found.source), found.hasSource, found.sourceReliable
+			found.pending = false
+		}
+	}
+}
+
+// clearPending drops every update a file's last compare found and nothing
+// took; the trigger visiting it now decides afresh.
+func clearPending(file *snapshot) {
+	for _, found := range file.stages {
+		found.pending = false
+	}
 }
 
 // isStaged is staged(path), false when staged is nil.
@@ -671,6 +728,7 @@ func objectOf(value pipeline.GraphBlock) map[string]any {
 // stand, the graph is not emptied, and the pipeline's apply is blocked.
 func (s *Store) markMissing(location catalog.Location, path string) {
 	file := s.snapshotFor(location, path)
+	clearPending(file)
 	file.state, file.sha256, file.messages = Missing, "", nil
 	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonMissing, Reliability: Unreliable, Message: Messages[ReasonMissing]}}
 	s.logger.Debug("a tracked source file is gone", "state", string(Missing))
@@ -683,6 +741,7 @@ func (s *Store) markMissing(location catalog.Location, path string) {
 // from a failed parse and the graph is never emptied.
 func (s *Store) markParseFailed(location catalog.Location, path, sha string, messages []string) {
 	file := s.snapshotFor(location, path)
+	clearPending(file)
 	file.state, file.sha256 = ParseFailure, sha
 	file.messages = append([]string{}, messages...)
 	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonParseFailed, Reliability: Unreliable, Message: Messages[ReasonParseFailed]}}
@@ -724,6 +783,7 @@ func (s *Store) snapshotFor(location catalog.Location, path string) *snapshot {
 // first trigger after the staged change is discarded.
 func (s *Store) compare(location catalog.Location, path, sha string, blocks []block, source []byte, staged bool) {
 	file := s.snapshotFor(location, path)
+	clearPending(file)
 	establishing := !file.established
 	file.state, file.sha256, file.messages = Parsed, sha, nil
 	if establishing {
@@ -806,11 +866,11 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 			// second of two: the graph does not advance and both are kept.
 			findings = append(findings, findingFor(found, ReasonStagedChange))
 		default:
-			// The finding is taken before the graph advances, so it carries
-			// the graph version as it stood and the source version it took.
-			finding := findingFor(found, ReasonUpdated)
-			found.graph, found.hasGraph, found.graphReliable = copyOf(entry.version), true, entry.reliable
-			findings = append(findings, finding)
+			// The graph does not advance here: the stage is pending, and
+			// Derive or Check takes the update once the whole trigger ran
+			// clean, so the finding carries the graph version as it stands.
+			found.pending = true
+			findings = append(findings, findingFor(found, ReasonUpdated))
 		}
 	}
 	for _, entry := range blocks {
@@ -850,21 +910,35 @@ func sameIDs(stages []*stage, blocks []block) bool {
 }
 
 // movedIDs reports whether two stages of one type changed and one now reads
-// what the other last read. The ids are then the same but the stages behind
-// them moved, so matching by id would take one stage's configuration from
-// another. stages still hold the version the previous trigger read.
+// what the other last read or what the other's graph version holds. The ids
+// are then the same but the stages behind them moved, so matching by id would
+// take one stage's configuration from another. stages still hold the version
+// the previous trigger read and the graph version as it stands. The two
+// differ after a Precheck, which takes no update, so both are compared: a
+// stage changed against either counts as changed, and a stage reading the
+// other's graph version moved even when it shares nothing with the source
+// the Precheck read.
 func movedIDs(stages []*stage, now map[string]block) bool {
 	changed := make([]*stage, 0, len(stages))
 	for _, found := range stages {
 		entry, present := now[found.blockID]
-		if present && found.hasSource && found.sourceReliable && entry.reliable && !sameValue(found.source, entry.version) {
+		if !present || !entry.reliable {
+			continue
+		}
+		sourceChanged := found.hasSource && found.sourceReliable && !sameValue(found.source, entry.version)
+		graphChanged := found.hasGraph && found.graphReliable && !sameValue(found.graph, entry.version)
+		if sourceChanged || graphChanged {
 			changed = append(changed, found)
 		}
 	}
 	for _, found := range changed {
+		version := now[found.blockID].version
 		for _, other := range changed {
-			if found != other && blockType(found.blockID) == blockType(other.blockID) &&
-				sameValue(now[found.blockID].version, other.source) {
+			if found == other || blockType(found.blockID) != blockType(other.blockID) {
+				continue
+			}
+			if (other.hasSource && other.sourceReliable && sameValue(version, other.source)) ||
+				(other.hasGraph && other.graphReliable && sameValue(version, other.graph)) {
 				return true
 			}
 		}

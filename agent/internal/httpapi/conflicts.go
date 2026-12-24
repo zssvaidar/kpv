@@ -28,7 +28,8 @@ import (
 // agent's three triggers and not before.
 //
 // The apply gate is the third trigger and lives in workcopies.go, as a
-// pre-check before workcopy.Apply: an unresolved conflict answers the
+// pre-check (conflicts.Precheck, which takes no update) before
+// workcopy.Apply: an unresolved conflict answers the
 // ConflictError kind conflict (409) carrying the report, and nothing is
 // applied. It is here rather than in internal/workcopy so that no
 // workcopy -> conflicts import exists and workcopy itself is unchanged.

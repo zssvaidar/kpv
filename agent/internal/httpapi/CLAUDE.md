@@ -290,8 +290,9 @@ The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
 resolutions}`, each resolution exactly `path`, `blockId` and `choice`
   (`keepGraph` or `keepSource`), read token by token, at most 262144 bytes.
   It applies all of them or none
-- `POST /api/workcopies/apply` runs `conflicts.Check` first
-  (`workcopies.go`). A blocked report answers the `ConflictError` kind
+- `POST /api/workcopies/apply` runs `conflicts.Precheck` first
+  (`workcopies.go`), which compares and takes no update: the next query
+  reports and takes it. A blocked report answers the `ConflictError` kind
   `conflict` (409) with the report, and nothing is applied. A refused location
   keeps #43's `WorkcopyError` shape (`gateLocationRefusal`); any other failed
   check answers in the `ConflictError` shape, so a pipeline that does not

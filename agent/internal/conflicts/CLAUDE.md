@@ -3,7 +3,7 @@
 Graph/source conflict detection (#44, slice 1). The package comment in
 `conflicts.go` has the model: triggers, snapshots, reliability, outcomes.
 What this package may import is held by `source_test.go`;
-`internal/httpapi/conflicts.go` serves it and gates the apply with `Check`.
+`internal/httpapi/conflicts.go` serves it and gates the apply with `Precheck`.
 
 - a file is established, not compared, until it has held a good parse once
   (`snapshot.established`): its first clean derivation or, when that did not
@@ -28,12 +28,13 @@ What this package may import is held by `source_test.go`;
   resolutions, an unknown choice, a stage named twice) is checked for every
   resolution first and stays `invalid`, as does keepGraph needing a graph
   version (`TestAResolveNamingNoStandingConflictIsNotFound`)
-- `Check` opens the pipeline through the catalog before it looks at what is
-  tracked, so a pipeline nothing has been derived for is still validated
-  (`notAuthorized`, `rootUnavailable`, `notFound`, `unavailable` as every
-  other pipeline route answers them) and only then answers an empty report.
+- `Check` and `Precheck` open the pipeline through the catalog before they
+  look at what is tracked, so a pipeline nothing has been derived for is
+  still validated (`notAuthorized`, `rootUnavailable`, `notFound`,
+  `unavailable` as every other pipeline route answers them) and only then
+  answers an empty report.
   The cost is one read of `pipeline.yaml` per call, and the apply gate calls
-  `Check` on every apply
+  `Precheck` on every apply
   (`TestCheckValidatesTheLocationEvenWhenNothingIsTracked`)
 - a path catalog reserves is refused by ReadSource: after #28 also
   kpv-messages.json. `Derive` refuses only `catalog.IsPipelineFile` itself;
@@ -53,6 +54,17 @@ What this package may import is held by `source_test.go`;
   while its sides differed. The next trigger compares against the source this
   one stored, so it no longer sees the shift; the mark is what keeps the stage
   from auto-updating there (`TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`)
+- an update is taken only by a trigger whose report names it. The compare
+  marks the stage `pending` and does not advance the graph; `Derive` and
+  `Check` take every pending stage of the pipeline once all files were
+  visited without an error, and the report they answer carries the graph
+  version from before. `Precheck` (the apply gate) takes none, so the next
+  query reports the update once
+  (`TestConflictsAnUpdateSeenByTheApplyIsReportedAtTheNextQuery`), and a check
+  stopped by an error takes none either
+  (`TestConflictsACheckStoppedByAnErrorLosesNoUpdate`). After a `Precheck` a
+  stage's graph and last read source can differ, so `movedIDs` compares
+  against both (`TestConflictsASwapBackAfterThePrecheckIsAConflict`)
 - a stage that would auto-update in a file with a staged change (#43) is a
   `stagedChange` conflict, and the graph does not advance: the staged change
   and the source's are two edits to one file. `Derive` and `Check` take
@@ -99,15 +111,15 @@ What each refusal answers
 
 Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test.go`)
 
-| Criterion                                 | Tests                                                                                                                                                                       |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| the snapshot is tracked                   | `TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing`, `TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk`                                                        |
-| affected files are reparsed               | `TestConflictsTheCheckReparsesEveryTrackedFile`                                                                                                                             |
-| divergence is detected                    | `TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict`                                                                                                                   |
-| both versions are reported                | `TestAStageThatBecomesOpaqueIsAConflictWithBothVersions`                                                                                                                    |
-| auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated`   |
-| concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsAReadableConcurrentEditIsAConflictAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized` |
-| an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                                                                                  |
-| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                                                                         |
-| an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`                                                                     |
-| opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`                                                                     |
+| Criterion                                 | Tests                                                                                                                                                                                                                          |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| the snapshot is tracked                   | `TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing`, `TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk`                                                                                                           |
+| affected files are reparsed               | `TestConflictsTheCheckReparsesEveryTrackedFile`                                                                                                                                                                                |
+| divergence is detected                    | `TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict`, `TestConflictsAnUpdateSeenByTheApplyIsReportedAtTheNextQuery`, `TestConflictsACheckStoppedByAnErrorLosesNoUpdate`                                                   |
+| both versions are reported                | `TestAStageThatBecomesOpaqueIsAConflictWithBothVersions`                                                                                                                                                                       |
+| auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`, `TestConflictsASwapBackAfterThePrecheckIsAConflict`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated` |
+| concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsAReadableConcurrentEditIsAConflictAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized`                                                    |
+| an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                                                                                                                                     |
+| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                                                                                                                            |
+| an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`                                                                                                                        |
+| opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`                                                                                                                        |

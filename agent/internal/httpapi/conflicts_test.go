@@ -1633,6 +1633,85 @@ func TestConflictsTheCheckReparsesEveryTrackedFile(t *testing.T) {
 	}
 }
 
+// TestConflictsAnUpdateSeenByTheApplyIsReportedAtTheNextQuery: the apply's
+// pre-check compares but takes no update, because nobody is shown what it
+// found when the apply goes through. The next query reports the update once,
+// takes it, and the one after has nothing left to report.
+func TestConflictsAnUpdateSeenByTheApplyIsReportedAtTheNextQuery(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+	tree.editSource(t, conflictSourceWith("orders.changed"))
+	if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
+		t.Fatalf("the apply answered %s", answer)
+	}
+
+	file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath)))
+	updated := findingsOf(file, ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Graph["topic"] != "orders.in" || updated[0].Source["topic"] != "orders.changed" {
+		t.Fatalf("the query after the apply reports the update once, got %+v", file.Findings)
+	}
+	if file := oneFile(t, reportOfAnswer(t, tree.query(t, conflictSourcePath))); len(file.Findings) != 0 {
+		t.Fatalf("the update was taken at the query that reported it, got %+v", file.Findings)
+	}
+}
+
+// TestConflictsACheckStoppedByAnErrorLosesNoUpdate: a check that stops at a
+// file it may not read answers the error and takes no update from the files
+// it compared before it, so the next check that runs through reports them.
+func TestConflictsACheckStoppedByAnErrorLosesNoUpdate(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.write(t, "src/a.go", conflictConsumers("a.in"))
+	reportOfAnswer(t, tree.query(t, "src/a.go"))
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+
+	tree.write(t, "src/a.go", conflictConsumers("a.changed"))
+	main := filepath.Join(tree.dir, filepath.FromSlash(conflictSourcePath))
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(tree.dir, "src", "a.go"), main); err != nil {
+		t.Fatal(err)
+	}
+	conflictFailureOf(t, tree.query(t, ""), ConflictErrorKindLink)
+
+	if err := os.Remove(main); err != nil {
+		t.Fatal(err)
+	}
+	tree.editSource(t, conflictSourceWith("orders.in"))
+	report := reportOfAnswer(t, tree.query(t, ""))
+	if len(report.Files) != 2 || report.Files[0].Path != "src/a.go" {
+		t.Fatalf("want src/a.go then src/main.go, got %+v", report.Files)
+	}
+	updated := findingsOf(report.Files[0], ConflictOutcomeAutoUpdated)
+	if len(updated) != 1 || updated[0].Graph["topic"] != "a.in" || updated[0].Source["topic"] != "a.changed" {
+		t.Fatalf("the update the stopped check compared is reported now, got %+v", report.Files[0].Findings)
+	}
+}
+
+// TestConflictsASwapBackAfterThePrecheckIsAConflict: after the apply's
+// pre-check the graph and the last read source differ, because the pre-check
+// took no update. Stages that then read what another stage's graph holds
+// moved, even when they share nothing with the source the pre-check read, and
+// the file fails closed.
+func TestConflictsASwapBackAfterThePrecheckIsAConflict(t *testing.T) {
+	tree := newConflictTree(t, nil)
+	tree.editSource(t, conflictConsumers("a.in", "b.in"))
+	reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+	tree.editSource(t, conflictConsumers("x.in", "y.in"))
+	if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
+		t.Fatalf("the apply answered %s", answer)
+	}
+
+	tree.editSource(t, conflictConsumers("b.in", "a.in"))
+	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+	file := oneFile(t, report)
+	if !report.Blocked || len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
+		t.Fatalf("stages swapped against the graph must be conflicts, got %+v", file.Findings)
+	}
+}
+
 // TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated is the other
 // direction of TestAStageThatBecomesOpaqueIsAConflictWithBothVersions: a stage
 // the graph only holds as opaque code becomes a typed block, which takes a new
