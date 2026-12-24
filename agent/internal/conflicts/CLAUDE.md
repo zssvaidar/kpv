@@ -47,12 +47,19 @@ What this package may import is held by `source_test.go`;
   changed stage that now reads what another changed stage last read as moved,
   and the file fails closed. A delete and an add that share no version with
   the old stages look like edits in place and still auto-update
+- an unmatched stage stays a conflict until it is resolved or its two sides
+  read the same again (`stage.unmatched`). The mark is set when the stage is
+  gone from the source, when only the source has it, or when the file shifted
+  while its sides differed. The next trigger compares against the source this
+  one stored, so it no longer sees the shift; the mark is what keeps the stage
+  from auto-updating there (`TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`)
 - after a keepGraph on a stage the source no longer has, the graph keeps an id
   the source lacks, so every later edit in that file is a conflict and none
   auto-updates, until the stage comes back or the agent restarts
 - `unreliableGraph` is not reachable through the routes: a block id starts
   with the block's type, so a stage that turns from opaque to typed changes
-  its id and is `unmatched`
+  its id and is `unmatched`. A stage only the source has is `unmatched` before
+  its reliability is looked at, because it has no graph side to judge
 - the Go parser's messages carry none of the file's text
   (`internal/goparser`, `withoutSource`). Python's and Node's own messages are
   passed on as they are: they name tokens, and can name an identifier
@@ -83,15 +90,15 @@ What each refusal answers
 
 Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test.go`)
 
-| Criterion                                 | Tests                                                                                                                |
-| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| the snapshot is tracked                   | `TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing`, `TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk` |
-| affected files are reparsed               | `TestConflictsTheCheckReparsesEveryTrackedFile`                                                                      |
-| divergence is detected                    | `TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict`                                                            |
-| both versions are reported                | `TestAStageThatBecomesOpaqueIsAConflictWithBothVersions`                                                             |
-| auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated`         |
-| concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized`              |
-| an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                           |
-| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                  |
-| an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`              |
-| opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`              |
+| Criterion                                 | Tests                                                                                                                                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| the snapshot is tracked                   | `TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing`, `TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk`                                                      |
+| affected files are reparsed               | `TestConflictsTheCheckReparsesEveryTrackedFile`                                                                                                                           |
+| divergence is detected                    | `TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict`                                                                                                                 |
+| both versions are reported                | `TestAStageThatBecomesOpaqueIsAConflictWithBothVersions`                                                                                                                  |
+| auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated` |
+| concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized`                                                                   |
+| an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                                                                                |
+| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                                                                       |
+| an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`                                                                   |
+| opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`                                                                   |

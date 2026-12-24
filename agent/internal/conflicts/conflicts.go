@@ -208,7 +208,12 @@ type Report struct {
 // range it was last seen at, the version each side holds and whether each is
 // reliable. standing marks a graph version the user chose to keep, and
 // settled the source version at that resolution, which is what keeps the same
-// divergence from reporting again.
+// divergence from reporting again. unmatched marks a stage whose block id
+// stopped naming the same stage on both sides — it was gone from the source,
+// or the file shifted while its two sides differed — and it stays set until
+// the two sides read the same again or a resolution clears it, so a later
+// trigger that no longer sees the shift still reports the stage as a conflict
+// and never auto-updates it from another stage's configuration.
 type stage struct {
 	blockID        string
 	start, end     int
@@ -221,6 +226,7 @@ type stage struct {
 	standing       bool
 	settled        map[string]any
 	hasSettled     bool
+	unmatched      bool
 }
 
 // snapshot is one tracked source file's session state: the hash of the bytes
@@ -461,12 +467,12 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 func apply(file *snapshot, found *stage, choice Choice) {
 	switch choice {
 	case KeepGraph:
-		found.standing = true
+		found.standing, found.unmatched = true, false
 		found.settled, found.hasSettled = copyOf(found.source), found.hasSource
 	case KeepSource:
 		found.graph, found.hasGraph = copyOf(found.source), found.hasSource
 		found.graphReliable = found.sourceReliable
-		found.standing, found.settled, found.hasSettled = false, nil, false
+		found.standing, found.settled, found.hasSettled, found.unmatched = false, nil, false, false
 		if !found.hasSource {
 			// The stage is gone from the source and the source wins, so the
 			// graph drops it rather than keeping a block nothing maps to.
@@ -740,24 +746,38 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 			if settledOn(found, nil, false) {
 				continue
 			}
+			found.unmatched = true
 			findings = append(findings, findingFor(found, ReasonUnmatched))
 			continue
 		}
 		matched[found.blockID] = true
 		found.start, found.end = entry.start, entry.end
 		found.source, found.hasSource, found.sourceReliable = copyOf(entry.version), true, entry.reliable
+		// The order matters. A stage only the source has is unmatched before
+		// its reliability is looked at, because it has no graph side to be
+		// reliable or not. A shifted file marks every stage whose sides differ
+		// as unmatched, and the mark keeps it a conflict at the next trigger,
+		// which compares against the source this one stored and so no longer
+		// sees the shift.
 		switch {
 		case settledOn(found, entry.version, true):
 		case found.hasGraph && found.graphReliable == entry.reliable && sameValue(found.graph, entry.version):
+			found.unmatched = false
+		case !found.hasGraph:
+			found.unmatched = true
+			findings = append(findings, findingFor(found, ReasonUnmatched))
 		case !found.graphReliable || !entry.reliable:
+			found.unmatched = found.unmatched || shifted
 			reason := ReasonUnreliableGraph
 			if !entry.reliable {
 				reason = ReasonUnreliableSource
 			}
 			findings = append(findings, findingFor(found, reason))
 		case found.standing:
+			found.unmatched = found.unmatched || shifted
 			findings = append(findings, findingFor(found, ReasonKeptGraph))
-		case shifted:
+		case shifted || found.unmatched:
+			found.unmatched = true
 			findings = append(findings, findingFor(found, ReasonUnmatched))
 		default:
 			// The finding is taken before the graph advances, so it carries
@@ -774,6 +794,7 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 		added := &stage{
 			blockID: entry.blockID, start: entry.start, end: entry.end,
 			source: copyOf(entry.version), hasSource: true, sourceReliable: entry.reliable,
+			unmatched: true,
 		}
 		file.stages = append(file.stages, added)
 		findings = append(findings, findingFor(added, ReasonUnmatched))

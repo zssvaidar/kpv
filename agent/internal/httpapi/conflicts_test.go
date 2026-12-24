@@ -1368,6 +1368,98 @@ func TestConflictsAMovedStageIsNeverAutoUpdated(t *testing.T) {
 	}
 }
 
+// conflictReasons is each block id's conflict reasons in a file, so a test
+// can hold them to staying the same from one trigger to the next.
+func conflictReasons(file ConflictFile) map[string][]ConflictReason {
+	out := map[string][]ConflictReason{}
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		out[blockIDOf(finding)] = append(out[blockIDOf(finding)], finding.Reason)
+	}
+	return out
+}
+
+// resolveEvery resolves every conflict the file holds with one choice.
+func (tree *conflictTree) resolveEvery(t *testing.T, file ConflictFile, choice ConflictChoice) {
+	t.Helper()
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
+		if answer := tree.resolve(t, blockIDOf(finding), choice); answer.Status != http.StatusOK {
+			t.Fatalf("the resolve of %s answered %s", blockIDOf(finding), answer)
+		}
+	}
+}
+
+// TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger: a stage that
+// moved is a conflict until it is resolved or its two sides read the same
+// again. The first query stores the source it read, so the next one no
+// longer sees the move from that reading alone; the stage keeps its
+// unmatched mark instead, every later trigger reports it with the same
+// reason, and the apply stays blocked. Only a resolution lets it through.
+func TestConflictsAnUnmatchedStageStaysAConflictAtEveryTrigger(t *testing.T) {
+	for _, kase := range []struct {
+		name          string
+		before, after []string
+	}{
+		{"inserted before", []string{"a.in"}, []string{"x.in", "a.in"}},
+		{"first deleted", []string{"a.in", "b.in"}, []string{"b.in"}},
+		{"one deleted and one added", []string{"a.in", "b.in"}, []string{"b.in", "c.in"}},
+		{"swapped", []string{"a.in", "b.in"}, []string{"b.in", "a.in"}},
+	} {
+		t.Run(kase.name, func(t *testing.T) {
+			tree := newConflictTree(t, nil)
+			tree.editSource(t, conflictConsumers(kase.before...))
+			reportOfAnswer(t, tree.query(t, conflictSourcePath))
+			revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+			tree.editSource(t, conflictConsumers(kase.after...))
+
+			var first map[string][]ConflictReason
+			var file ConflictFile
+			for trigger := 1; trigger <= 3; trigger++ {
+				report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+				file = oneFile(t, report)
+				if !report.Blocked || len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
+					t.Fatalf("query %d: a moved stage must stay a conflict and never auto-update: %+v", trigger, file.Findings)
+				}
+				reasons := conflictReasons(file)
+				if trigger == 1 {
+					first = reasons
+					continue
+				}
+				if fmt.Sprint(reasons) != fmt.Sprint(first) {
+					t.Fatalf("query %d changed the reasons from %v to %v", trigger, first, reasons)
+				}
+			}
+
+			before := sourcetest.Snapshot(t, tree.root)
+			conflictFailureOf(t, tree.apply(t, revision), ConflictErrorKindConflict)
+			sameTree(t, tree.root, before)
+
+			tree.resolveEvery(t, file, ConflictChoiceKeepSource)
+			if report := reportOfAnswer(t, tree.query(t, conflictSourcePath)); report.Blocked {
+				t.Fatalf("a resolved pipeline is still blocked: %+v", report.Files)
+			}
+			if answer := tree.apply(t, revision); answer.Status != http.StatusOK {
+				t.Fatalf("the apply answered %s", answer)
+			}
+		})
+	}
+
+	t.Run("one of two swapped stages resolved", func(t *testing.T) {
+		tree := newConflictTree(t, nil)
+		tree.editSource(t, conflictConsumers("a.in", "b.in"))
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		tree.editSource(t, conflictConsumers("b.in", "a.in"))
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		if answer := tree.resolve(t, "kafkaSource-1", ConflictChoiceKeepSource); answer.Status != http.StatusOK {
+			t.Fatalf("the resolve answered %s", answer)
+		}
+		report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		reasons := conflictReasons(oneFile(t, report))
+		if !report.Blocked || len(reasons) != 1 || fmt.Sprint(reasons["kafkaSource-2"]) != "[unmatched]" {
+			t.Fatalf("want the other swapped stage still an unmatched conflict, got %v", reasons)
+		}
+	})
+}
+
 // TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk: a snapshot lives in
 // this process only. Forget drops a pipeline's, so a check finds nothing
 // tracked and the next derivation rebuilds the snapshot from the file as it
