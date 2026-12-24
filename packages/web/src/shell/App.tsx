@@ -139,6 +139,12 @@ import {
 } from '../deploy/controller.ts';
 import { DeployPanel } from '../deploy/DeployPanel.tsx';
 import { deployWords } from '../deploy/words.ts';
+import {
+  createSampleController,
+  type SampleController,
+} from '../metadata/controller.ts';
+import { SampledMessages } from '../metadata/SampledMessages.tsx';
+import { metadataWords } from '../metadata/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
 import { reviewWords } from '../review/words.ts';
@@ -230,6 +236,8 @@ export function Shell(props: {
   monitor?: ConnectionMonitor | null;
   /** The deploy view (#32); by default one per opened pipeline. */
   deploy?: DeployController;
+  /** The sampled messages section (#31); by default one per opened pipeline. */
+  samples?: SampleController;
   /**
    * The import flow (#96, slice C); by default one per session, beside the
    * pipelines controller. It lists the importable directories the list
@@ -469,6 +477,28 @@ export function Shell(props: {
     () => deploy?.current() ?? null,
     () => deploy?.current() ?? null,
   );
+  // The sampled messages of the opened pipeline (#31): one controller per
+  // opened entry, its form filled from the pipeline's source. It sends only
+  // when the person asks with Sample.
+  const samples = useMemo(
+    () =>
+      props.samples ??
+      (openedEntry === null
+        ? null
+        : createSampleController(client, {
+            connection: openedEntry.pipeline.source.connection ?? '',
+            topic: openedEntry.pipeline.source.topic,
+          })),
+    [props.samples, openedEntry, client],
+  );
+  useEffect(() => {
+    samples?.setOnline(connectedNow);
+  }, [samples, connectedNow]);
+  const sampleState = useSyncExternalStore(
+    samples?.subscribe ?? noSubscription,
+    () => samples?.current() ?? null,
+    () => samples?.current() ?? null,
+  );
   const stagedFiles = reviewState?.review?.files;
   const stagedPaths = useMemo(
     () => stagedFiles?.map((file) => file.path) ?? noPaths,
@@ -590,14 +620,22 @@ export function Shell(props: {
   // The Kafka block the selection is, if it is one.
   const kafkaRole: KafkaRole | null =
     selected === 'source' || selected === 'destination' ? selected : null;
-  // Whenever a Kafka form is shown, and whenever the connection screen has
-  // read its list again (after each change it makes), the select offers the
-  // names as they are now.
+  // Whenever a Kafka form or the sampled messages section is shown, and
+  // whenever the connection screen has read its list again (after each
+  // change it makes), the select offers the names as they are now.
   const kafkaFormShown = kafkaRole !== null && current !== null;
+  const sampleShown = sampleState?.open === true;
   const connectionList = connectionsState.list;
   useEffect(() => {
-    if (kafkaFormShown) namesController.refresh();
-  }, [namesController, kafkaFormShown, kafkaRole, screen, connectionList]);
+    if (kafkaFormShown || sampleShown) namesController.refresh();
+  }, [
+    namesController,
+    kafkaFormShown,
+    sampleShown,
+    kafkaRole,
+    screen,
+    connectionList,
+  ]);
   const kafkaDraft = (role: KafkaRole): KafkaDraft | null => {
     const draft = current?.drafts[role];
     return draft !== undefined && 'role' in draft ? draft : null;
@@ -825,6 +863,21 @@ export function Shell(props: {
     deploy === null || deployState === null || !deployState.open ? null : (
       <DeployPanel state={deployState} actions={deploy} offline={offline} />
     );
+  // The sampled messages entry (#31): one button that opens the section in
+  // the bottom panel; hidden with no controller and while it is open.
+  const sampleSummary =
+    samples === null || sampleState === null || sampleState.open ? null : (
+      <div className="sample-summary">
+        <button
+          type="button"
+          onClick={() => {
+            samples.show();
+          }}
+        >
+          {metadataWords.show}
+        </button>
+      </div>
+    );
   // The graph/code switch (#15): only for a pipeline opened from disk, never
   // for a fixture, which has neither an entry nor a sources controller here.
   // The code view, once opened, stays mounted in its own wrapper below and
@@ -945,6 +998,7 @@ export function Shell(props: {
             {stagedSummary}
             {generatedSummary}
             {deploySummary}
+            {sampleSummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -975,6 +1029,7 @@ export function Shell(props: {
             {stagedSummary}
             {generatedSummary}
             {deploySummary}
+            {sampleSummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1040,6 +1095,16 @@ export function Shell(props: {
         <span>Agent: {description.label}</span>
         {description.detail === '' ? null : (
           <span className="muted"> {description.detail}</span>
+        )}
+        {samples === null ||
+        sampleState === null ||
+        !sampleState.open ? null : (
+          <SampledMessages
+            state={sampleState}
+            actions={samples}
+            names={namesState}
+            offline={offline}
+          />
         )}
       </footer>
     </div>
