@@ -28,6 +28,8 @@ Areas
   agent-side franz-go sampler, its bounds, message fidelity and failure kinds
 - `agent/internal/replay/CLAUDE.md` - the local replay engine (#29): messages
   run through built-in steps on this machine, with no broker contact
+- `agent/internal/conflicts/CLAUDE.md` - graph/source conflict detection
+  (#44): snapshots, reparse and compare, resolution, the apply gate
 - `agent/internal/projectfs/CLAUDE.md` - the path guard and authorized project
   roots
 - `agent/internal/workcopy/CLAUDE.md` - the managed working copy: staging the

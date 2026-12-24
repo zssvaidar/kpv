@@ -275,6 +275,26 @@ The import endpoints (`importer.go`, #96, slice B)
   tree, whole root unchanged; `import_fixtures_test.go` holds the
   shared fixtures
 
+The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
+
+- `GET /api/pipelines/conflicts?root=&directory=&path=` with a `path` derives
+  that file: the first time establishes its snapshot, later times reparse and
+  compare. Without one it rechecks every tracked file. It watches nothing
+- `POST /api/pipelines/conflicts/resolve` takes `{root, directory?,
+resolutions}`, each resolution exactly `path`, `blockId` and `choice`
+  (`keepGraph` or `keepSource`), read token by token, at most 262144 bytes.
+  It applies all of them or none
+- `POST /api/workcopies/apply` runs `conflicts.Check` first
+  (`workcopies.go`). A blocked report answers the `ConflictError` kind
+  `conflict` (409) with the report, and nothing is applied. A refused location
+  keeps #43's `WorkcopyError` shape (`gateLocationRefusal`); any other failed
+  check answers in the `ConflictError` shape, so a pipeline that does not
+  open is `unreadable` (422) and never waved through. File-level drift stays
+  #43's own `drift` kind
+- failures answer `ConflictError` kinds with fixed sentences from
+  `conflictFailures`. An opaque block's version is the hash of its text and
+  never the text (`conflicts_test.go`, `conflicts_fixtures_test.go`)
+
 The working-copy endpoints (`workcopies.go`, #43)
 
 - `GET /api/workcopies` lists every working copy (an unavailable pipeline with

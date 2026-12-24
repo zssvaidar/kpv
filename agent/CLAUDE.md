@@ -112,6 +112,13 @@ and `projectfs` together.
   `internal/httpapi` holds the replay service (`internal/replay/source_test.go`).
   It never constructs a Kafka client, and no franz-go, Kafka or sarama name is
   reachable from it (`TestNoKafkaClientOrConsumerGroupIsReachableFromThisPackage`)
+- `internal/conflicts` (#44, slice 1) imports `internal/catalog`,
+  `internal/mapping`, `internal/parser`, `internal/pipeline` and
+  `internal/projectfs` (the root's reason kind only) and nothing else in the
+  agent, nor `os`, `io/fs`, `path/filepath`, `embed`, `os/exec`, `syscall`,
+  `net` or `net/http`; no lower package imports it, `internal/workcopy`
+  included, and `internal/httpapi` holds the `*conflicts.Store` and gates the
+  apply with it (`internal/conflicts/source_test.go`). It writes nothing
 - `internal/workcopy` (#43) imports `internal/catalog` and
   `internal/projectfs` and nothing else in the agent, nor `os` or
   `path/filepath`; no lower package imports it, and `internal/httpapi`, which

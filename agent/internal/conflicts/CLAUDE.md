@@ -42,7 +42,25 @@ What this package may import is held by `source_test.go`;
   `link`, `io`) is not a finding: `Derive` and `Check` answer its kind, and
   the apply gate refuses the apply with it
   (`TestConflictsASourceOverTheSizeCapIsRefusedAndSoIsTheApply`)
-- for C6: the store's one mutex is held across the parser run in `visit`.
+- equal block ids do not prove that nothing moved: deleting one stage and
+  adding another of the same type leaves the same ids. `movedIDs` treats a
+  changed stage that now reads what another changed stage last read as moved,
+  and the file fails closed. A delete and an add that share no version with
+  the old stages look like edits in place and still auto-update
+- after a keepGraph on a stage the source no longer has, the graph keeps an id
+  the source lacks, so every later edit in that file is a conflict and none
+  auto-updates, until the stage comes back or the agent restarts
+- `unreliableGraph` is not reachable through the routes: a block id starts
+  with the block's type, so a stage that turns from opaque to typed changes
+  its id and is `unmatched`
+- the Go parser's messages carry none of the file's text
+  (`internal/goparser`, `withoutSource`). Python's and Node's own messages are
+  passed on as they are: they name tokens, and can name an identifier
+- unwired until #97: the staged-edit trigger, graph-side edits, and the
+  staged-text half of keepGraph (today it records the standing version only).
+  `Forget` has no production caller, so closing a pipeline does not drop its
+  snapshots; an agent restart does
+- the store's one mutex is held across the parser run in `visit`.
   The parser bound is `parser.DefaultTimeout` (10 s) per file unless the
   wiring sets `Options.Timeout`, and a timed-out parse is answered at the
   deadline while its goroutine may keep running. So one slow file can hold
@@ -50,3 +68,30 @@ What this package may import is held by `source_test.go`;
   tracked file in a `Check`. The in-process Go parser runs under the same
   harness and deadline (`parser.InProcess`) as the Python and TypeScript
   sidecars
+
+What each refusal answers
+
+| Case                                                 | Query, resolve                             | Apply gate                     |
+| ---------------------------------------------------- | ------------------------------------------ | ------------------------------ |
+| a location the catalog refuses                       | the location's kind                        | the same kind, in #43's shape  |
+| a pipeline that does not open                        | `unreadable` 422                           | `unreadable` 422               |
+| no parser for the language                           | `unavailable` 503                          | `unavailable` 503              |
+| a tracked file over the cap, not text, a link        | that kind (query); a resolve reads no file | that kind                      |
+| an unresolved conflict, a parse failure, a lost file | in the report, `blocked` true              | `conflict` 409 with the report |
+| a resolve of no standing conflict                    | `notFound` 404                             |                                |
+| a malformed resolve, or keepGraph with no graph side | `invalid` 400                              |                                |
+
+Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test.go`)
+
+| Criterion                                 | Tests                                                                                                                |
+| ----------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| the snapshot is tracked                   | `TestAFirstDerivationEstablishesTheSnapshotAndFindsNothing`, `TestConflictsTheSnapshotIsSessionStateRebuiltFromDisk` |
+| affected files are reparsed               | `TestConflictsTheCheckReparsesEveryTrackedFile`                                                                      |
+| divergence is detected                    | `TestAReliableExternalEditIsAutoUpdatedAndIsNotAConflict`                                                            |
+| both versions are reported                | `TestAStageThatBecomesOpaqueIsAConflictWithBothVersions`                                                             |
+| auto-update only where reliable           | `TestConflictsAMovedStageIsNeverAutoUpdated`, `TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated`         |
+| concurrent edits conflict                 | `TestTheConcurrentWriterRaceConflictsAndAppliesNothing`, `TestConflictsConcurrentTriggersAreSerialized`              |
+| an opaque neighbour warns                 | `TestAnEditNextToAnOpaqueBlockWarnsAndLeavesItsBytesAlone`                                                           |
+| a parse failure keeps the last good graph | `TestAParseFailureKeepsTheLastGoodGraphAndRecovers`                                                                  |
+| an unresolved conflict blocks the apply   | `TestAResolvedConflictLetsTheApplyThrough`, `TestConflictsFileLevelDriftStaysItsOwnKindAfterResolution`              |
+| opaque text is never rewritten            | `TestConflictsNothingOnTheResolvePathWritesToTheProject`, `TestConflictsReportsAndLogsCarryNoFileBytes`              |
