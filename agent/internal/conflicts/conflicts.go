@@ -21,6 +21,11 @@
 //     takes no update, because an apply that goes through shows nobody the
 //     report; the next Derive or Check reports the update and takes it.
 //
+// The pipeline save in internal/httpapi runs Precheck too, and refuses the
+// save while a tracked file is one the parser read and refused
+// (File.Unparseable); it is a gate, not a fourth trigger, because it takes no
+// update.
+//
 // Snapshots are session state, kept in memory in this process and nowhere
 // else, exactly as #96's imported model is kept nowhere between sessions:
 // Forget drops a pipeline's, an agent restart drops all of them, and the next

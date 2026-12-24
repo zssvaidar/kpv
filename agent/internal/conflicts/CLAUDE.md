@@ -81,9 +81,16 @@ What this package may import is held by `source_test.go`;
   with the block's type, so a stage that turns from opaque to typed changes
   its id and is `unmatched`. A stage only the source has is `unmatched` before
   its reliability is looked at, because it has no graph side to judge
-- the Go parser's messages carry none of the file's text
-  (`internal/goparser`, `withoutSource`). Python's and Node's own messages are
+- the Go parser's messages carry no identifier or literal from the file
+  (`internal/goparser`, `withoutSource`), and a scanner error can still name
+  the one character it stopped at. Python's and Node's own messages are
   passed on as they are: they name tokens, and can name an identifier
+- locations and paths are compared as exact strings (`key`, the snapshot
+  map), so two spellings of one file on a case-insensitive disk are two
+  entries, each with its own snapshot
+- restore (`POST /api/workcopies/restore`) is not gated: it writes a
+  snapshot back over the project files, and #43's own drift check is what
+  protects an external edit made since
 - unwired until #97: the staged-edit trigger, graph-side edits, and the
   staged-text half of keepGraph (today it records the standing version only).
   `Forget` has no production caller, so closing a pipeline does not drop its
@@ -101,8 +108,8 @@ What this package may import is held by `source_test.go`;
   The parser bound is `parser.DefaultTimeout` (10 s) per file unless the
   wiring sets `Options.Timeout`, and a timed-out parse is answered at the
   deadline while its goroutine may keep running. So one slow file can hold
-  every other pipeline's trigger, query and resolve for up to 10 s per
-  tracked file in a `Check`. The in-process Go parser runs under the same
+  every other pipeline's trigger, query, resolve, apply and save for up to
+  10 s per tracked file in a `Check` or `Precheck`. The in-process Go parser runs under the same
   harness and deadline (`parser.InProcess`) as the Python and TypeScript
   sidecars
 
