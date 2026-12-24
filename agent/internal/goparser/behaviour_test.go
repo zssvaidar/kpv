@@ -2,7 +2,7 @@ package goparser
 
 // What the fixtures cannot reach: the panic recovered at this package's
 // boundary, the context the walk watches, the one answer the same input
-// always gets, and the client table row this parser shares with
+// always gets, what a syntax error's warning leaves out, and the client table row this parser shares with
 // internal/manifests.
 
 import (
@@ -150,5 +150,30 @@ func TestTheUnsupportedClientsAreNotTheCoveredOne(t *testing.T) {
 	}
 	if _, found := unsupportedClient(coveredPackage); found {
 		t.Errorf("%s is named unsupported", coveredPackage)
+	}
+}
+
+// TestASyntaxErrorCarriesNoSourceText: Go copies the literal it stopped at,
+// and the rest of a comment after an invalid //line directive, into its
+// message. The warning keeps what Go expected and the line, and none of the
+// file's text; the tokens and words Go spells itself stay.
+func TestASyntaxErrorCarriesNoSourceText(t *testing.T) {
+	for _, kase := range []struct{ name, source, want string }{
+		{"an identifier", "MARKER main\n", "expected 'package' (line 1)"},
+		{"a string", "package main\n\nvar a = 1 \"MARKER two\"\n", "expected ';' (line 3)"},
+		{"a raw string over lines", "package main\n\nvar a = 1 `MARKER\ntwo\nthree`\n", "expected ';' (line 3)"},
+		{"a raw string that ends like a token", "package main\n\nvar a = 1 `MARKER, found 'EOF'`\n", "expected ';' (line 3)"},
+		{"a rune literal of many characters", "package main\n\nvar a = 1 'MARKER two'\n", "illegal rune literal (line 3)"},
+		{"a line directive", "package main\n\n//line x.go:MARKER two\nvar a = 1\n", "invalid line number (line 3)"},
+		{"a column directive", "package main\n\n//line x.go:1:0\nvar a = 1\n", "invalid column number (line 3)"},
+		{"a keyword", "import \"fmt\"\n", "expected 'package', found 'import' (line 1)"},
+		{"the end of a line", "package main\n\nvar a\n", "expected type, found newline (line 3)"},
+	} {
+		t.Run(kase.name, func(t *testing.T) {
+			result := read(t, []byte(kase.source))
+			if len(result.Warnings) != 1 || result.Warnings[0].Message != kase.want {
+				t.Fatalf("want the one warning %q, got %+v", kase.want, result.Warnings)
+			}
+		})
 	}
 }

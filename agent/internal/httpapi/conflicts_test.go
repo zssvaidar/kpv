@@ -1636,11 +1636,9 @@ func TestConflictsNothingOnTheResolvePathWritesToTheProject(t *testing.T) {
 // log a byte of a file. A marker inside an opaque function is in no answer —
 // the query, the resolve or the apply gate's — and in no log line.
 //
-// A syntax error is the parser's own message, and the Go parser's names the
-// one token it stopped at: "expected 'package', found MARKERq7z (line 1)".
-// That token is accepted and pinned here, and nothing else rides with it: not
-// the rest of its line, not the opaque text further down, and nothing in the
-// logs.
+// A syntax error is answered as what the Go parser expected and the line, with
+// none of the file's text: not the token it stopped at, not a raw string over
+// several lines, and nothing in the logs.
 func TestConflictsReportsAndLogsCarryNoFileBytes(t *testing.T) {
 	// withLoggedStore swaps the tree's store for one whose log is captured,
 	// served by a new server; the routes then log to tree.server.logs.
@@ -1700,28 +1698,26 @@ func TestConflictsReportsAndLogsCarryNoFileBytes(t *testing.T) {
 		tree, logs := withLoggedStore(t)
 		reportOfAnswer(t, tree.query(t, conflictSourcePath))
 		revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
-		tree.editSource(t, "MARKERq7z SURROUNDq7z\n"+withHelperLine(conflictSourceWith("orders.in"), "OPAQUEq7z"))
+		tree.editSource(t, "`MARKERq7z\nSURROUNDq7z`\n"+withHelperLine(conflictSourceWith("orders.in"), "OPAQUEq7z"))
 
 		query := tree.query(t, conflictSourcePath)
 		file := oneFile(t, reportOfAnswer(t, query))
 		if file.State != ConflictFileStateParseFailed {
 			t.Fatalf("want a parseFailed file, got %+v", file)
 		}
-		const accepted = "expected 'package', found MARKERq7z (line 1)"
-		if len(file.Messages) != 1 || file.Messages[0] != accepted {
-			t.Fatalf("want the parser's one message %q, got %q", accepted, file.Messages)
+		const want = "expected 'package' (line 1)"
+		if len(file.Messages) != 1 || file.Messages[0] != want {
+			t.Fatalf("want the parser's one message %q, got %q", want, file.Messages)
 		}
 		gate := tree.apply(t, revision)
 		conflictFailureOf(t, gate, ConflictErrorKindConflict)
 		check := tree.query(t, "")
+		markers := []string{"MARKERq7z", "SURROUNDq7z", "OPAQUEq7z", "append(value"}
 		for name, answer := range map[string]response{"the query": query, "the check": check, "the apply gate": gate} {
-			noneOf(t, name, answer.Body, "SURROUNDq7z", "OPAQUEq7z", "append(value")
-			if strings.Count(answer.Body, "MARKERq7z") != strings.Count(answer.Body, accepted) {
-				t.Fatalf("%s carries the token outside the parser's message: %s", name, answer.Body)
-			}
+			noneOf(t, name, answer.Body, markers...)
 		}
-		noneOf(t, "the store's log", logs.String(), "MARKERq7z", "SURROUNDq7z", "OPAQUEq7z")
-		noneOf(t, "the routes' log", tree.server.logs.String(), "MARKERq7z", "SURROUNDq7z", "OPAQUEq7z")
+		noneOf(t, "the store's log", logs.String(), markers...)
+		noneOf(t, "the routes' log", tree.server.logs.String(), markers...)
 	})
 }
 

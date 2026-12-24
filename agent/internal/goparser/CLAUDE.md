@@ -146,7 +146,9 @@ Every warning it writes is one of these sentences (`document.go`):
 - a build-constrained file: "A build constraint (<the line>) may exclude
   this file, so it was not read as active code."
 - a syntax error: Go's own first message with its line, "<message>
-  (line <n>)", and the status is `unparseable`. The partial tree
+  (line <n>)", without the text Go copied from the file into it
+  (`withoutSource`): an identifier or literal after "found", and the rest of
+  an invalid `//line` directive. The status is `unparseable`. The partial tree
   `go/parser` returns is never read: a stage recognized in half a file would
   be a stage the deployed program does not hold. An empty or whitespace-only
   file is `unparseable` too, because Go needs a package clause ("expected
