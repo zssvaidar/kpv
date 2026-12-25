@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/probe"
 )
@@ -175,6 +177,58 @@ func TestAProbeBodyHasAContentTypeAndASizeCap(t *testing.T) {
 	}
 	if len(prober.calls) != 0 {
 		t.Fatalf("a refused body reached the engine: %+v", prober.calls)
+	}
+}
+
+// deadlineRecorder is the writer the probe route's write deadline is set
+// on: a recorder cannot take one, so this wrapper records the deadline the
+// route asks http.ResponseController for.
+type deadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+	set      bool
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline, w.set = deadline, true
+	return nil
+}
+
+func (w *deadlineRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// A first check builds the probe image, which legitimately takes minutes,
+// so the route extends the write deadline past the server's 30 seconds
+// before the engine runs; an invalid body is refused first and sets none.
+func TestTheProbeRouteExtendsTheWriteDeadlinePastTheServers(t *testing.T) {
+	prober := &fakeProber{result: probe.Result{Reachable: true, Authenticated: true, CheckedWith: probe.CheckedWith}}
+	handler := (&guard{prober: prober}).connectionsProbeRoute()
+
+	before := time.Now()
+	recorder := httptest.NewRecorder()
+	writer := &deadlineRecorder{ResponseWriter: recorder}
+	request := httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{"name":"orders-kafka"}`))
+	request.Header.Set("Content-Type", jsonType)
+	handler(writer, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", recorder.Code, recorder.Body)
+	}
+	if !writer.set {
+		t.Fatal("the route set no write deadline")
+	}
+	if until := writer.deadline.Sub(before); until < probeWriteTimeout-time.Second || until > probeWriteTimeout+time.Second {
+		t.Fatalf("write deadline is %s away, want about %s", until, probeWriteTimeout)
+	}
+	if probeWriteTimeout <= writeTimeout {
+		t.Fatalf("probeWriteTimeout %s does not extend the server's %s", probeWriteTimeout, writeTimeout)
+	}
+
+	recorder = httptest.NewRecorder()
+	writer = &deadlineRecorder{ResponseWriter: recorder}
+	request = httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", jsonType)
+	handler(writer, request)
+	if recorder.Code != http.StatusBadRequest || writer.set {
+		t.Fatalf("an invalid body got %d with a deadline set %v", recorder.Code, writer.set)
 	}
 }
 
