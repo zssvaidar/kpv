@@ -174,6 +174,7 @@ var processImporters = map[string]string{
 	"internal/parser":       "runs a parser sidecar (#37, #38, #39)",
 	"internal/prereq":       "runs the Docker, Compose, python3 and node probes (#51)",
 	"internal/pythonparser": "looks up the PythonParser entry it hands to parser.SidecarScript (#38)",
+	"internal/replay":       "runs a custom-code step's Python or TypeScript file for a local replay, through Run with the PythonCode and NodeCode entries only (#29)",
 	"internal/tsparser":     "looks up the NodeParser entry it hands to parser.SidecarScript (#39)",
 }
 

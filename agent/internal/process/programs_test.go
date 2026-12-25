@@ -4,6 +4,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -124,5 +125,36 @@ func TestLookupAnswersOnlyTableEntries(t *testing.T) {
 	t.Parallel()
 	if _, found := Lookup("pythonParser"); found {
 		t.Fatal("Lookup found a program the table does not have")
+	}
+}
+
+// A replay runs the user's own code with these two entries (#29), so what
+// they pass and allow is pinned exactly: no environment name, no write of
+// __pycache__, and the two bounds.
+func TestTheCustomCodeEntriesAreExactlyThese(t *testing.T) {
+	t.Parallel()
+	want := Limits{Timeout: 90 * time.Second, MaxStdout: 1 << 20}
+	for _, entry := range []struct {
+		name       Name
+		executable string
+		args       []string
+	}{
+		{PythonCode, "python3", []string{"-I", "-B", "-"}},
+		{NodeCode, "node", []string{"--input-type=module", "-"}},
+	} {
+		program, found := Lookup(entry.name)
+		if !found {
+			t.Errorf("the table has no %s", entry.name)
+			continue
+		}
+		if program.executable != entry.executable || !slices.Equal(program.args, entry.args) {
+			t.Errorf("%s is %s %q, want %s %q", entry.name, program.executable, program.args, entry.executable, entry.args)
+		}
+		if len(program.env) != 0 {
+			t.Errorf("%s passes %q through from the agent's environment, want nothing", entry.name, program.env)
+		}
+		if program.limits != want {
+			t.Errorf("%s runs under %+v, want %+v", entry.name, program.limits, want)
+		}
 	}
 }
