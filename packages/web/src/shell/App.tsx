@@ -290,9 +290,9 @@ export const messagesKey = (
 ];
 
 /**
- * What the log controller belongs to (#34): the opened entry's location and
- * pipeline id. It is kept like the other per-opened-entry controllers, and
- * a Save of the same pipeline leaves the same entry values in place.
+ * What the log controller belongs to (#34): the opened pipeline's location
+ * and pipeline id, not the opened entry. A Save of the pipeline replaces the
+ * entry and leaves these equal, so the controller, and the log it holds, stay.
  */
 export const logsKey = (
   opened: OpenedPipeline | null,
@@ -331,8 +331,6 @@ export const leaveQuestion = (
 export function App(props: {
   client: AgentClient | null;
   monitor: ConnectionMonitor;
-  /** A test seam: the log controller for the opened pipeline. */
-  logs?: LogsController | null;
 }) {
   const { client, monitor } = props;
   const state = useSyncExternalStore(
@@ -621,21 +619,23 @@ export function Shell(props: {
     () => deploy?.current() ?? null,
     () => deploy?.current() ?? null,
   );
-  // The container log (#34, slice 2): one controller per opened entry,
-  // active only while the deploy panel is open.
+  // The container log (#34, slice 2): one controller per location and
+  // pipeline id (`logsKey`), not per opened entry, so a Save of the pipeline
+  // keeps the log. Active only while the deploy panel is open, and none
+  // without a monitor.
   const [logsRoot, logsDirectory, logsId] = logsKey(openedEntry);
   const logs = useMemo(
     () =>
       props.logs !== undefined
         ? props.logs
-        : logsRoot === undefined || logsId === undefined
+        : monitor === null || logsRoot === undefined || logsId === undefined
           ? null
           : createLogsController(
               client,
               logsDirectory === undefined
                 ? { root: logsRoot }
                 : { root: logsRoot, directory: logsDirectory },
-              monitor ?? null,
+              monitor,
               logsId,
             ),
     [props.logs, client, monitor, logsRoot, logsDirectory, logsId],

@@ -6,10 +6,12 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { noFilter } from './logs.ts';
+import { emptyView, noFilter } from './logs.ts';
 import { createLogsController } from './logs-controller.ts';
 import { followsEnd, LogSection } from './LogSection.tsx';
+import { logErrorWords, logWords } from './log-words.ts';
 import type { LogsState } from './logs-controller.ts';
+import { deployWords } from './words.ts';
 
 const base: LogsState = {
   online: true,
@@ -34,12 +36,12 @@ const actions = {
   retry: () => undefined,
 };
 
-function render(state: Partial<LogsState>) {
+function render(state: Partial<LogsState>, offline: string | null = null) {
   return renderToStaticMarkup(
     <LogSection
       state={{ ...base, ...state, view: { ...base.view, ...state.view } }}
       actions={actions}
-      offline={null}
+      offline={offline}
     />,
   );
 }
@@ -61,16 +63,78 @@ describe('followsEnd', () => {
 describe('LogSection', () => {
   it('shows each empty state', () => {
     expect(
-      render({ view: { ...base.view, generation: null, unread: true } }),
+      render({ view: { ...base.view, generation: null, unread: false } }),
     ).toContain(
       'No container log yet. It starts with the next successful deploy.',
     );
-    expect(render({ view: { ...base.view, unread: true } })).toContain(
-      'Reading the log…',
-    );
+    expect(
+      render({ reading: true, view: { ...base.view, unread: true } }),
+    ).toContain('Reading the log…');
     expect(
       render({ view: { ...base.view, unread: false, lines: [] } }),
     ).toContain('No lines yet.');
+  });
+
+  it('a failed first read shows the failure and claims nothing about a log', () => {
+    const html = render({
+      view: emptyView,
+      failure: { error: 'io', message: 'm' },
+    });
+    expect(html).toContain(logErrorWords.io);
+    expect(html).not.toContain(logWords.reading);
+    expect(html).not.toContain(logWords.noRun);
+  });
+
+  it('a read in flight with lines on screen does not say Reading', () => {
+    const html = render({
+      reading: true,
+      view: {
+        ...base.view,
+        unread: true,
+        lastSeq: 1,
+        lines: [{ seq: 1, stream: 'out', text: 'on screen' }],
+      },
+    });
+    expect(html).toContain('on screen');
+    expect(html).not.toContain(logWords.reading);
+  });
+
+  it('an unread view offline claims nothing about a log', () => {
+    const html = render(
+      { online: false, view: emptyView },
+      'The agent is not running.',
+    );
+    expect(html).not.toContain(logWords.reading);
+    expect(html).not.toContain(logWords.noRun);
+    expect(html).not.toContain(logWords.noLines);
+  });
+
+  it('a filter that hides every line says so while a missing marker stays', () => {
+    const html = render({
+      filter: { ...noFilter, search: 'nowhere' },
+      view: {
+        ...base.view,
+        lastSeq: 3,
+        lines: [
+          { seq: 1, stream: 'out', text: 'one' },
+          { seq: 3, stream: 'out', text: 'three' },
+        ],
+      },
+    });
+    expect(html).toContain(logWords.noMatch);
+    expect(html).toContain('1 line not received yet');
+  });
+
+  it('an ended run without lines does not say No lines yet', () => {
+    const html = render({ view: { ...base.view, ended: 'stopped' } });
+    expect(html).toContain('The log ended.');
+    expect(html).not.toContain(logWords.noLines);
+  });
+
+  it('says it is unavailable offline as the deploy panel does', () => {
+    expect(render({ online: false }, 'The agent is not running.')).toContain(
+      deployWords.unavailable('The agent is not running.'),
+    );
   });
 
   it('shows lines in order', () => {

@@ -11,7 +11,7 @@ import type { DeployError } from '@kpv/schema';
 
 import { problemWords } from '../blocks/source-buffer.ts';
 import type { RequestProblem } from '../connection/describe.ts';
-import type { LogFilter, LogView } from './logs.ts';
+import type { LogFilter } from './logs.ts';
 import { logRows } from './logs.ts';
 import type { LogsController, LogsState } from './logs-controller.ts';
 import {
@@ -22,6 +22,7 @@ import {
   severityFilterWords,
   severityWords,
 } from './log-words.ts';
+import { deployWords } from './words.ts';
 
 type LogActions = Pick<LogsController, 'setFilter' | 'retry'>;
 
@@ -40,11 +41,18 @@ const failureSentence = (error: DeployError): string =>
 const problemSentence = (problem: RequestProblem): string =>
   problemWords(problem);
 
-function lineLabel(view: LogView): string {
+/**
+ * What stands above the rows while there is no line, or null. It says only
+ * what is known: an unread view with no read in flight (the read failed, the
+ * agent is away, or none was sent yet) knows nothing of a log, and an ended
+ * run is said by its own marker.
+ */
+function emptyWords({ view, reading }: LogsState): string | null {
+  if (view.lines.length > 0) return null;
+  if (reading) return logWords.reading;
+  if (view.unread) return null;
   if (view.generation === null) return logWords.noRun;
-  if (view.unread) return logWords.reading;
-  if (view.lines.length === 0) return logWords.noLines;
-  return '';
+  return view.ended === null ? logWords.noLines : null;
 }
 
 export function LogSection(props: {
@@ -89,7 +97,9 @@ export function LogSection(props: {
   };
 
   const hasProblem = state.failure !== null || state.problem !== null;
-  const intro = lineLabel(view);
+  const empty = emptyWords(state);
+  const noMatch =
+    view.lines.length > 0 && !rows.some((row) => row.kind === 'line');
   return (
     <section className="log-section" aria-label={logWords.title}>
       <div className="log-head">
@@ -114,7 +124,7 @@ export function LogSection(props: {
 
       {offline === null ? null : (
         <p className="log-message" role="status">
-          {offline}
+          {deployWords.unavailable(offline)}
         </p>
       )}
       {state.failure === null ? null : (
@@ -172,17 +182,16 @@ export function LogSection(props: {
       </div>
       <p className="log-hint">{logWords.levelHint}</p>
 
-      {intro !== '' ? <p className="log-message">{intro}</p> : null}
+      {empty === null ? null : <p className="log-message">{empty}</p>}
       <div
         ref={regionRef}
         className="log-lines"
+        role="region"
         tabIndex={0}
         aria-label={logWords.title}
         onScroll={onScroll}
       >
-        {rows.length === 0 && intro === '' ? (
-          <p className="log-message">{logWords.noMatch}</p>
-        ) : null}
+        {noMatch ? <p className="log-message">{logWords.noMatch}</p> : null}
         {rows.map((row, index) => {
           if (row.kind === 'newRun') {
             return (
