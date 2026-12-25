@@ -19,9 +19,10 @@ log events; its snapshot route is below.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
-`internal/connectionenv`, `internal/pipeline`, `internal/predeploy`,
-`internal/prereq`, `internal/process`, `internal/projectfs`, and nothing
-else in the agent, nor `os` or `path/filepath`. No lower package imports
+`internal/connectionenv`, `internal/parser` (the harness only),
+`internal/pipeline`, `internal/predeploy`, `internal/prereq`,
+`internal/process`, `internal/projectfs`, and nothing else in the agent,
+nor `os` or `path/filepath`, nor a parser package. No lower package imports
 it; `internal/httpapi` holds a `*Store` in `Options.Deploy` and imports
 only this package of the pieces here. `cmd/agent` wires it like
 `internal/generated`'s store, over the same catalog and guard.
@@ -37,10 +38,19 @@ publishes nothing; its status query still answers from the same state.
 ## Selection
 
 The constructor takes the catalog, the guard, the runtime-by-language
-pairs, an always-on `GeneratorFactory`, a `ProjectNamer`, the
-`connectionenv.Mapping` and a logger — everything generator-shaped
-arrives as a value, so this package imports no generator package.
-`cmd/agent` wires three pairs, `{LanguagePython, python.New()}`,
+pairs, the parser-by-language pairs (`[]LanguageParser`, shaped like
+`conflicts.LanguageParser`), an always-on `GeneratorFactory`, a
+`ProjectNamer`, the `connectionenv.Mapping` and a logger — everything
+generator- and parser-shaped arrives as a value, so this package imports
+no generator or parser package. `New` answers `invalid` for an empty
+language, a nil parser, a duplicate parser language, and a wired
+generator language with no parser, so a deploy can never skip its custom
+code without saying so; a parser for a language with no generator is
+allowed. `cmd/agent` wires `pythonparser.New`, `tsparser.New` and
+`goparser.New` with `parser.Options{}`, as the conflict store builds its
+own.
+
+For generation, `cmd/agent` wires three pairs, `{LanguagePython, python.New()}`,
 `{LanguageTypescript, typescript.New()}` and `{LanguageGo,
 golang.New()}` (#17–#19), a factory returning
 `[]codegen.Generator{compose.NewFor(loc.Root, loc.Directory),
@@ -78,36 +88,48 @@ stop and a recreate have their own lists, under "Stop and recreate"):
    the location below are the only pre-report failures besides the
    location kinds (`invalid`, `notAuthorized`, `rootUnavailable` with
    its reason, `notFound`, `unreadable`, `unavailable`, `io`).
-2. **validation** (#36, slice 1) — `predeploy.Check(runCtx,
-predeploy.Input{JSON: found.document.JSON})`, after the location is
-   settled and before the environment write and generation. It is a
-   pure check over the opened pipeline document and writes nothing. Its
-   findings go into the report's `Findings` (always present, empty when
-   clean; `internal/predeploy` holds the schema attribution and
-   fixed-sentence rules, the required-config checks and the slice-1
-   limits). An error-level finding fails this step: the report carries
-   problem `validationFailed` and the findings, nothing is written,
-   generated or built (no `.env`, no `generated/`, and no compose call
-   beyond the prerequisite probes), and the environment, generate, up
-   and cleanup steps are skipped; the single-flight slot is released on
-   the normal return like any other report. Warnings-only findings let
-   the deploy proceed. Slice 1 emits only error-level `schema` and
-   `requiredConfig` findings — no warning path is reachable until slice
-   2's checks exist, so warning-proceed is held by the shared fixtures
-   only. A schema-invalid `pipeline.yaml` is refused by `catalog.Open`
-   before deploy runs, so `schema` findings are tested at `Check`; an
-   empty custom-code `entrypoint` is schema-invalid too, while the
-   missing-`customCode` and missing-`deadLetterTopic` cases are
-   schema-valid and reach the route.
+2. **validation** (#36) — `predeploy.Check(runCtx, predeploy.Input{…})`
+   after the location is settled and before the environment write and
+   generation, for a deploy and a recreate (a stop validates nothing).
+   The input is the opened document's `JSON`, `ConnectionProblems` from
+   `s.environment.Check(found.plan)` (the connection refusals, answered
+   without reading or writing the `.env`), `ReadSource` over
+   `s.catalog.ReadSource` at the document's location, and the wired
+   `Parsers`. Custom code is read and parsed, never run. Its findings go
+   into the report's `Findings` (always present, empty when clean;
+   `internal/predeploy` holds every kind, sentence and order). An
+   error-level finding fails this step: the report carries problem
+   `validationFailed` and the findings, nothing is written, generated or
+   built (no `.env`, no `generated/`, and no compose call beyond the
+   prerequisite probes), and every later step is skipped; the
+   single-flight slot is released on the normal return like any other
+   report. A `syntaxUnchecked` warning (no parser program, a parser that
+   crashed, timed out or failed on the file itself) rides along and the
+   deploy proceeds. A schema-invalid `pipeline.yaml` is refused by
+   `catalog.Open` before deploy runs, so `schema` findings are tested at
+   `Check`; an empty custom-code `entrypoint` is schema-invalid too.
 3. **environment** — `connectionenv.Apply` over the model (both Kafka
    blocks' ids and connections, the pipeline's
-   `runtimeConfiguration.environmentVariableNames`). A refusal stops
-   the deploy here with problem `environmentRefused` naming the
-   variable, block and connection when the refusal has them, never a
-   value; nothing is generated and no docker invocation beyond the
-   probes has happened. A successful write stands even when a later
-   step stops the deploy — the order is locked: env refusal stops
-   before generation, conflicts stop before up.
+   `runtimeConfiguration.environmentVariableNames`). What is left for it
+   after validation is what needs the `.env` — a missing bootstrap
+   variable, a user line outside the marker block on a reserved name, a
+   refused `.env` read or write — and a connection changed in the store
+   between validation and the write. A refusal stops the deploy here
+   with problem `environmentRefused` naming the variable, block and
+   connection when the refusal has them, never a value; nothing is
+   generated and no docker invocation beyond the probes has happened. A
+   successful write stands even when a later step stops the deploy — the
+   order is locked: env refusal stops before generation, conflicts stop
+   before up.
+
+   **The cancel rule.** Before `Apply`, the step looks at the run's
+   context. A run canceled by then (during validation, whose unparsed
+   files are then `syntaxUnchecked` warnings, so validation is ok) fails
+   this step with problem `environmentRefused` and no other field, emits
+   the same step events as any environment failure, skips every later
+   step, writes nothing and calls no compose. That is how a cancel
+   inside `Apply` is reported already, so there is no new problem kind.
+
 4. **generate** — `codegen.Run` with `[runtime, always-on...]`. A
    conflict (a hand-edited or otherwise unoverwritable generated file)
    stops the deploy with problem `conflicts` listing the paths Run
@@ -394,7 +416,7 @@ with no viewers:
   follower as `replaced` just before its own up; if that up fails no
   new follower starts and the old ring stays queryable with `ended:
 replaced`. A deploy blocked earlier (by validation, an environment
-  refusal or a generation failure) never reaches that stop, so the
+  refusal, a cancel before the write or a generation failure) never reaches that stop, so the
   running follower keeps its generation and keeps following. A
   recreate stops it as `replaced` just before its down, a stop as
   `stopped` just before its own, and cleanup-down as `stopped` before
@@ -561,7 +583,8 @@ query and a nil service answering the uniform rejection. The schema is
 `schema/deploy.schema.json`; error kinds, pairings (one operation's steps in
 order, output only on down/up/cleanup, `downFailed` exactly when the down
 step failed, findings always present and empty when clean, `blockId` absent
-exactly on a pipeline-level finding, `syntaxUnchecked` only as a warning and
+only on a schema finding about the pipeline and on the reserved-name
+connection finding, `syntaxUnchecked` only as a warning and
 the other five kinds only as errors, the validation step failed exactly when
 an error-level finding is reported, problem exactly when a step failed with
 `validationFailed` only on the failed validation step, each other problem
@@ -590,12 +613,25 @@ Feature first, through the real surfaces:
   (whole value and 10-byte prefix) from the report and log on both the
   up and the cleanup-down paths, a cleanup down that itself fails
   asserted against the up's unmasked problem, cancel mid-up with
-  cleanup recorded, unavailable language, `New`'s wiring refusals, and
-  validation failure blocking before the environment write (custom-code
-  step without `customCode`: byte-identical tree snapshot, no `.env` or
-  `generated/`, no compose call beyond probes, problem
-  `validationFailed` with the error finding on the step, slot released
-  so the second deploy is blocked again rather than `busy`).
+  cleanup recorded, unavailable language, `New`'s wiring refusals (the
+  parser cases among them: a nil parser, an empty or duplicate parser
+  language, a generator without a parser), and validation failure
+  blocking before the environment write (custom-code step without
+  `customCode`: byte-identical tree snapshot, no `.env` or `generated/`,
+  no compose call beyond probes, problem `validationFailed` with the
+  error finding on the step, slot released so the second deploy is
+  blocked again rather than `busy`). The env refusal case keeps the
+  stored connections and plants a user line
+  `KPV_SOURCE_BOOTSTRAP_SERVERS=mine` outside the kpv block, which only
+  `Apply` can see. `TestACancelDuringValidationStopsBeforeTheEnvironment`
+  (deploy and recreate) wires a `parser.InProcess` parser that signals it
+  has started and waits for its context, cancels, and holds the
+  syntaxUnchecked warning, the failed environment step with a bare
+  `environmentRefused`, an unchanged tree and no compose call, with no
+  sleep. `TestDeployReportsEveryFindingInOrder` holds two errors and a
+  warning from two steps and a connection in `Check`'s order. The trees
+  wire the real Python parser (`newStore`); `newStoreParsing` and
+  `newDeployTreeParsing` take another.
   `internal/process/compose_test.go` holds the slot and directory
   validation at `process`'s own surface (a planted `../x`,
   leading-dash, uppercase and over-length project and a missing/file
@@ -622,17 +658,27 @@ Feature first, through the real surfaces:
   unchanged. `internal/process/stream_test.go` holds the streaming
   variant at `process`'s surface; `internal/httpapi`'s
   `deploy_streaming_test.go` holds the status/cancel routes and the
-  publisher adapter over the real channel. `deploy_test.go`'s route
-  tests also cover the validation block through the route (including a
-  `validate` step with `deadLetter` and no `deadLetterTopic`), the slot
-  release, and the finished stream event's report equal to the POST
-  report with the validation step and empty findings. Harness limits:
-  slice 1 cannot produce a warning finding, so warnings-proceed is
-  fixture-held and waits for slice 2; a schema-invalid document cannot
+  publisher adapter over the real channel. `internal/httpapi`'s
+  `deploy_test.go` also covers the validation block through the route
+  (including a `validate` step with `deadLetter` and no
+  `deadLetterTopic`), the slot release, and the finished stream event's
+  report equal to the POST report with the validation step and empty
+  findings; `TestDeployValidationFindingsThroughTheRoute` takes one
+  finding each through the POST (an unknown connection, a SASL password
+  with a line feed that is nowhere in the answer, a reserved `KPV_` name
+  with no `blockId` in the JSON, a Python syntax error, a missing file,
+  a filter expression that does not parse); valid Python custom code
+  deploys with its top-level code never run; a `PATH` of only the fake
+  docker's directory gives one `syntaxUnchecked` warning and the deploy
+  goes on through its up; and a recreate with an unknown connection runs
+  neither down nor up. Harness limits: a schema-invalid document cannot
   be opened through the catalog, so schema findings are `Check`-only;
   the empty-entrypoint required-config case is schema-invalid too and
-  `Check`-only; no Docker daemon or broker is needed for these tests
-  (the fake docker on PATH covers probes and absence of compose calls).
+  `Check`-only; the fake-docker trees' `PATH` holds a `node` too old for
+  the TypeScript parser here, so TypeScript and Go syntax are held at
+  `Check` and the deploy tests use Python; no Docker daemon or broker is
+  needed for these tests (the fake docker on PATH covers probes and
+  absence of compose calls).
 - `stop_test.go` (#33) — the same fake docker, with the modes
   `sleepdown` and `echoenvdown` beside the older ones: a stop's exact
   one docker call, report, events, unchanged files and log end reason;
