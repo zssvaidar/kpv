@@ -142,7 +142,11 @@ export function createStatusController(
     entry.query = 'inFlight';
     const ticket = entry.ticket;
     const sentIn = epoch;
-    void client.deployStatus(entry.target.location).then((result) => {
+    // A call that throws is an unanswered one, so its slot is freed.
+    const answer = client
+      .deployStatus(entry.target.location)
+      .catch(() => ({ kind: 'unreachable' as const }));
+    void answer.then((result) => {
       // A disconnect since freed every slot and dropped this answer.
       if (sentIn !== epoch) return;
       inFlight -= 1;
