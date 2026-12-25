@@ -44,6 +44,24 @@ const cancelledReport = {
   problem: { kind: 'upFailed', processKind: 'canceled' },
 };
 
+const stoppedReport = {
+  steps: [{ step: 'down', status: 'ok', output: 'fake-down-ok\n' }],
+  findings: [],
+};
+
+const recreatedReport = {
+  steps: [
+    { step: 'prerequisites', status: 'ok' },
+    { step: 'validation', status: 'ok' },
+    { step: 'environment', status: 'ok' },
+    { step: 'generate', status: 'ok' },
+    { step: 'down', status: 'ok', output: 'fake-down-ok\n' },
+    { step: 'up', status: 'ok', output: 'fake-up-ok\n' },
+    { step: 'cleanup', status: 'skipped' },
+  ],
+  findings: [],
+};
+
 class FakeMonitor implements ConnectionMonitor {
   handlers = new Set<ChannelMessageHandler>();
   sent: { command: string; pipelineId: string }[] = [];
@@ -126,6 +144,30 @@ async function goOnline(
 
 const stepStatus = (controller: DeployController, step: string) =>
   controller.current().steps.find((row) => row.step === step)?.status;
+
+/** The rows as step:status, in the order they are shown. */
+const rows = (controller: DeployController) =>
+  controller.current().steps.map((row) => `${row.step}:${row.status}`);
+
+/** Sends one run's events: started, then each step:status in turn, all
+ * numbered. Answers how to send its finished event. */
+const narrate = (monitor: FakeMonitor, ...steps: string[]) => {
+  let seq = 1;
+  const emit = (payload: Record<string, unknown>) =>
+    monitor.emit(message('orders', { deployId: 'd1', seq: seq++, ...payload }));
+  const send = (...more: string[]) => {
+    for (const word of more) {
+      const [step, status] = word.split(':');
+      emit({ event: 'step', step, status });
+    }
+  };
+  emit({ event: 'started' });
+  send(...steps);
+  return {
+    send,
+    finish: (report: unknown) => emit({ event: 'finished', report }),
+  };
+};
 
 describe('parseDeployEvent', () => {
   it('accepts each event kind and refuses malformed payloads whole', () => {
@@ -411,5 +453,143 @@ describe('the deploy controller', () => {
     await goOnline(agent, controller);
     expect(monitor.watches).toEqual(['orders', 'orders']);
     expect(monitor.held.get('orders')).toBe(1);
+  });
+});
+
+describe('the step rows follow the operation', () => {
+  it('shows a stop as its one down row', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    const run = narrate(monitor, 'down:running');
+    expect(rows(controller)).toEqual(['down:running']);
+    expect(controller.current().currentStep).toBe('down');
+    run.send('down:ok');
+    expect(rows(controller)).toEqual(['down:ok']);
+    run.finish(stoppedReport);
+    expect(rows(controller)).toEqual(['down:ok']);
+    expect(controller.current().report).toEqual(stoppedReport);
+  });
+
+  it('puts a recreate’s down row before its up', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    const run = narrate(
+      monitor,
+      'prerequisites:ok',
+      'validation:ok',
+      'environment:ok',
+      'generate:ok',
+    );
+    expect(rows(controller)).toHaveLength(6);
+    run.send('down:running');
+    expect(rows(controller)).toEqual([
+      'prerequisites:ok',
+      'validation:ok',
+      'environment:ok',
+      'generate:ok',
+      'down:running',
+      'up:skipped',
+      'cleanup:skipped',
+    ]);
+    run.send('down:ok', 'up:running');
+    expect(rows(controller).slice(4)).toEqual([
+      'down:ok',
+      'up:running',
+      'cleanup:skipped',
+    ]);
+    run.finish(recreatedReport);
+    expect(rows(controller)).toEqual(
+      recreatedReport.steps.map(({ step, status }) => `${step}:${status}`),
+    );
+  });
+
+  it('keeps the failed row of a recreate that stopped before its down', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    narrate(
+      monitor,
+      'prerequisites:ok',
+      'validation:failed',
+      'environment:skipped',
+      'generate:skipped',
+      'down:skipped',
+      'up:skipped',
+      'cleanup:skipped',
+    );
+    expect(rows(controller)).toEqual([
+      'prerequisites:ok',
+      'validation:failed',
+      'environment:skipped',
+      'generate:skipped',
+      'down:skipped',
+      'up:skipped',
+      'cleanup:skipped',
+    ]);
+  });
+
+  it('never shows a down row for a plain deploy', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    const deployRows = cleanReport.steps.map(({ step }) => step);
+    const shown = () => controller.current().steps.map(({ step }) => step);
+    expect(shown()).toEqual(deployRows);
+    const run = narrate(monitor);
+    for (const { step, status } of cleanReport.steps) {
+      if (status === 'ok') run.send(`${step}:running`);
+      run.send(`${step}:${status}`);
+      expect(shown()).toEqual(deployRows);
+    }
+    run.finish(cleanReport);
+    expect(shown()).toEqual(deployRows);
+  });
+
+  it('reads a running status at down as a stop until an up event shows a recreate', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller, {
+      running: true,
+      deployId: 'd1',
+      step: 'down',
+      tail: [],
+      state: 'running',
+      derivedAt: '2026-12-19T00:00:00Z',
+    });
+    expect(rows(controller)).toEqual(['down:running']);
+    const step = (seq: number, name: string, status: string) =>
+      monitor.emit(
+        message('orders', {
+          event: 'step',
+          deployId: 'd1',
+          seq,
+          step: name,
+          status,
+        }),
+      );
+    step(11, 'down', 'ok');
+    expect(rows(controller)).toEqual(['down:ok']);
+    step(12, 'up', 'running');
+    expect(rows(controller)).toEqual([
+      'prerequisites:ok',
+      'validation:ok',
+      'environment:ok',
+      'generate:ok',
+      'down:ok',
+      'up:running',
+      'cleanup:skipped',
+    ]);
+  });
+
+  it('shows a finished stop from the status query', async () => {
+    const { agent, controller } = setup();
+    await goOnline(agent, controller, {
+      running: false,
+      deployId: 'd1',
+      tail: ['fake-down-ok'],
+      report: stoppedReport,
+      state: 'stopped',
+      derivedAt: '2026-12-19T00:00:00Z',
+    });
+    expect(rows(controller)).toEqual(['down:ok']);
+    expect(controller.current().report).toEqual(stoppedReport);
+    expect(controller.current().tail).toEqual(['fake-down-ok']);
   });
 });
