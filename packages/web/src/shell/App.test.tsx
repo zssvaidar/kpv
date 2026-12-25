@@ -805,7 +805,8 @@ describe('the log entry of an opened pipeline (#34)', () => {
       monitor,
       graphFixtures['every-block-type']?.id ?? 'orders',
     );
-    deploy.setOnline(!disconnected);
+    // Opened while connected; the agent goes away afterwards.
+    deploy.setOnline(true);
     agent.next('GET', '/api/pipelines/deploy').answer(
       json(200, {
         running: false,
@@ -815,6 +816,7 @@ describe('the log entry of an opened pipeline (#34)', () => {
       }),
     );
     await agent.settle();
+    if (disconnected) deploy.setOnline(false);
     const logs = createLogsController(
       agent.client,
       location,
