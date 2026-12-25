@@ -7,6 +7,8 @@
 package replay
 
 import (
+	"go/ast"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -17,17 +19,21 @@ const module = "github.com/zssvaidar/kpv/agent"
 
 // agentPackages are the agent packages this one may use. Replay opens a
 // pipeline through the catalog, reads its model, resolves its expressions,
-// and carries a root's unavailability reason; nothing else.
+// carries a root's unavailability reason, and starts the interpreter a
+// custom-code step needs through internal/process; nothing else.
 var agentPackages = map[string]string{
 	module + "/internal/catalog":    "../catalog",
 	module + "/internal/expression": "../expression",
 	module + "/internal/pipeline":   "../pipeline",
+	module + "/internal/process":    "../process",
 	module + "/internal/projectfs":  "../projectfs",
 }
 
-// Nothing here reaches a file, a process or the network: every file a
-// replay could want is already behind the catalog, and nothing here starts
-// or dials anything.
+// Nothing here reaches a file or the network itself: every file a replay
+// could want is already behind the catalog, and nothing here dials anything.
+// A process is started through internal/process alone, whose table fixes what
+// runs. embed is allowed for one thing, the two scripts code.go writes to an
+// interpreter's stdin.
 func TestThisPackageImportsOnlyTheCatalogModelAndEvaluator(t *testing.T) {
 	t.Parallel()
 	banned := map[string]string{
@@ -35,9 +41,8 @@ func TestThisPackageImportsOnlyTheCatalogModelAndEvaluator(t *testing.T) {
 		"io/fs":         "it reaches no file",
 		"io/ioutil":     "it reaches no file",
 		"path/filepath": "it reaches no file",
-		"embed":         "it embeds nothing",
-		"os/exec":       "it starts no process",
-		"syscall":       "it starts no process",
+		"os/exec":       "it starts a process through internal/process only",
+		"syscall":       "it starts a process through internal/process only",
 		"net":           "it opens no connection",
 		"net/http":      "it opens no connection",
 	}
@@ -53,9 +58,57 @@ func TestThisPackageImportsOnlyTheCatalogModelAndEvaluator(t *testing.T) {
 			t.Errorf("internal/replay imports %s, which is not the standard library", path)
 		}
 	}
+	if !found["embed"] {
+		t.Error("internal/replay no longer embeds its scripts, so embed belongs on the banned list again")
+	}
 	for path := range agentPackages {
 		if !found[path] {
 			t.Errorf("internal/replay no longer imports %s, so this test is looking at the wrong thing", path)
+		}
+	}
+}
+
+// What this package may do with internal/process: run its own two entries
+// and read how a run failed. Every other entry point (RunCompose, RunProbe)
+// and every other program would let a replay start something that is not the
+// user's custom code. Only code.go does any of it.
+func TestOnlyCodeGoStartsAProcessAndOnlyItsTwoPrograms(t *testing.T) {
+	t.Parallel()
+	allowed := map[string]bool{"Run": true, "Lookup": true, "KindOf": true, "PythonCode": true, "NodeCode": true}
+	used := map[string]bool{}
+	_, files := sourcetest.Files(t, ".")
+	for name, file := range files {
+		for _, spec := range file.Imports {
+			if spec.Path.Value != `"`+module+`/internal/process"` {
+				continue
+			}
+			if filepath.Base(name) != "code.go" {
+				t.Errorf("%s imports internal/process; only code.go may", name)
+			}
+			if spec.Name != nil {
+				t.Errorf("%s imports internal/process as %s, which hides its names from this test", name, spec.Name.Name)
+			}
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			selector, isSelector := node.(*ast.SelectorExpr)
+			if !isSelector {
+				return true
+			}
+			if of, isIdent := selector.X.(*ast.Ident); !isIdent || of.Name != "process" {
+				return true
+			}
+			used[selector.Sel.Name] = true
+			// The Kind constants are what KindOf answers, not a way to run
+			// anything.
+			if !allowed[selector.Sel.Name] && !strings.HasPrefix(selector.Sel.Name, "Kind") {
+				t.Errorf("%s uses process.%s", name, selector.Sel.Name)
+			}
+			return true
+		})
+	}
+	for name := range allowed {
+		if !used[name] {
+			t.Errorf("internal/replay no longer uses process.%s, so this test is looking at the wrong thing", name)
 		}
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -72,6 +73,13 @@ type replayTree struct {
 
 func newReplayTree(t *testing.T, options replay.Options) *replayTree {
 	t.Helper()
+	return newLoggedReplayTree(t, options, discardLogger())
+}
+
+// newLoggedReplayTree is newReplayTree with the replay service logging to
+// logger.
+func newLoggedReplayTree(t *testing.T, options replay.Options, logger *slog.Logger) *replayTree {
+	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -100,7 +108,7 @@ func newReplayTree(t *testing.T, options replay.Options) *replayTree {
 	if err != nil {
 		t.Fatal(err)
 	}
-	replayer, err := replay.New(pipelines, discardLogger(), options)
+	replayer, err := replay.New(pipelines, logger, options)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -664,8 +672,8 @@ func TestReplayDoesNotRunCustomCodeAndNamesTheStep(t *testing.T) {
 	} {
 		t.Run(language.name, func(t *testing.T) {
 			t.Parallel()
-			// Slice 1 wires no executor at all, which is what cmd/agent
-			// wires, so no custom code of any language runs.
+			// Without RunCode no executor is wired, so no custom code of
+			// any language runs.
 			tree := newReplayTree(t, replay.Options{})
 			tree.writePipeline(t, "orders", customCodeYAML(language.name, language.extension))
 			result := tree.replayOf(t, map[string]any{
@@ -704,7 +712,7 @@ func TestReplayDoesNotRunCustomCodeAndNamesTheStep(t *testing.T) {
 
 func TestReplayNamesAFirstCustomCodeStepNotRunWhenThePayloadIsInvalid(t *testing.T) {
 	t.Parallel()
-	// No executor is wired, as cmd/agent wires it. The payload does not
+	// No executor is wired, as without RunCode. The payload does not
 	// parse as JSON, so the first step never sees it and never runs.
 	tree := newReplayTree(t, replay.Options{})
 	tree.writePipeline(t, "orders", customCodeFirstYAML("python", "py"))
@@ -751,12 +759,18 @@ type countingExecutor struct {
 	fail  bool
 }
 
-func (e *countingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Payload, bool, error) {
+func (e *countingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Answer, error) {
 	e.calls.Add(1)
 	if e.fail {
-		return replay.Payload{}, false, errors.New("the executor was called")
+		return replay.Answer{}, errors.New("the executor was called")
 	}
-	return invocation.Payload, false, nil
+	return unchangedAnswer(invocation), nil
+}
+
+// unchangedAnswer is a fake executor's answer for code that returned the
+// message as it was given.
+func unchangedAnswer(invocation replay.Invocation) replay.Answer {
+	return replay.Answer{Payload: invocation.Payload, Message: invocation.Message, TimestampMs: invocation.TimestampMs}
 }
 
 // stepIDsOf is the stepIds of the result's divergence of kind, and
@@ -845,22 +859,22 @@ func TestReplayNamesAFirstCustomCodeStepTheExecutorRanAsExecuted(t *testing.T) {
 	}
 }
 
-// slowExecutor is the Executor seam standing in for slice 2's subprocess
-// executors: it blocks until the step's own bound cancels it, which is how
-// a never-returning stage is reachable while no custom code runs at all.
+// slowExecutor stands in for the subprocess executor: it blocks until the
+// step's own bound cancels it, which is a never-returning stage without an
+// interpreter. replay_code_test.go has the same with real ones.
 type slowExecutor struct {
 	entered chan struct{}
 	once    sync.Once
 }
 
-func (e *slowExecutor) Execute(ctx context.Context, _ replay.Invocation) (replay.Payload, bool, error) {
+func (e *slowExecutor) Execute(ctx context.Context, _ replay.Invocation) (replay.Answer, error) {
 	e.once.Do(func() {
 		if e.entered != nil {
 			close(e.entered)
 		}
 	})
 	<-ctx.Done()
-	return replay.Payload{}, false, ctx.Err()
+	return replay.Answer{}, ctx.Err()
 }
 
 func TestReplayBoundsANeverReturningStageAndMarksTheRestNotRun(t *testing.T) {
@@ -930,10 +944,10 @@ type blockingExecutor struct {
 	release chan struct{}
 }
 
-func (e *blockingExecutor) Execute(_ context.Context, _ replay.Invocation) (replay.Payload, bool, error) {
+func (e *blockingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Answer, error) {
 	e.entered <- struct{}{}
 	<-e.release
-	return replay.Payload{Format: replay.FormatJSON, JSON: map[string]any{}}, false, nil
+	return unchangedAnswer(invocation), nil
 }
 
 func TestReplayAnswersBusyBeyondItsOwnSemaphore(t *testing.T) {
@@ -972,9 +986,9 @@ func TestReplayAnswersBusyBeyondItsOwnSemaphore(t *testing.T) {
 // the worst an executor can do: the stage's bound still holds.
 type deafExecutor struct{ release chan struct{} }
 
-func (e *deafExecutor) Execute(context.Context, replay.Invocation) (replay.Payload, bool, error) {
+func (e *deafExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Answer, error) {
 	<-e.release
-	return replay.Payload{}, false, nil
+	return unchangedAnswer(invocation), nil
 }
 
 func TestReplayBoundsAStageWhoseExecutorIgnoresItsContext(t *testing.T) {

@@ -24,7 +24,8 @@
 //   - a never-returning stage is bounded by its timeoutMs:
 //     TestReplayCriterionANeverReturningStageIsBoundedByItsOwnTimeoutMs,
 //     TestReplayBoundsANeverReturningStageAndMarksTheRestNotRun,
-//     TestReplayBoundsAStageWhoseExecutorIgnoresItsContext
+//     TestReplayBoundsAStageWhoseExecutorIgnoresItsContext, and with real
+//     interpreters in replay_code_test.go
 //   - empty input gives messages [] and divergences []:
 //     TestReplayAnswersAnEmptyResultForNoMessages
 //   - over-cap input is invalid: TestReplayRefusesABodyBeyondItsBounds
@@ -43,8 +44,13 @@
 //     TestReplaySetNameRuleIsTheMessageNameRule,
 //     TestReplayOfASavedSetLogsKindsAndNoContent, and the setName rows of
 //     TestReplayRejectionMatrix
-//   - Go, Python and TypeScript custom code is notRun/customCodeNotRun and
-//     named: TestReplayDoesNotRunCustomCodeAndNamesTheStep
+//   - without RunCode, Go, Python and TypeScript custom code is
+//     notRun/customCodeNotRun and named:
+//     TestReplayDoesNotRunCustomCodeAndNamesTheStep
+//   - with RunCode, Python and TypeScript custom code gives what the
+//     deployed runtime gives:
+//     TestReplayCriterionCustomCodeAgreesWithTheRuntimeContractCases, and
+//     replay_code_test.go
 //   - built-in stages replay identically in all three languages:
 //     TestReplayCriterionBuiltInStepsAgreeWithTheRuntimeContractCases
 //   - nothing produced, no Kafka client: internal/replay/source_test.go
@@ -59,6 +65,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -96,8 +103,9 @@ func loadReplayCases(t *testing.T, language string) *casetest.Suite {
 // same question for, and why not when it is not. Replay starts at the
 // first processing step and ends at the last, so the cases about the
 // environment, the client, commits, the produce and exit codes are the
-// deployed runtime's alone; custom code is not executed in slice 1; and a
-// tombstone (no value) is not a message the replay request can spell.
+// deployed runtime's alone; a case with a custom-code step is replayed only
+// with RunCode, in its own test below; and a tombstone (no value) is not a
+// message the replay request can spell.
 func replayableCase(c casetest.Case) (bool, string) {
 	var document struct {
 		ProcessingSteps []struct {
@@ -112,7 +120,7 @@ func replayableCase(c casetest.Case) (bool, string) {
 	}
 	for _, step := range document.ProcessingSteps {
 		if step.Type == "customCode" {
-			return false, "custom code is not executed in slice 1"
+			return false, "custom code runs only with RunCode, in Python and TypeScript, and has its own test"
 		}
 	}
 	if c.Expect.ExitCode != 0 {
@@ -278,6 +286,71 @@ func TestReplayCriterionBuiltInStepsAgreeWithTheRuntimeContractCases(t *testing.
 		if _, judged := answers[want]; !judged {
 			t.Errorf("the #89 case %s was not replayed", want)
 		}
+	}
+}
+
+// hasCustomCodeStep reports whether a #89 case has a custom-code step.
+func hasCustomCodeStep(t *testing.T, c casetest.Case) bool {
+	t.Helper()
+	var document struct {
+		ProcessingSteps []struct {
+			Type string `json:"type"`
+		} `json:"processingSteps"`
+	}
+	if err := json.Unmarshal(c.Pipeline, &document); err != nil {
+		t.Fatalf("case %s: %v", c.Name, err)
+	}
+	for _, step := range document.ProcessingSteps {
+		if step.Type == "customCode" {
+			return true
+		}
+	}
+	return false
+}
+
+// TestReplayCriterionCustomCodeAgreesWithTheRuntimeContractCases replays
+// #89's custom-code cases that run to exit code 0 with RunCode on, over the
+// case's own Python and TypeScript files, and judges the values as the
+// built-in cases are judged. What a case expects of the record's key, headers
+// or timestamp is not judged: a replay's answer shows the payload only, which
+// its customCodeExecution divergence says. The cases the deployed runtime
+// stops on have their stages in replay_code_test.go.
+func TestReplayCriterionCustomCodeAgreesWithTheRuntimeContractCases(t *testing.T) {
+	t.Parallel()
+	for _, language := range codeLanguages {
+		t.Run(language.name, func(t *testing.T) {
+			t.Parallel()
+			language.need(t)
+			tree := newReplayTree(t, replay.Options{RunCode: true})
+			ran := map[string]bool{}
+			for _, c := range loadReplayCases(t, language.name).Cases {
+				if !hasCustomCodeStep(t, c) || c.Expect.ExitCode != 0 {
+					continue
+				}
+				tree.writePipeline(t, c.Name, string(c.Pipeline))
+				for path, content := range c.Files {
+					writeReplayFile(t, filepath.Join(tree.root, c.Name, filepath.FromSlash(path)), content)
+				}
+				messages := make([]any, 0, len(c.Input))
+				for _, input := range c.Input {
+					messages = append(messages, replayMessageOf(t, input))
+				}
+				result := tree.replayOf(t, map[string]any{"root": tree.root, "directory": c.Name, "messages": messages})
+				judgeReplayAgainstCase(t, language.name, c, result)
+				if _, executed := stepIDsOf(result, ReplayDivergenceKindCustomCodeExecution); !executed {
+					t.Errorf("%s: no customCodeExecution divergence: %v", c.Name, divergenceKinds(result))
+				}
+				ran[c.Name] = true
+			}
+			for _, want := range []string{
+				"custom-code-changes-the-message", "custom-code-returns-nothing", "custom-code-entrypoint-not-symbol",
+				"custom-code-key-survives-preserve-key-false", "custom-code-replaces-headers-and-timestamp",
+			} {
+				if !ran[want] {
+					t.Errorf("the #89 case %s was not replayed", want)
+				}
+			}
+		})
 	}
 }
 
@@ -505,11 +578,10 @@ processingSteps:
 // bounds a stage that never returns by the step's own timeoutMs. A
 // built-in step cannot hang — filter, transform and validate are finite
 // evaluations in the agent — so the never-returning stage is reached
-// through the interpreter's injected seam: Options.Executor, the custom
-// code executor slice 2 fills, here one that blocks until its context
-// ends. That seam is the one part not exercised as shipped (cmd/agent
-// wires no executor); the route, the catalog and the interpreter's bound
-// are the real ones. The default per-stage bound is left at its 10 s, so
+// through the interpreter's injected seam: Options.Executor, here one that
+// blocks until its context ends. That seam is the one part not exercised as
+// shipped; the route, the catalog and the interpreter's bound are the real
+// ones, and replay_code_test.go has the same with real code. The default per-stage bound is left at its 10 s, so
 // a timeout within the test's limit is the step's own 80 ms timeoutMs,
 // not the default, and the next message proceeds.
 func TestReplayCriterionANeverReturningStageIsBoundedByItsOwnTimeoutMs(t *testing.T) {

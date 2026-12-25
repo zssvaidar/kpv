@@ -108,7 +108,7 @@ const (
 	// execute at all.
 	ReasonCustomCodeNotRun NotRunReason = "customCodeNotRun"
 	// ReasonToolchainMissing is the interpreter a custom-code step needs
-	// not being on PATH.
+	// not being on PATH, or not starting.
 	ReasonToolchainMissing NotRunReason = "toolchainMissing"
 	// ReasonDeadline is the whole replay's deadline expiring before the
 	// stage started.
@@ -188,7 +188,8 @@ const (
 	// interpreter and installed packages rather than the pipeline's image,
 	// so module-level state did not survive between messages; a change it
 	// made to the key, headers or timestamp reaches later custom-code steps
-	// and is not shown in the capture.
+	// and is not shown in the capture. The subprocess is given none of the
+	// pipeline's environment variables.
 	DivergenceCustomCodeExecution DivergenceKind = "customCodeExecution"
 	// DivergenceCustomCodeNotRun is custom-code steps not executed,
 	// including a custom step the message's invalid payload never
@@ -230,7 +231,7 @@ func DivergenceKinds() []DivergenceKind {
 // describe the difference and quote no value.
 var divergenceSentences = map[DivergenceKind]string{
 	DivergenceExpressionEvaluation:  "expressions were evaluated by the agent's own evaluator, not by the generated runtime's rendering of them, so a difference between the two would not show here",
-	DivergenceCustomCodeExecution:   "custom code ran in a short-lived subprocess on this machine, one per message, with the interpreter and packages installed here, so module-level state did not survive between messages; a change it made to a key, a header or a timestamp is passed to later custom code and not shown here",
+	DivergenceCustomCodeExecution:   "custom code ran in a short-lived subprocess on this machine, one per message, with the interpreter and packages installed here, so module-level state did not survive between messages; a change it made to a key, a header or a timestamp is passed to later custom code and not shown here; it saw none of the pipeline's environment variables",
 	DivergenceCustomCodeNotRun:      "custom code was not executed at all, so nothing these steps would have done is reflected here",
 	DivergenceDeadLetterSuppressed:  "a dead-letter action was recorded and nothing was published to the dead-letter topic",
 	DivergenceDestinationSuppressed: "the outputs are captures: nothing was produced to the destination topic, and no producer exists on this path",

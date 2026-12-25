@@ -98,11 +98,11 @@ type recordingExecutor struct {
 	seen []replay.Message
 }
 
-func (e *recordingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Payload, bool, error) {
+func (e *recordingExecutor) Execute(_ context.Context, invocation replay.Invocation) (replay.Answer, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.seen = append(e.seen, invocation.Message)
-	return invocation.Payload, false, nil
+	return unchangedAnswer(invocation), nil
 }
 
 // take answers the messages handed over since the last take.
@@ -162,7 +162,17 @@ func TestReplayRunsASavedSetAsItsMessagesInline(t *testing.T) {
 		if len(without) != len(inline.Divergences)-1 {
 			t.Errorf("%s: the inline replay lists no timestamps divergence: %v", directory, divergenceKinds(inline))
 		}
-		if !reflect.DeepEqual(fromSet.Divergences, without) {
+		// Only the text pipeline has a custom-code step, which was given 0
+		// for what a saved message does not have.
+		fromSetOnly := fromSet.Divergences
+		if directory == "lines" {
+			last := len(fromSetOnly) - 1
+			if last < 0 || fromSetOnly[last].Kind != ReplayDivergenceKindRecordMetadataMissing {
+				t.Fatalf("lines: the saved set's divergences are %v, want recordMetadataMissing last", divergenceKinds(fromSet))
+			}
+			fromSetOnly = fromSetOnly[:last]
+		}
+		if !reflect.DeepEqual(fromSetOnly, without) {
 			t.Errorf("%s: the saved set's divergences are %v, want the inline ones without timestamps %v",
 				directory, divergenceKinds(fromSet), divergenceKinds(inline))
 		}
