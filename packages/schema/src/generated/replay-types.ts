@@ -74,7 +74,7 @@ export type ReplayDivergenceKind =
   | 'destinationSuppressed'
   | 'timestamps';
 /**
- * Why a replay never ran; a client branches on this, not on the message. invalid: the body is not well formed — a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory given empty, a messages array that is missing or holds something that is not a message, more messages than the cap, or a payload over the per-message cap. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory. unreadable: pipeline.yaml did not load. busy: as many replays as the agent runs at once are already running; replay has its own bound and shares none with deploy, so a long replay never makes a deploy busy and no deploy makes a replay busy. io: anything else before the replay could run.
+ * Why a replay never ran; a client branches on this, not on the message. invalid: the body is not well formed — a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory given empty, both or neither of messages and setName, a messages value that is not an array of messages, a setName that is not a saved set's name, more messages than the cap, or a payload over the per-message cap. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory, or setName names no saved set of it. unreadable: pipeline.yaml did not load, or setName was given and the saved messages file could not be read as message sets. busy: as many replays as the agent runs at once are already running; replay has its own bound and shares none with deploy, so a long replay never makes a deploy busy and no deploy makes a replay busy. io: anything else before the replay could run.
  *
  * This interface was referenced by `ReplayRequest`'s JSON-Schema
  * via the `definition` "replayErrorKind".
@@ -104,7 +104,7 @@ export type ReplayRootReason =
   | 'io';
 
 /**
- * Replay messages through a pipeline's processing steps locally (#29): POST /api/pipelines/replay takes a ReplayRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them, plus the messages to run — and answers a ReplayResult at 200 whenever the replay ran, even when every message failed. Nothing is ever produced to the destination topic, no consumer group is joined and no offset is touched: the agent interprets the built-in steps itself and the result's divergences say, in the response, where that local run differs from the deployed runtime. A request that could not be served is answered with a ReplayError instead. This file is the single source of truth for that route; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Replay messages through a pipeline's processing steps locally (#29): POST /api/pipelines/replay takes a ReplayRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them, plus what to run, exactly one of messages and setName — and answers a ReplayResult at 200 whenever the replay ran, even when every message failed. Nothing is ever produced to the destination topic, no consumer group is joined and no offset is touched: the agent interprets the built-in steps itself and the result's divergences say, in the response, where that local run differs from the deployed runtime. A request that could not be served is answered with a ReplayError instead. This file is the single source of truth for that route; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface ReplayRequest {
   /**
@@ -116,9 +116,13 @@ export interface ReplayRequest {
    */
   directory?: string;
   /**
-   * The messages to replay, in the order they are to be replayed. An empty array is a valid request and answers an empty result. The agent caps how many may be sent and how large each payload may be; a request over either cap is invalid and nothing runs.
+   * The messages to replay, in the order they are to be replayed. An empty array is a valid request and answers an empty result. The agent caps how many may be sent and how large each payload may be; a request over either cap is invalid and nothing runs. Exactly one of messages and setName is given; both or neither is invalid.
    */
-  messages: ReplayMessage[];
+  messages?: ReplayMessage[];
+  /**
+   * The name of one of the pipeline's saved message sets (#28) to replay whole, in its order, instead of messages. The same rule as messages.schema.json's MessageName, held equal by a Go test. The agent reads the set from the pipeline's saved messages file: an unknown name, or no such file, is notFound, and a file that cannot be read as message sets is unreadable. A saved message has no timestamp, partition or offset, and none is invented, so a replay of a set carries no timestamps divergence. Its payload is run as the exact bytes stored, whatever its valueType says: the pipeline's own message format decides how they are read, as in the deployed runtime.
+   */
+  setName?: string;
 }
 /**
  * One message to replay: the same shape a sampled message has (connection.schema.json's SampledMessage, #26), so a message taken from a topic can be replayed unchanged. key, value, headers, timestamp, partition and offset are required and mean exactly what they mean there; a null key is not an empty key, and a payload is never null (an empty payload is the empty string). truncated and valueBytes are the sampler's honesty fields: they are accepted so a sampled message validates here as it stands, and the replay does not act on them — a truncated JSON payload simply fails to parse, which is reported as a stage failure like any other.

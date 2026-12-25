@@ -5,6 +5,7 @@ package httpapi
 import "encoding/json"
 import "fmt"
 import "reflect"
+import "regexp"
 import "time"
 import "unicode/utf8"
 
@@ -524,15 +525,16 @@ func (j *ReplayPayload) UnmarshalJSON(value []byte) error {
 
 // Replay messages through a pipeline's processing steps locally (#29): POST
 // /api/pipelines/replay takes a ReplayRequest — the pipeline addressed by its root
-// and directory as GET /api/pipelines/open takes them, plus the messages to run —
-// and answers a ReplayResult at 200 whenever the replay ran, even when every
-// message failed. Nothing is ever produced to the destination topic, no consumer
-// group is joined and no offset is touched: the agent interprets the built-in
-// steps itself and the result's divergences say, in the response, where that local
-// run differs from the deployed runtime. A request that could not be served is
-// answered with a ReplayError instead. This file is the single source of truth for
-// that route; the Go structs in the agent and the TypeScript types and Zod schemas
-// in @kpv/schema are generated from it and must never be hand-edited.
+// and directory as GET /api/pipelines/open takes them, plus what to run, exactly
+// one of messages and setName — and answers a ReplayResult at 200 whenever the
+// replay ran, even when every message failed. Nothing is ever produced to the
+// destination topic, no consumer group is joined and no offset is touched: the
+// agent interprets the built-in steps itself and the result's divergences say, in
+// the response, where that local run differs from the deployed runtime. A request
+// that could not be served is answered with a ReplayError instead. This file is
+// the single source of truth for that route; the Go structs in the agent and the
+// TypeScript types and Zod schemas in @kpv/schema are generated from it and must
+// never be hand-edited.
 type ReplayRequest struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -541,11 +543,23 @@ type ReplayRequest struct {
 	// The messages to replay, in the order they are to be replayed. An empty array is
 	// a valid request and answers an empty result. The agent caps how many may be
 	// sent and how large each payload may be; a request over either cap is invalid
-	// and nothing runs.
-	Messages []ReplayMessage `json:"messages" yaml:"messages"`
+	// and nothing runs. Exactly one of messages and setName is given; both or neither
+	// is invalid.
+	Messages []ReplayMessage `json:"messages,omitempty,omitzero" yaml:"messages,omitempty"`
 
 	// The root the pipeline is in, as listed.
 	Root string `json:"root" yaml:"root"`
+
+	// The name of one of the pipeline's saved message sets (#28) to replay whole, in
+	// its order, instead of messages. The same rule as messages.schema.json's
+	// MessageName, held equal by a Go test. The agent reads the set from the
+	// pipeline's saved messages file: an unknown name, or no such file, is notFound,
+	// and a file that cannot be read as message sets is unreadable. A saved message
+	// has no timestamp, partition or offset, and none is invented, so a replay of a
+	// set carries no timestamps divergence. Its payload is run as the exact bytes
+	// stored, whatever its valueType says: the pipeline's own message format decides
+	// how they are read, as in the deployed runtime.
+	SetName *string `json:"setName,omitempty,omitzero" yaml:"setName,omitempty"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -553,9 +567,6 @@ func (j *ReplayRequest) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
-	}
-	if _, ok := raw["messages"]; raw != nil && !ok {
-		return fmt.Errorf("field messages in ReplayRequest: required")
 	}
 	if _, ok := raw["root"]; raw != nil && !ok {
 		return fmt.Errorf("field root in ReplayRequest: required")
@@ -570,6 +581,11 @@ func (j *ReplayRequest) UnmarshalJSON(value []byte) error {
 	}
 	if utf8.RuneCountInString(string(plain.Root)) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
+	}
+	if plain.SetName != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$`, string(*plain.SetName)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "SetName", `^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$`)
+		}
 	}
 	*j = ReplayRequest(plain)
 	return nil
