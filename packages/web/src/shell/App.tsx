@@ -54,6 +54,15 @@
 // the opened entry, so a Save of the pipeline keeps it, and going back to the
 // list asks about it with everything else unsaved.
 //
+// An opened pipeline also has the replay inspector (#30, replay/) in the
+// bottom panel, after the message editor: the person chooses one of the
+// saved message sets and presses Run, which executes the pipeline's own code
+// on this computer. Only Run sends a replay; opening the section, choosing a
+// set and coming online read only the list of sets. It is one controller per
+// opened entry, so a Save of the pipeline closes it and drops its result: a
+// result never outlives the pipeline.yaml it was run from. A fixture
+// pipeline has none.
+//
 // The connection state is in the status bar on every screen, and when there
 // is no working connection the graph area says why in words, so a dead or
 // refusing agent never looks like an empty screen. An opened pipeline stays
@@ -168,6 +177,13 @@ import {
 } from '../messages/controller.ts';
 import { MessagesPanel } from '../messages/MessagesPanel.tsx';
 import { discardSetQuestion, messagesWords } from '../messages/words.ts';
+import { createReplayAgent } from '../replay/agent.ts';
+import {
+  createReplayController,
+  type ReplayController,
+} from '../replay/controller.ts';
+import { InspectorPanel } from '../replay/InspectorPanel.tsx';
+import { replayControlWords } from '../replay/words.ts';
 import { metadataWords } from '../metadata/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
@@ -377,6 +393,8 @@ export function Shell(props: {
   samples?: SampleController;
   /** The message editor (#28); by default one per opened location. */
   messages?: MessagesController;
+  /** The replay inspector (#30); by default one per opened pipeline. */
+  replay?: ReplayController;
   /**
    * The import flow (#96, slice C); by default one per session, beside the
    * pipelines controller. It lists the importable directories the list
@@ -739,6 +757,34 @@ export function Shell(props: {
     () => messages?.current() ?? null,
     () => messages?.current() ?? null,
   );
+  // The replay inspector (#30): one controller per opened entry, as the
+  // sampled messages' is, so a Save of the pipeline closes it and its result
+  // goes with the pipeline.yaml it was run from. Only its Run sends a replay.
+  const replay = useMemo(
+    () =>
+      props.replay ??
+      (openedEntry === null
+        ? null
+        : createReplayController(
+            createReplayAgent(client, openedEntry.location),
+          )),
+    [props.replay, openedEntry, client],
+  );
+  useEffect(() => {
+    replay?.setOnline(connectedNow);
+  }, [replay, connectedNow]);
+  const replayState = useSyncExternalStore(
+    replay?.subscribe ?? noSubscription,
+    () => replay?.current() ?? null,
+    () => replay?.current() ?? null,
+  );
+  // A set just saved in the message editor can be chosen at once: the list
+  // of sets is read again whenever the editor's list changes. A closed
+  // section sends nothing.
+  const messagesList = messagesState?.list;
+  useEffect(() => {
+    replay?.readSets();
+  }, [replay, messagesList]);
   const stagedFiles = reviewState?.review?.files;
   const stagedPaths = useMemo(
     () => stagedFiles?.map((file) => file.path) ?? noPaths,
@@ -1167,6 +1213,21 @@ export function Shell(props: {
         </button>
       </div>
     );
+  // The replay inspector's entry (#30), as the message editor's is. It is
+  // shown with or without a result, because Run is inside the section.
+  const replaySummary =
+    replay === null || replayState === null || replayState.open ? null : (
+      <div className="replay-summary">
+        <button
+          type="button"
+          onClick={() => {
+            replay.show();
+          }}
+        >
+          {replayControlWords.show}
+        </button>
+      </div>
+    );
   // The graph/code switch (#15): only for a pipeline opened from disk, never
   // for a fixture, which has neither an entry nor a sources controller here.
   // The code view, once opened, stays mounted in its own wrapper below and
@@ -1291,6 +1352,7 @@ export function Shell(props: {
             {statusLine}
             {sampleSummary}
             {messagesSummary}
+            {replaySummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1325,6 +1387,7 @@ export function Shell(props: {
             {statusLine}
             {sampleSummary}
             {messagesSummary}
+            {replaySummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1416,6 +1479,13 @@ export function Shell(props: {
             actions={messages}
             offline={offline}
             confirm={ask}
+          />
+        )}
+        {replay === null || replayState === null || !replayState.open ? null : (
+          <InspectorPanel
+            state={replayState}
+            actions={replay}
+            offline={offline}
           />
         )}
       </footer>
