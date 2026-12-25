@@ -1,7 +1,7 @@
 // Deploy against a real Docker daemon (#32, gated KPV_TEST_DOCKER):
 // the happy build+up of a fixture service, a deliberate build failure
-// leaving nothing running, a second deploy staying one container, and a
-// cancel mid-build cleaning up. Each test's project name is unique to
+// leaving nothing running, a second deploy staying one container, a
+// cancel mid-build cleaning up, and the stop and recreate (#33). Each test's project name is unique to
 // its scratch tree (compose.ProjectName hashes the root), and each
 // test removes only its own containers, network and image. The commands
 // and versions these were run with are in CLAUDE.md; without the
@@ -14,9 +14,15 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/codegen"
+	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
+	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 )
 
 func requireDocker(t *testing.T) {
@@ -48,7 +54,13 @@ func runDocker(t *testing.T, dir string, args ...string) string {
 // composePs is the project container IDs `docker compose ps -q` lists.
 func composePs(t *testing.T, tree *deployTree) []string {
 	t.Helper()
-	out := runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "ps", "-q")
+	return composePsOf(t, tree.pipe, tree.project())
+}
+
+// composePsOf is composePs for any pipeline directory and its project.
+func composePsOf(t *testing.T, dir, project string) []string {
+	t.Helper()
+	out := runDocker(t, dir, "compose", "-f", "generated/compose.yaml", "-p", project, "ps", "-q")
 	var ids []string
 	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
 		if line != "" {
@@ -63,11 +75,18 @@ func composePs(t *testing.T, tree *deployTree) []string {
 
 func cleanupProject(t *testing.T, tree *deployTree) {
 	t.Helper()
+	cleanupProjectOf(t, tree.pipe, tree.project())
+}
+
+// cleanupProjectOf is cleanupProject for any pipeline directory and its
+// project.
+func cleanupProjectOf(t *testing.T, dir, project string) {
+	t.Helper()
 	t.Cleanup(func() {
-		cmd := exec.Command("docker", "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down", "-v", "--remove-orphans")
-		cmd.Dir = tree.pipe
+		cmd := exec.Command("docker", "compose", "-f", "generated/compose.yaml", "-p", project, "down", "-v", "--remove-orphans")
+		cmd.Dir = dir
 		_ = cmd.Run()
-		_ = exec.Command("docker", "image", "rm", "-f", tree.project()+":latest").Run()
+		_ = exec.Command("docker", "image", "rm", "-f", project+":latest").Run()
 	})
 }
 
@@ -212,10 +231,14 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 		t.Fatalf("after deploy runtime is %+v, want running", status.Runtime)
 	}
 
-	// Real compose down (#33's Down operation is not landed yet, so the
-	// service records the outcome through the same seam Down calls).
-	runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down")
-	tree.deploy.RecordOperation(tree.location(), OperationDown, true)
+	// The real stop, which records its own outcome.
+	report, err = tree.deploy.Down(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("stop problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
 	status, err = tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
@@ -303,5 +326,167 @@ func TestDeployDockerLogFollowerCapturesRestartsAndEndsOnDown(t *testing.T) {
 	})
 	if ended.Generation != generation || countText(ended.Lines, "planted-real-log-out") < 2 {
 		t.Errorf("after down the snapshot is %+v, want generation %s and its retained ring", ended, generation)
+	}
+}
+
+func isRunning(t *testing.T, dir, container string) bool {
+	t.Helper()
+	return strings.TrimSpace(runDocker(t, dir, "inspect", "--format", "{{.State.Running}}", container)) == "true"
+}
+
+// Three pipelines in one root: stopping one takes down its container and
+// its network and nothing of its sibling's, stopping it again is ok, and
+// so is stopping the one that was never deployed.
+func TestDeployDockerStopLeavesASiblingPipelineRunning(t *testing.T) {
+	requireDocker(t)
+	tree := newDeployTree(t, "FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n")
+	tree.plaintextConnections(t)
+	type one struct {
+		location     catalog.Location
+		dir, project string
+	}
+	plant := func(name string) one {
+		p := one{
+			location: catalog.Location{Root: tree.root, Directory: name},
+			dir:      filepath.Join(tree.root, name),
+			project:  composepkg.ProjectName(tree.root, name, name),
+		}
+		if err := os.MkdirAll(p.dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		yaml := strings.Replace(deployPipelineYAML("src-conn", "dst-conn"), "id: orders\n", "id: "+name+"\n", 1)
+		if err := os.WriteFile(filepath.Join(p.dir, "pipeline.yaml"), []byte(yaml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	stopped, sibling, never := plant("orders"), plant("billing"), plant("ledger")
+	for _, p := range []one{stopped, sibling} {
+		cleanupProjectOf(t, p.dir, p.project)
+		report, err := tree.deploy.Deploy(context.Background(), p.location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Problem != nil {
+			t.Fatalf("deploying %s: problem %+v, steps %+v", p.location.Directory, report.Problem, report.Steps)
+		}
+	}
+	siblings := composePsOf(t, sibling.dir, sibling.project)
+	if len(siblings) != 1 {
+		t.Fatalf("the sibling has %d containers, want 1", len(siblings))
+	}
+
+	for _, attempt := range []string{"the stop", "the second stop"} {
+		report, err := tree.deploy.Down(context.Background(), stopped.location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report.Problem != nil || stepOf(t, report, StepDown).Status != StatusOK {
+			t.Fatalf("%s: problem %+v, steps %+v", attempt, report.Problem, report.Steps)
+		}
+		if ids := composePsOf(t, stopped.dir, stopped.project); len(ids) != 0 {
+			t.Errorf("after %s %d containers remain, want none", attempt, len(ids))
+		}
+		networks := runDocker(t, stopped.dir, "network", "ls", "--filter", "name="+stopped.project+"-net", "-q")
+		if strings.TrimSpace(networks) != "" {
+			t.Errorf("after %s the project network remains: %s", attempt, networks)
+		}
+	}
+	if ids := composePsOf(t, sibling.dir, sibling.project); len(ids) != 1 || ids[0] != siblings[0] || !isRunning(t, sibling.dir, ids[0]) {
+		t.Errorf("the sibling's containers are %v, want %v still running", ids, siblings)
+	}
+
+	report, err := tree.deploy.Down(context.Background(), never.location)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil || stepOf(t, report, StepDown).Status != StatusOK {
+		t.Errorf("stopping a never-deployed pipeline: problem %+v, steps %+v", report.Problem, report.Steps)
+	}
+}
+
+func TestDeployDockerRecreateGivesANewContainer(t *testing.T) {
+	requireDocker(t)
+	tree := newDeployTree(t, "FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n")
+	cleanupProject(t, tree)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("deploy problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
+	before := composePs(t, tree)
+	if len(before) != 1 {
+		t.Fatalf("the deploy left %d containers, want 1", len(before))
+	}
+
+	report, err = tree.deploy.Recreate(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("recreate problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
+	after := composePs(t, tree)
+	if len(after) != 1 || !isRunning(t, tree.pipe, after[0]) {
+		t.Fatalf("after the recreate the containers are %v, want exactly one, running", after)
+	}
+	if after[0] == before[0] {
+		t.Errorf("the recreate kept container %s, want a new one", before[0])
+	}
+}
+
+func TestDeployDockerRecreateWithAFailingBuildEndsStopped(t *testing.T) {
+	requireDocker(t)
+	// The Dockerfile changes between the deploy and the recreate, as a
+	// pipeline edit that breaks the build would change it.
+	dockerfile := "FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n"
+	image := codegen.GeneratorFunc("fixture-image", func(_ *pipeline.Pipeline) ([]codegen.File, error) {
+		return []codegen.File{
+			{Path: "Dockerfile", Content: []byte(dockerfile)},
+			{Path: "Dockerfile.dockerignore", Content: []byte(".env\n")},
+		}, nil
+	})
+	tree := newDeployTreeWith(t, fixtureRuntime(), image)
+	cleanupProject(t, tree)
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("deploy problem is %+v, steps %+v", report.Problem, report.Steps)
+	}
+	dockerfile = "FROM alpine:3.22\nRUN echo planted-build-boom && exit 1\n"
+
+	report, err = tree.deploy.Recreate(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepOf(t, report, StepDown); got.Status != StatusOK {
+		t.Fatalf("down is %s, want ok (%+v)", got.Status, report.Steps)
+	}
+	up := stepOf(t, report, StepUp)
+	if up.Status != StatusFailed || !strings.Contains(up.Output, "planted-build-boom") {
+		t.Errorf("up is %s with output %.500q, want failed with the build output", up.Status, up.Output)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemUpFailed {
+		t.Errorf("problem is %+v, want upFailed", report.Problem)
+	}
+	if ids := composePs(t, tree); len(ids) != 0 {
+		t.Errorf("%d containers remain after the failed recreate, want none", len(ids))
+	}
+	status, err := tree.deploy.Status(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.Runtime.State != StateStopped {
+		t.Errorf("after the failed recreate runtime is %+v, want stopped", status.Runtime)
 	}
 }

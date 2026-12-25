@@ -25,6 +25,7 @@ import type { RequestProblem } from '../connection/describe.ts';
 import {
   deployStepOrder,
   parseDeployEvent,
+  recreateStepOrder,
   type DeployEvent,
   type DeployStepState,
 } from './channel.ts';
@@ -46,6 +47,8 @@ export interface DeployState {
   /** The last deploy-event seq applied for deployId; duplicates at or
    * below it are dropped, gaps tolerated. */
   seq: number;
+  /** The rows of the operation that ran or runs: a deploy's six, a
+   * stop's one, or a recreate's seven. */
   steps: { step: DeployStepName; status: DeployStepState }[];
   currentStep: DeployStepName | null;
   tail: string[];
@@ -85,10 +88,55 @@ const skippedSteps = (): DeployState['steps'] =>
   deployStepOrder.map((step) => ({ step, status: 'skipped' as const }));
 
 const stepsFromReport = (report: DeployReport): DeployState['steps'] =>
-  deployStepOrder.map((step) => {
-    const found = report.steps.find((candidate) => candidate.step === step);
-    return { step, status: found?.status ?? 'skipped' };
+  report.steps.map(({ step, status }) => ({ step, status }));
+
+/**
+ * The rows after one step event. No event says which operation runs, so
+ * the down step tells them apart: rows start as a deploy's six, a down
+ * before anything else ran is a stop, and a down after other steps is a
+ * recreate's. A single down row taken from the status query may be
+ * either; another step's event shows it was a recreate, whose steps
+ * before the down had all succeeded.
+ */
+const stepsAfter = (
+  rows: DeployState['steps'],
+  step: DeployStepName,
+  status: DeployStepState,
+): DeployState['steps'] => {
+  if (rows.some((row) => row.step === step)) {
+    return rows.map((row) => (row.step === step ? { step, status } : row));
+  }
+  if (step === 'down') {
+    if (rows.every((row) => row.status === 'skipped')) {
+      return [{ step, status }];
+    }
+    return rows.flatMap((row) =>
+      row.step === 'up' ? [{ step, status }, row] : [row],
+    );
+  }
+  const only = rows.length === 1 ? rows[0] : undefined;
+  if (only?.step !== 'down') return rows;
+  const downAt = recreateStepOrder.indexOf('down');
+  return recreateStepOrder.map((name, index) => {
+    if (name === step) return { step, status };
+    if (name === 'down') return only;
+    return { step: name, status: index < downAt ? 'ok' : 'skipped' };
   });
+};
+
+/** The rows of a running status: the steps before the current one ran. A
+ * status at the down step is shown as a stop's one row, because it does
+ * not say whether a stop or a recreate runs. */
+const stepsFromStatus = (
+  current: DeployStepName | null,
+): DeployState['steps'] => {
+  if (current === 'down') return [{ step: 'down', status: 'running' }];
+  const at = current === null ? -1 : deployStepOrder.indexOf(current);
+  return deployStepOrder.map((step, index) => ({
+    step,
+    status: index < at ? 'ok' : index === at ? 'running' : 'skipped',
+  }));
+};
 
 export function createDeployController(
   client: AgentClient | null,
@@ -142,9 +190,7 @@ export function createDeployController(
         set({
           seq: event.seq,
           running: true,
-          steps: state.steps.map((row) =>
-            row.step === event.step ? { ...row, status: event.status } : row,
-          ),
+          steps: stepsAfter(state.steps, event.step, event.status),
           currentStep:
             event.status === 'running' ? event.step : state.currentStep,
         });
@@ -197,7 +243,6 @@ export function createDeployController(
   const reconcile = (status: DeployStatus) => {
     if (status.running) {
       const current = status.step ?? null;
-      const at = current === null ? -1 : deployStepOrder.indexOf(current);
       set({
         running: true,
         deployId: status.deployId ?? state.deployId,
@@ -205,15 +250,7 @@ export function createDeployController(
         // last applied for this same deploy still drop.
         seq: status.deployId === state.deployId ? state.seq : 0,
         currentStep: current,
-        steps: deployStepOrder.map((step, index) => ({
-          step,
-          status:
-            index < at
-              ? ('ok' as const)
-              : index === at
-                ? ('running' as const)
-                : ('skipped' as const),
-        })),
+        steps: stepsFromStatus(current),
         tail: status.tail.slice(-tailBound),
         report: null,
       });

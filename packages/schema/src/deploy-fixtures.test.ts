@@ -94,7 +94,7 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
   ['logs', fixtures.logs, validatorFor('deployLogs'), deployLogsSchema],
 ];
 
-const stepOrder = [
+const deployStepOrder = [
   'prerequisites',
   'validation',
   'environment',
@@ -102,11 +102,23 @@ const stepOrder = [
   'up',
   'cleanup',
 ] as const;
+const stopStepOrder = ['down'] as const;
+const recreateStepOrder = [
+  'prerequisites',
+  'validation',
+  'environment',
+  'generate',
+  'down',
+  'up',
+  'cleanup',
+] as const;
+const stepOrders = [deployStepOrder, stopStepOrder, recreateStepOrder] as const;
 
 /** Whether a problem keeps each field with exactly its kind. */
 const problemPaired = (problem: DeployProblem): boolean =>
   (problem.kind === 'generatorFailed') === (problem.generator !== undefined) &&
-  (problem.kind === 'upFailed') === (problem.processKind !== undefined) &&
+  (problem.kind === 'upFailed' || problem.kind === 'downFailed') ===
+    (problem.processKind !== undefined) &&
   (problem.paths === undefined ||
     problem.kind === 'conflicts' ||
     problem.kind === 'generateFailed') &&
@@ -117,22 +129,35 @@ const problemPaired = (problem: DeployProblem): boolean =>
       problem.connection === undefined));
 
 /** Whether a report keeps its step order, output, findings and problem
- * pairings. */
+ * pairings. A report matches one of the three operation step lists
+ * exactly; output is only on the up, down and cleanup steps; a stop has
+ * no findings and no validation step; and downFailed pairs exactly with
+ * a failed down step. */
 const reportPaired = (report: DeployReport): boolean => {
-  if (report.steps.length !== stepOrder.length) return false;
+  const order = stepOrders.find(
+    (candidate) =>
+      candidate.length === report.steps.length &&
+      candidate.every((name, index) => report.steps[index]?.step === name),
+  );
+  if (order === undefined) return false;
   let failed = false;
-  for (const [index, step] of report.steps.entries()) {
-    if (step.step !== stepOrder[index]) return false;
+  let downFailed = false;
+  for (const step of report.steps) {
     if (
       step.output !== undefined &&
       step.step !== 'up' &&
+      step.step !== 'down' &&
       step.step !== 'cleanup'
     ) {
       return false;
     }
-    if (step.status === 'failed') failed = true;
+    if (step.status === 'failed') {
+      failed = true;
+      if (step.step === 'down') downFailed = true;
+    }
   }
-  const validationFailed = report.steps[1]?.status === 'failed';
+  const validation = report.steps.find((step) => step.step === 'validation');
+  const validationFailed = validation?.status === 'failed';
   let hasError = false;
   for (const finding of report.findings) {
     if (
@@ -147,10 +172,15 @@ const reportPaired = (report: DeployReport): boolean => {
     }
     if (finding.level === 'error') hasError = true;
   }
-  if (hasError !== validationFailed) return false;
+  if (validation === undefined) {
+    if (report.findings.length !== 0 || validationFailed) return false;
+  } else {
+    if (hasError !== validationFailed) return false;
+  }
   if ((report.problem?.kind === 'validationFailed') !== validationFailed) {
     return false;
   }
+  if ((report.problem?.kind === 'downFailed') !== downFailed) return false;
   if ((report.problem !== undefined) !== failed) return false;
   return report.problem === undefined || problemPaired(report.problem);
 };

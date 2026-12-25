@@ -20,6 +20,7 @@ export const stepWords: Record<DeployStepName, string> = {
   validation: 'Validation',
   environment: 'Environment',
   generate: 'Generate',
+  down: 'Stop',
   up: 'Up',
   cleanup: 'Cleanup',
 };
@@ -42,6 +43,8 @@ export const problemKindWords: Record<DeployProblemKind, string> = {
   generateFailed: 'Generation failed, so nothing was built or started.',
   environmentRefused:
     'The connection environment was refused, so nothing was generated or built.',
+  downFailed:
+    'Stopping the pipeline failed, so its container may still be running.',
   upFailed: 'The compose up run failed.',
 };
 
@@ -105,6 +108,10 @@ export const problemSentence = (problem: DeployProblem): string => {
       ].filter((part) => part !== null);
       return about.length === 0 ? base : `${base} (${about.join('; ')})`;
     }
+    case 'downFailed':
+      return problem.processKind === undefined
+        ? base
+        : `${base} (${problem.processKind})`;
     case 'upFailed':
       return problem.processKind === undefined
         ? base

@@ -23,8 +23,16 @@
           "event": "lines",
           "generation": "log-0123456789abcdef",
           "lines": [
-            { "seq": 1, "stream": "out", "text": "consumer started" },
-            { "seq": 2, "stream": "err", "text": "…[truncated]" }
+            {
+              "seq": 1,
+              "stream": "out",
+              "text": "consumer started"
+            },
+            {
+              "seq": 2,
+              "stream": "err",
+              "text": "…[truncated]"
+            }
           ]
         }
       }
@@ -79,7 +87,11 @@
       "message": {
         "kind": "deploy",
         "pipelineId": "orders-to-billing",
-        "payload": { "event": "started", "deployId": "deploy-1", "seq": 1 }
+        "payload": {
+          "event": "started",
+          "deployId": "deploy-1",
+          "seq": 1
+        }
       }
     },
     {
@@ -125,12 +137,54 @@
           "seq": 9,
           "report": {
             "steps": [
-              { "step": "prerequisites", "status": "ok" },
-              { "step": "validation", "status": "ok" },
-              { "step": "environment", "status": "ok" },
-              { "step": "generate", "status": "ok" },
-              { "step": "up", "status": "ok", "output": "fake-up-ok\n" },
-              { "step": "cleanup", "status": "skipped" }
+              {
+                "step": "prerequisites",
+                "status": "ok"
+              },
+              {
+                "step": "validation",
+                "status": "ok"
+              },
+              {
+                "step": "environment",
+                "status": "ok"
+              },
+              {
+                "step": "generate",
+                "status": "ok"
+              },
+              {
+                "step": "up",
+                "status": "ok",
+                "output": "fake-up-ok\n"
+              },
+              {
+                "step": "cleanup",
+                "status": "skipped"
+              }
+            ],
+            "findings": []
+          }
+        }
+      }
+    },
+    {
+      "name": "a-deploy-finished-message-of-a-stop",
+      "why": "A finished stop carries a stop report: one down step and no findings.",
+      "message": {
+        "kind": "deploy",
+        "pipelineId": "orders-to-billing",
+        "payload": {
+          "event": "finished",
+          "deployId": "deploy-2",
+          "seq": 3,
+          "report": {
+            "steps": [
+              {
+                "step": "down",
+                "status": "ok",
+                "output": "Container orders-abc123-container Removed\n"
+              }
             ],
             "findings": []
           }
@@ -160,7 +214,10 @@
       {
         "name": "running",
         "why": "a container for the project exists with State.Status running",
-        "body": { "state": "running", "derivedAt": "2026-12-19T10:00:00Z" }
+        "body": {
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "restarting",
@@ -200,7 +257,10 @@
       {
         "name": "stopped after down",
         "why": "no container exists but the deploy-service record or generated compose.yaml shows it was deployed before; no container exited, so no exitCode",
-        "body": { "state": "stopped", "derivedAt": "2026-12-19T10:00:05Z" }
+        "body": {
+          "state": "stopped",
+          "derivedAt": "2026-12-19T10:00:05Z"
+        }
       },
       {
         "name": "never deployed",
@@ -222,7 +282,10 @@
       {
         "name": "unknown for a transitional container state",
         "why": "created, paused, removing and dead are unknown without a reason",
-        "body": { "state": "unknown", "derivedAt": "2026-12-19T10:00:08Z" }
+        "body": {
+          "state": "unknown",
+          "derivedAt": "2026-12-19T10:00:08Z"
+        }
       },
       {
         "name": "unknown because docker is not installed",
@@ -274,17 +337,24 @@
       {
         "name": "no state",
         "why": "every status carries the derived state",
-        "body": { "derivedAt": "2026-12-19T10:00:00Z" }
+        "body": {
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "no derivedAt",
         "why": "freshness is stated, never implied, so derivedAt is always present",
-        "body": { "state": "running" }
+        "body": {
+          "state": "running"
+        }
       },
       {
         "name": "a state outside the six",
         "why": "the runtime states are a closed set and paused is not one of them: it is unknown",
-        "body": { "state": "paused", "derivedAt": "2026-12-19T10:00:00Z" }
+        "body": {
+          "state": "paused",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "a reason outside the six",
@@ -307,7 +377,10 @@
       {
         "name": "derivedAt that is not a string",
         "why": "derivedAt is an RFC3339 timestamp string",
-        "body": { "state": "running", "derivedAt": 1800000000 }
+        "body": {
+          "state": "running",
+          "derivedAt": 1800000000
+        }
       },
       {
         "name": "an extra field",
@@ -378,7 +451,10 @@
       {
         "name": "failed with no exit code",
         "why": "failed is a container that exited, so the exit code is present",
-        "body": { "state": "failed", "derivedAt": "2026-12-19T10:00:00Z" }
+        "body": {
+          "state": "failed",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       },
       {
         "name": "stopped with a non-zero exit code",

@@ -218,20 +218,25 @@ What a schema change can break without the change looking wrong
   this derivation — are held by `statusPayloads` in `channel-messages.json`
   and the status cases in `deploy-responses.json`, with pairing violations
   in both toolchains
-- `deploy.schema.json` (#32, with #36's validation step and findings)
+- `deploy.schema.json` (#32, with #36's validation step and findings, #33
+  stop/recreate)
   copies `pipelines.schema.json`'s `pipelineRootReason` as
   `deployRootReason`; generation fails when they differ. Its pairings (a
-  report lists all six steps in order — prerequisites, validation,
-  environment, generate, up, cleanup — with `findings` always present
-  and empty when clean, `output` only on the up and cleanup steps, the
-  validation step failed exactly when an error-level finding is
-  reported, `blockId` absent exactly on a pipeline-level finding,
-  `syntaxUnchecked` only with warning and the other five finding kinds
-  only with error, a problem exactly when a step failed and
-  `validationFailed` only on a failed validation step; a problem's
-  `generator` and `processKind` exactly with their kinds, `paths` only
-  with conflicts/generateFailed and always with conflicts,
-  `variable`/`blockId`/`connection` only with environmentRefused; an
+  report lists every step of its operation in order — deploy:
+  prerequisites, validation, environment, generate, up, cleanup; stop:
+  down; recreate: prerequisites, validation, environment, generate,
+  down, up, cleanup — with `findings` always present and empty when
+  clean, a stop with no findings, `output` only on the up, down and
+  cleanup steps, the validation step failed exactly when an error-level
+  finding is reported and a stop having no validation step, `blockId`
+  absent exactly on a pipeline-level finding, `syntaxUnchecked` only
+  with warning and the other five finding kinds only with error, a
+  problem exactly when a step failed and `validationFailed` only on a
+  failed validation step; a problem's `generator` exactly with
+  `generatorFailed` and `processKind` exactly with `upFailed` and
+  `downFailed`, `paths` only with conflicts/generateFailed and always
+  with conflicts, `variable`/`blockId`/`connection` only with
+  environmentRefused, `downFailed` exactly when the down step failed; an
   error's `reason` exactly when `rootUnavailable` and `sentences`
   exactly when `prerequisites`, neither with `busy`; a status's `step`
   exactly when running, no `report` while running, a `deployId` while
@@ -247,9 +252,10 @@ What a schema change can break without the change looking wrong
   every level and kind (the kinds slice 1 does not emit yet marked as
   slice 2's), a pipeline-level finding without `blockId`, a blocked
   validation report and a warning-only report that proceeds through all
-  six steps (fixture-held until slice 2 emits warnings). A report never
-  holds a credential value: the up output is the bounded redacted tail,
-  redacted by the service before it is returned (deploy/CLAUDE.md).
+  six deploy steps (fixture-held until slice 2 emits warnings). A report
+  never holds a credential value: the up, down and cleanup output is the
+  bounded redacted tail, redacted by the service before it is returned
+  (deploy/CLAUDE.md).
   `deployLogs` (#34, slice 1) is the `GET /api/pipelines/logs` answer;
   `logLine`'s text is redacted at source and capped at 4096 bytes with
   `…[truncated]`, lines never carry a token. The channel's `deploy`
@@ -257,9 +263,9 @@ What a schema change can break without the change looking wrong
   `channel.schema.json`'s enum; their payloads stay the open object the
   channel design keeps, narrowed and validated in web's
   `deploy/channel.ts` and held by `channel-messages.json` in both
-  toolchains (the deploy report fixture there carries the six steps and
-  empty findings too). The `log` payload contract is described in
-  `channelPayload` (lines and ended shapes, ended reason enum values,
+  toolchains (the deploy report fixture there carries the six deploy
+  steps and empty findings too). The `log` payload contract is described
+  in `channelPayload` (lines and ended shapes, ended reason enum values,
   no top-level seq, no token); `logLine`/`logStream`/`logEndedReason`
   live in `deploy.schema.json` because only that schema generates the
   snapshot types

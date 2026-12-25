@@ -3,7 +3,9 @@
 // pipeline. The docker command is a stand-in script (no Docker): it serves the
 // prerequisite probes, tails a file as `compose logs -f`, and answers `compose
 // ps`. So this proves the page follows a real agent's log stream and snapshot,
-// not that Compose itself works.
+// not that Compose itself works. Each run has a log file of its own, named in
+// container.run: some tails (uutils, on Ubuntu 26.04) follow the path and would
+// read a file put in the first one's place into the first run.
 
 import {
   appendFile,
@@ -46,7 +48,7 @@ case "$*" in
   info*) echo 29.0 ;;
   'compose version') echo 'Docker Compose version v5.0' ;;
   *' logs '*)
-    tail -n +1 -f "$HOME/container.log" &
+    tail -n +1 -f "$HOME/$(cat "$HOME/container.run")" &
     while [ ! -e "$HOME/container.stop" ]; do sleep 0.05; done
     kill $! ;;
   *' ps -a --format json') echo '{"Name":"orders-1","State":"running","ExitCode":0}' ;;
@@ -75,7 +77,7 @@ beforeAll(async () => {
   const docker = join(bin, 'docker');
   await writeFile(docker, dockerScript);
   await chmod(docker, 0o755);
-  await writeFile(join(home, 'container.log'), '');
+  await startRun(home, 'first.log', '');
   const agent = await startAgent(() => undefined, {
     PATH: `${bin}:${process.env['PATH'] ?? ''}`,
     HOME: home,
@@ -158,11 +160,18 @@ async function waitFor<T>(
   }
 }
 
-const logFile = () => join(setup!.home, 'container.log');
+/** Makes a log file for the next run, which its deploy starts to follow. */
+const startRun = async (home: string, name: string, text: string) => {
+  await writeFile(join(home, name), text);
+  await writeFile(join(home, 'container.run'), name);
+};
 
-/** Appends every line in one write, so many of them are one burst. */
+/** Appends every line in one write to the first run, so many are one burst. */
 const append = (lines: readonly string[]) =>
-  appendFile(logFile(), lines.map((line) => `${line}\n`).join(''));
+  appendFile(
+    join(setup!.home, 'first.log'),
+    lines.map((line) => `${line}\n`).join(''),
+  );
 
 const numbered = (name: string, count: number): string[] =>
   Array.from({ length: count }, (_, index) => `${name}-${index + 1}`);
@@ -261,9 +270,7 @@ describe('the log viewer on a real agent', () => {
   it(
     'starts again with a second deploy, without the lines of the first run',
     async () => {
-      // A new file: the first run's tail still reads the old one.
-      await rm(logFile());
-      await writeFile(logFile(), 'second-run\n');
+      await startRun(setup!.home, 'second.log', 'second-run\n');
       await deploy();
       await waitFor('the new run', texts, (now) => now.includes('second-run'));
       expect(rows()[0]).toEqual({ kind: 'newRun' });
