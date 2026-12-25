@@ -13,11 +13,12 @@ import (
 )
 
 // The replay endpoint (#29): POST /api/pipelines/replay runs the
-// messages the body carries through the addressed pipeline's processing
-// steps in the agent and answers what every stage did, together with the
-// divergences the local run has from the deployed runtime. Registered by
-// newHandler beside the other pipeline endpoints, inside the same wrap,
-// for the reason directoriesPattern gives, and goes through the
+// messages the body carries, or those of the saved message set (#28) it
+// names, through the addressed pipeline's processing steps in the agent
+// and answers what every stage did, together with the divergences the
+// local run has from the deployed runtime. Registered by newHandler beside
+// the other pipeline endpoints, inside the same wrap, for the reason
+// directoriesPattern gives, and goes through the
 // *replay.Store in Options.Replay; this package imports only that
 // service, never internal/pipeline or internal/expression, whose model
 // and evaluator it never touches. Every shape it takes and answers is
@@ -50,16 +51,16 @@ type replayFailure struct {
 // is the answer, at 200, whatever its messages say.
 var replayFailures = map[ReplayErrorKind]replayFailure{
 	ReplayErrorKindInvalid: {http.StatusBadRequest, fmt.Sprintf(
-		"name a listed root and its pipeline directory, and send at most %d messages, each spelled as a sampled message with a payload of at most %d bytes",
+		"name a listed root and its pipeline directory, and send exactly one of setName, the name of a saved message set, and messages, at most %d messages, each spelled as a sampled message with a payload of at most %d bytes",
 		replay.MaxMessages, replay.MaxPayloadBytes)},
 	ReplayErrorKindNotAuthorized: {http.StatusForbidden,
 		"this is not an authorized project directory"},
 	ReplayErrorKindRootUnavailable: {http.StatusConflict,
 		"this project directory is unavailable"},
 	ReplayErrorKindNotFound: {http.StatusNotFound,
-		"there is no pipeline in this directory"},
+		"there is no pipeline in this directory, or no saved message set of this name in it"},
 	ReplayErrorKindUnreadable: {http.StatusUnprocessableEntity,
-		"this pipeline.yaml could not be read"},
+		"this pipeline.yaml, or the pipeline's saved messages file, could not be read"},
 	ReplayErrorKindBusy: {http.StatusConflict,
 		"too many replays are already running; try again shortly"},
 	ReplayErrorKindIo: {http.StatusInternalServerError,
@@ -78,20 +79,130 @@ func (g *guard) replayRoute() http.HandlerFunc {
 			writeReplayError(w, &replay.Error{Kind: replay.KindInvalid})
 			return
 		}
-		result, err := g.replay.Replay(r.Context(), request)
+		messages := request.messages
+		if request.setName != "" {
+			if g.pipelines == nil {
+				reject(w)
+				return
+			}
+			var err error
+			if messages, err = g.savedReplayMessages(request.location, request.setName); err != nil {
+				g.refuseReplay(w, err)
+				return
+			}
+		}
+		result, err := g.replay.Replay(r.Context(), replay.Request{Location: request.location, Messages: messages})
 		if err != nil {
-			g.logger.Debug("a replay did not run", "kind", string(replay.KindOf(err)))
-			writeReplayError(w, err)
+			g.refuseReplay(w, err)
 			return
 		}
 		writeJSONStatus(w, http.StatusOK, replayResultOf(result))
 	}
 }
 
+// refuseReplay logs a replay that never ran by its kind alone, never the
+// set's name, and answers it.
+func (g *guard) refuseReplay(w http.ResponseWriter, err error) {
+	g.logger.Debug("a replay did not run", "kind", string(replay.KindOf(err)))
+	writeReplayError(w, err)
+}
+
+// savedReplayMessages is the messages of the pipeline's saved set named
+// name (#28), compared exactly, letter case included. It reads the file as
+// the message set routes do (readMessagesFile). No file, or no set of that
+// name in it, is notFound; a file those routes cannot read is a
+// *replay.Error of savedReplayError's kind.
+func (g *guard) savedReplayMessages(location catalog.Location, name string) ([]replay.Message, error) {
+	read, file, err := g.readMessagesFile(location)
+	if err != nil {
+		return nil, savedReplayError(err)
+	}
+	if read.Present {
+		for _, set := range file.Sets {
+			if string(set.Name) == name {
+				return replayMessagesOf(set.Messages), nil
+			}
+		}
+	}
+	return nil, &replay.Error{Kind: replay.KindNotFound}
+}
+
+// replayMessagesOf is a saved set's messages as the replay service takes
+// them, in their order: the stored spelling and its encodings unchanged, a
+// null key or header value still nil. A stored message has no timestamp,
+// partition or offset, so those stay empty and none is invented. valueType
+// is not carried: the pipeline's own message format decides how the bytes
+// are read, as in the deployed runtime.
+func replayMessagesOf(stored []StoredMessage) []replay.Message {
+	messages := make([]replay.Message, 0, len(stored))
+	for _, message := range stored {
+		headers := make([]replay.Header, 0, len(message.Headers))
+		for _, header := range message.Headers {
+			headers = append(headers, replay.Header{
+				Name: header.Name, Value: header.Value, ValueEncoding: replayEncodingOf(header.ValueEncoding),
+			})
+		}
+		messages = append(messages, replay.Message{
+			Key: message.Key, KeyEncoding: replayEncodingOf(message.KeyEncoding),
+			Value: message.Value, ValueEncoding: replayEncodingOf(message.ValueEncoding),
+			Headers: headers,
+		})
+	}
+	return messages
+}
+
+// replayEncodingOf is a stored encoding marker as the replay service
+// spells it: "" for none.
+func replayEncodingOf(encoding *StoredEncoding) string {
+	if encoding == nil {
+		return ""
+	}
+	return string(*encoding)
+}
+
+// savedReplayError maps a failed read of the messages file onto the
+// replay's kinds. A file that does not parse, is not text, is a link or
+// not a regular file, or is over catalog.MaxFileSize is unreadable: the
+// replay answer has no tooLarge. The location kinds carry over by name, the
+// root's reason with rootUnavailable, and anything else is io.
+func savedReplayError(err error) *replay.Error {
+	var fault *messagesFault
+	if errors.As(err, &fault) {
+		return &replay.Error{Kind: replay.KindUnreadable}
+	}
+	var catalogFault *catalog.Error
+	if !errors.As(err, &catalogFault) {
+		return &replay.Error{Kind: replay.KindIO}
+	}
+	switch catalogFault.Kind {
+	case catalog.KindInvalid:
+		return &replay.Error{Kind: replay.KindInvalid}
+	case catalog.KindNotAuthorized:
+		return &replay.Error{Kind: replay.KindNotAuthorized}
+	case catalog.KindNotFound:
+		return &replay.Error{Kind: replay.KindNotFound}
+	case catalog.KindRootUnavailable:
+		return &replay.Error{Kind: replay.KindRootUnavailable, Reason: catalogFault.Reason}
+	case catalog.KindUnreadable, catalog.KindNotText, catalog.KindLink, catalog.KindNotRegularFile, catalog.KindTooLarge:
+		return &replay.Error{Kind: replay.KindUnreadable}
+	}
+	return &replay.Error{Kind: replay.KindIO}
+}
+
 // replayFields are the replay request's fields, each given at most once
-// and spelled exactly so. root and messages are required; directory is
-// left out for a root that is itself the pipeline.
-var replayFields = []string{"root", "directory", "messages"}
+// and spelled exactly so. root is required, and exactly one of messages
+// and setName; directory is left out for a root that is itself the
+// pipeline.
+var replayFields = []string{"root", "directory", "messages", "setName"}
+
+// replayRequest is a replay as the request said it: messages sent inline,
+// or the name of the saved set to read them from, "" when they were
+// inline.
+type replayRequest struct {
+	location catalog.Location
+	messages []replay.Message
+	setName  string
+}
 
 // replayMessageFields are one message's fields, each given at most once
 // and spelled exactly so. They are #26's sampled message: key, value,
@@ -114,12 +225,15 @@ var replayHeaderFields = map[string]bool{"name": true, "value": true, "valueEnco
 // anywhere, anything but one JSON object, a key that is not one of
 // replayFields exactly (a key that matches one only ignoring case is
 // refused), a key given twice, root missing or empty or not a string, a
-// directory given empty or not a string, messages missing or not an
-// array of message objects, or a message over replay.MaxMessageBytes of
-// JSON. Those are shape failures, for a request that never ran; what the
-// messages then do against the pipeline is the replay's to report, and
-// the payload cap is the service's own bound.
-func readReplayRequest(w http.ResponseWriter, r *http.Request) (replay.Request, bool) {
+// directory given empty or not a string, both or neither of messages and
+// setName, a setName that is not a string validMessageName accepts,
+// messages that are not an array of message objects, or a message over
+// replay.MaxMessageBytes of JSON. An empty messages array is valid.
+// The refusals are shape failures, for a request that never ran; what the
+// messages then do against the pipeline is the replay's to report, the
+// payload cap is the service's own bound, and whether the named set exists
+// is savedReplayMessages' to answer.
+func readReplayRequest(w http.ResponseWriter, r *http.Request) (replayRequest, bool) {
 	body, ok := readJSONBody(w, r, maxReplayRequestBytes)
 	// A lone surrogate escape anywhere is invalid, refused from the
 	// bytes here as the deploy and create routes refuse it: encoding/json
@@ -127,7 +241,7 @@ func readReplayRequest(w http.ResponseWriter, r *http.Request) (replay.Request, 
 	// could be checked, and U+FFFD is a byte a payload may legitimately
 	// hold.
 	if !ok || holdsLoneSurrogateEscape(body) {
-		return replay.Request{}, false
+		return replayRequest{}, false
 	}
 	known := map[string]bool{}
 	for _, field := range replayFields {
@@ -135,31 +249,39 @@ func readReplayRequest(w http.ResponseWriter, r *http.Request) (replay.Request, 
 	}
 	fields, ok := readObjectFields(body, known)
 	if !ok {
-		return replay.Request{}, false
+		return replayRequest{}, false
 	}
 	byName := fieldsByName(fields)
 	rootRaw, hasRoot := byName["root"]
 	messagesRaw, hasMessages := byName["messages"]
-	if !hasRoot || !hasMessages {
-		return replay.Request{}, false
+	setNameRaw, hasSetName := byName["setName"]
+	if !hasRoot || hasMessages == hasSetName {
+		return replayRequest{}, false
 	}
 	root, isString := stringValue(rootRaw)
 	if !isString || root == "" {
-		return replay.Request{}, false
+		return replayRequest{}, false
 	}
 	location := catalog.Location{Root: root}
 	if directoryRaw, hasDirectory := byName["directory"]; hasDirectory {
 		directory, isString := stringValue(directoryRaw)
 		if !isString || directory == "" {
-			return replay.Request{}, false
+			return replayRequest{}, false
 		}
 		location.Directory = directory
 	}
+	if hasSetName {
+		setName, isString := stringValue(setNameRaw)
+		if !isString || !validMessageName(setName) {
+			return replayRequest{}, false
+		}
+		return replayRequest{location: location, setName: setName}, true
+	}
 	messages, ok := readReplayMessages(messagesRaw)
 	if !ok {
-		return replay.Request{}, false
+		return replayRequest{}, false
 	}
-	return replay.Request{Location: location, Messages: messages}, true
+	return replayRequest{location: location, messages: messages}, true
 }
 
 // readReplayMessages reads the messages value as an array of message

@@ -19,19 +19,23 @@ import is in `agent/CLAUDE.md` (`source_test.go`).
   `error`/`invalidPayload` and is named in `customCodeNotRun` too, never in
   `customCodeExecution`.
 - The `timestamps` divergence is present whenever a message carries a
-  timestamp, which the request requires (`internal/httpapi/replay.go` refuses
-  an empty one), so every replay that ran lists it.
+  timestamp. An inline message always does (`internal/httpapi/replay.go`
+  refuses an empty one); a message of a saved set never does, so a replay of
+  a saved set lists no `timestamps` divergence.
 - Its semaphore is separate from deploy's, so a long replay answers `busy`
   instead of starving a deploy.
 
 ## Bounds (builder-pinned, `replay.go`)
 
 - At most `MaxMessages` (100) messages; more is refused `invalid`, never
-  clamped. Messages are required; a saved-set `setName` is not part of slice 1
-  and is refused `invalid` as an unknown field.
-- One payload at most `MaxPayloadBytes` (64 KiB decoded), the stored-message
-  cap: #28's saved sets have not landed, so it is #26's sampled payload cap,
-  held equal by `TestReplayPayloadCapIsTheSampledMessageCap` in httpapi.
+  clamped. A request gives exactly one of `messages` and `setName`, else it is
+  `invalid`. `internal/httpapi` reads the named saved set and hands its
+  messages over; this package never reads the file.
+- One payload at most `MaxPayloadBytes` (64 KiB decoded). It equals #26's
+  sampled payload cap and #28's saved value cap, held by
+  `TestReplayPayloadCapIsTheSampledMessageCap` and
+  `TestMessagesTheValueCapEqualsTheReplayAndSamplerCaps` in httpapi, so a
+  sampled message and a saved set are never too large to replay.
 - The whole replay is bounded by `DefaultDeadline` (60 s): it still answers
   200, and every message that never started is outcome `timeout` with its
   stages `notRun`/`deadline`.

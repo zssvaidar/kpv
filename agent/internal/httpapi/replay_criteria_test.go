@@ -33,8 +33,16 @@
 //   - semaphore, two at once then busy:
 //     TestReplayRunsTwoAtOnceByDefaultAndAnswersBusyBeyond,
 //     TestReplayAnswersBusyBeyondItsOwnSemaphore
-//   - setName refused: TestReplayRejectionMatrix ("a setName beside
-//     messages", "a setName instead of messages")
+//   - setName runs the pipeline's saved set (#28), in replay_set_test.go:
+//     TestReplayRunsASavedSetAsItsMessagesInline,
+//     TestReplayDeliversASavedTextThatLooksLikeJSONAsText,
+//     TestReplayOfAnEmptySavedSetIsAnEmptyResult,
+//     TestReplayRunsASavedSetAtTheMessageCap,
+//     TestReplayRefusesASavedSetItCannotRead,
+//     TestReplayOfAnUnknownSetNameIsNotFound,
+//     TestReplaySetNameRuleIsTheMessageNameRule,
+//     TestReplayOfASavedSetLogsKindsAndNoContent, and the setName rows of
+//     TestReplayRejectionMatrix
 //   - Go, Python and TypeScript custom code is notRun/customCodeNotRun and
 //     named: TestReplayDoesNotRunCustomCodeAndNamesTheStep
 //   - built-in stages replay identically in all three languages:

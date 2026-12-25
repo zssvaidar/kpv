@@ -510,7 +510,7 @@ var routeTable = map[string]routeRow{
 	// message through the fixture pipeline, which has no processing
 	// steps: it answers a 200 result that produces nothing anywhere.
 	"POST /api/pipelines/replay": {
-		body: []string{"root", "directory", "messages"}, cap: replayCap,
+		body: []string{"root", "directory", "messages", "setName"}, cap: replayCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: replayKinds, text: "directory",
 		valid: func(f *fixture) map[string]any {
 			return map[string]any{"root": f.root, "directory": f.directory, "messages": []any{map[string]any{
