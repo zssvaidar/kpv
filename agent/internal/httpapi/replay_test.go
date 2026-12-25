@@ -13,6 +13,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1186,6 +1187,57 @@ func TestReplayRejectionMatrix(t *testing.T) {
 				t.Errorf("the answer carries a path from the tree: %s", answer.Body)
 			}
 		})
+	}
+}
+
+// deadlineRecorder records the write deadlines a handler sets on its
+// connection.
+type deadlineRecorder struct {
+	*httptest.ResponseRecorder
+	deadlines []time.Time
+}
+
+func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	r.deadlines = append(r.deadlines, deadline)
+	return nil
+}
+
+// The server's own write timeout is shorter than a replay may take, so the
+// route moves the connection's deadline past the replay's, or the answer of
+// a long replay is lost. A body it refuses keeps the server's.
+func TestReplayMayAnswerUpToItsOwnDeadline(t *testing.T) {
+	t.Parallel()
+	tree := newReplayTree(t, replay.Options{})
+	tree.writePipeline(t, "orders", replayChainYAML)
+	serve := func(body map[string]any) *deadlineRecorder {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := httptest.NewRequest(http.MethodPost, tree.server.URL()+"/api/pipelines/replay", strings.NewReader(string(encoded)))
+		request.Header.Set("Authorization", "Bearer "+tree.server.Token().Secret())
+		request.Header.Set("Origin", tree.server.URL())
+		request.Header.Set("Content-Type", "application/json")
+		recorded := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		tree.server.http.Handler.ServeHTTP(recorded, request)
+		return recorded
+	}
+
+	before := time.Now()
+	ran := serve(map[string]any{"root": tree.root, "directory": "orders", "messages": []any{jsonMessage(`{"status":"open"}`, 0)}})
+	if ran.Code != http.StatusOK {
+		t.Fatalf("the replay answered %d: %s", ran.Code, ran.Body)
+	}
+	if len(ran.deadlines) != 1 || !ran.deadlines[0].After(before.Add(replay.DefaultDeadline)) {
+		t.Errorf("the write deadlines set are %v, want one later than %s after %v", ran.deadlines, replay.DefaultDeadline, before)
+	}
+
+	refused := serve(map[string]any{"root": tree.root, "directory": "orders"})
+	if refused.Code != http.StatusBadRequest {
+		t.Fatalf("a body with no messages answered %d: %s", refused.Code, refused.Body)
+	}
+	if len(refused.deadlines) != 0 {
+		t.Errorf("a refused body set the write deadlines %v, want none", refused.deadlines)
 	}
 }
 
