@@ -8,23 +8,41 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
+	"github.com/zssvaidar/kpv/agent/internal/expression"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 )
 
-// Input is the opened pipeline document a check runs over.
+// Input is the opened pipeline document a check runs over, and what the
+// check needs to look past it: the connection refusals already answered,
+// a reader for the custom-code files and a parser per language.
 type Input struct {
 	// JSON is the pipeline as a JSON document (catalog.Document.JSON): the
 	// bytes pipeline.Validate checks and the pipeline model is decoded
 	// from. An empty document has no findings.
 	JSON []byte
+	// What connectionenv.Mapping.Check answered.
+	ConnectionProblems []*connectionenv.Error
+	// Reads one custom-code file by its path in the pipeline. Nil: custom code is not checked
+	// and no finding says so, so internal/deploy must always set it (the next group enforces that).
+	ReadSource func(path string) ([]byte, error)
+	// The parser for each pipeline language.
+	Parsers map[pipeline.Language]*parser.Parser
 }
 
 // Check reports every finding for input: schema findings first, ordered
 // by instance location then keyword location, then the required-
-// configuration findings in step order. A nil or empty result means the
-// pipeline is clean; warnings may be returned while the deploy proceeds.
+// configuration findings in step order (expressions and field paths that
+// do not parse among them), then the connection findings in the order
+// given, then the custom-code findings in step order. A nil or empty
+// result means the pipeline is clean; warnings may be returned while the
+// deploy proceeds.
+//
+// It opens no file and starts no process itself: custom code is read
+// through input.ReadSource and parsed through input.Parsers, never run,
+// imported or built. When ctx is done, no further file is read or parsed.
 func Check(ctx context.Context, input Input) []Finding {
-	_ = ctx
 	findings := make([]Finding, 0)
 	if len(input.JSON) == 0 {
 		return findings
@@ -33,6 +51,10 @@ func Check(ctx context.Context, input Input) []Finding {
 	findings = append(findings, schemaFindings(input.JSON, document)...)
 	if decoded {
 		findings = append(findings, requiredConfigFindings(document)...)
+	}
+	findings = append(findings, connectionFindings(input.ConnectionProblems)...)
+	if decoded {
+		findings = append(findings, customCodeFindings(ctx, document, input.ReadSource, input.Parsers)...)
 	}
 	return findings
 }
@@ -191,8 +213,9 @@ func unescapePointerToken(token string) string {
 // requiredConfigFindings reports the required configuration beyond what
 // the pipeline schema states, the same list the generators refuse during
 // generation, in step order: a custom-code step without customCode, a
-// custom-code step with an empty entrypoint, and a validate step routing
-// invalid messages to a dead-letter topic without naming one.
+// custom-code step with an empty entrypoint, a validate step routing
+// invalid messages to a dead-letter topic without naming one, and an
+// expression or field path that does not parse (expressionFindings).
 func requiredConfigFindings(document map[string]any) []Finding {
 	steps, ok := document["processingSteps"].([]any)
 	if !ok {
@@ -229,6 +252,61 @@ func requiredConfigFindings(document map[string]any) []Finding {
 				}
 			}
 		}
+		for _, message := range expressionFindings(step) {
+			appendFinding(message)
+		}
 	}
 	return findings
+}
+
+// expressionFindings answers the sentences for one step's expressions and
+// field paths that do not parse, at most one of each: a filter's
+// expression, each transform mapping's expression and targetField, and
+// each validate rule's field. Every generator parses these on every such
+// step, so they are checked whatever else the step holds. A value that is
+// missing, not a string or empty is the schema finding's, and is skipped.
+func expressionFindings(step map[string]any) []string {
+	configuration, _ := step["configuration"].(map[string]any)
+	badExpression, badFieldPath := false, false
+	expressionOf := func(object map[string]any, key string) {
+		if text, ok := object[key].(string); ok && text != "" {
+			if _, err := expression.ParseExpression(text); err != nil {
+				badExpression = true
+			}
+		}
+	}
+	fieldPathOf := func(object map[string]any, key string) {
+		if text, ok := object[key].(string); ok && text != "" {
+			if _, err := expression.ParseFieldPath(text); err != nil {
+				badFieldPath = true
+			}
+		}
+	}
+	switch typ, _ := step["type"].(string); typ {
+	case "filter":
+		expressionOf(configuration, "expression")
+	case "transform":
+		mappings, _ := configuration["mappings"].([]any)
+		for _, raw := range mappings {
+			if mapping, ok := raw.(map[string]any); ok {
+				expressionOf(mapping, "expression")
+				fieldPathOf(mapping, "targetField")
+			}
+		}
+	case "validate":
+		rules, _ := configuration["rules"].([]any)
+		for _, raw := range rules {
+			if rule, ok := raw.(map[string]any); ok {
+				fieldPathOf(rule, "field")
+			}
+		}
+	}
+	var out []string
+	if badExpression {
+		out = append(out, messageBadExpression)
+	}
+	if badFieldPath {
+		out = append(out, messageBadFieldPath)
+	}
+	return out
 }
