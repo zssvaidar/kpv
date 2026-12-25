@@ -1,8 +1,9 @@
 // What the code view says (#15): one module, so every kind has words, a test
 // can hold the kinds apart, and the view branches on the kind the agent sent
 // and never on its message. Generated and reserved marking here is only
-// wording; whether an entry is generated or the graph's file is the agent's
-// answer (#87, #91), carried on the entry itself.
+// wording; whether an entry is generated or reserved is the agent's answer
+// (#87, #91), carried on the entry itself. Only which of the two reserved
+// files it is, pipeline.yaml or kpv-messages.json, is read from its name.
 
 import type {
   SourceFileEntryKind,
@@ -47,12 +48,19 @@ export const treeWords = {
     'Not every entry in this directory is shown: it holds more than the agent examined.',
   generated: 'generated',
   graphFile: "the graph's file",
+  messagesFile: 'the saved message sets',
   reserved:
-    'pipeline.yaml is the pipeline itself, so it is edited through the graph and opens no tab here.',
+    'pipeline.yaml is the pipeline itself and is edited through the graph, and kpv-messages.json holds its saved message sets and is edited in Test messages, so neither opens a tab here.',
   noFileOpen: 'No file is open. Choose a file in the tree to open it here.',
   openInCodeView: 'Open in code view',
   closeTab: (path: string) => `Close ${path}`,
 } as const;
+
+/** What a file the agent marked reserved is, by its name. */
+export const reservedMark = (name: string): string =>
+  name.toLowerCase() === 'kpv-messages.json'
+    ? treeWords.messagesFile
+    : treeWords.graphFile;
 
 /** How many dot-led entries a listing left out (#91's hiddenCount). */
 export function hiddenCountWords(count: number): string {

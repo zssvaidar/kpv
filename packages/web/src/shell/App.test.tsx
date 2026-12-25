@@ -17,6 +17,7 @@ import {
   App,
   discardQuestion,
   leaveQuestion,
+  messagesKey,
   Shell,
   showsList,
   statusTargets,
@@ -27,6 +28,8 @@ import { createDeployController } from '../deploy/controller.ts';
 import { deployWords } from '../deploy/words.ts';
 import { createSampleController } from '../metadata/controller.ts';
 import { metadataWords } from '../metadata/words.ts';
+import { createMessagesController } from '../messages/controller.ts';
+import { discardSetQuestion, messagesWords } from '../messages/words.ts';
 import type { ConnectionMonitor } from '../connection/monitor.ts';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
@@ -397,6 +400,22 @@ describe('leaving a pipeline with anything unsaved (#78)', () => {
     expect(both).toContain('the unsaved changes to this pipeline');
     expect(both).toContain('src/a.py, src/b.py');
     expect(both).toContain('pipeline.yaml and the files on disk stay');
+  });
+
+  it('asks about a message set alone, or after what is asked without it (#28)', () => {
+    expect(leaveQuestion(false, [], true)).toBe(
+      'Discard the unsaved changes to the message set? The saved sets stay as they are.',
+    );
+    expect(discardSetQuestion).toBe(leaveQuestion(false, [], true));
+    const also = ' The unsaved changes to the message set are discarded too.';
+    expect(leaveQuestion(true, [], true)).toBe(`${saveWords.discard}${also}`);
+    for (const edits of [true, false]) {
+      const without = leaveQuestion(edits, ['src/a.py']) ?? '';
+      expect(leaveQuestion(edits, ['src/a.py'], true)).toBe(
+        `${without}${also}`,
+      );
+      expect(leaveQuestion(edits, ['src/a.py'], false)).toBe(without);
+    }
   });
 });
 
@@ -900,6 +919,155 @@ describe('the sampled messages (#31)', () => {
     expect(footer).toContain('Agent not reachable');
     expect(footer).toContain('order-7');
     expect(footer).toContain('class="message-metadata"');
+  });
+});
+
+describe('the message sets of an opened pipeline (#28)', () => {
+  const where = { root: '/home/user/code/app', directory: 'billing' };
+
+  async function openedPipelines() {
+    const agent = fakeAgent();
+    const pipelines = createPipelinesController(agent.client);
+    pipelines.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    pipelines.open(where);
+    agent
+      .next('GET', '/api/pipelines/open')
+      .answer(json(200, pipelinesFixtures.documents.valid[0]?.body));
+    await agent.settle();
+    return { agent, pipelines };
+  }
+
+  const part = (html: string, tag: 'main' | 'footer') =>
+    new RegExp(`<${tag} [^>]*>(.*)</${tag}>`, 's').exec(html)?.[1] ?? '';
+  const entry = `<div class="messages-summary"><button type="button">${messagesWords.show}</button></div>`;
+
+  it('shows the entry connected and disconnected, and asks the agent nothing', async () => {
+    const { pipelines } = await openedPipelines();
+    const agent = fakeAgent();
+    for (const state of [
+      { status: 'connected' as const },
+      { status: 'unreachable' as const, retryInMs: 1000 },
+    ]) {
+      const html = renderToStaticMarkup(
+        <Shell state={state} client={agent.client} pipelines={pipelines} />,
+      );
+      expect(part(html, 'main')).toContain(entry);
+      expect(html).not.toContain('messages-panel');
+    }
+    expect(agent.sent.filter((r) => r.path.includes('messages'))).toEqual([]);
+  });
+
+  it('has no entry on the pipeline list, nor for a fixture pipeline', () => {
+    for (const pipeline of [null, graphFixtures['every-block-type']]) {
+      const html = renderToStaticMarkup(
+        <Shell
+          state={{ status: 'connected' }}
+          client={null}
+          pipeline={pipeline}
+        />,
+      );
+      expect(html).not.toContain('messages-summary');
+      expect(html).not.toContain('messages-panel');
+    }
+  });
+
+  it('opens inside the footer after the sampled messages, and the entry is gone', async () => {
+    const { pipelines } = await openedPipelines();
+    const messages = createMessagesController(null, where);
+    messages.show();
+    const samples = createSampleController(null, {
+      connection: 'local',
+      topic: 'orders',
+    });
+    samples.show();
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={pipelines}
+        samples={samples}
+        messages={messages}
+      />,
+    );
+    const footer = part(html, 'footer');
+    const sampled = footer.indexOf('class="sampled-messages"');
+    expect(sampled).toBeGreaterThan(-1);
+    expect(footer.indexOf('class="messages-panel"')).toBeGreaterThan(sampled);
+    expect(part(html, 'main')).not.toContain('messages-panel');
+    expect(html).not.toContain('messages-summary');
+  });
+
+  it('offers a selected sample to a message set', async () => {
+    const { pipelines } = await openedPipelines();
+    const agent = fakeAgent();
+    const samples = createSampleController(agent.client, {
+      connection: 'local',
+      topic: 'orders',
+    });
+    samples.setOnline(true);
+    samples.show();
+    samples.sample();
+    agent.next('POST', '/api/connections/sample').answer(
+      json(200, {
+        messages: [
+          {
+            key: 'order-7',
+            value: '{}',
+            headers: [],
+            timestamp: '2026-03-04T05:06:07.089Z',
+            partition: 0,
+            offset: 3,
+            truncated: false,
+            valueBytes: 2,
+          },
+        ],
+        outcome: 'count',
+      }),
+    );
+    await agent.settle();
+    samples.select(0);
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={pipelines}
+        samples={samples}
+      />,
+    );
+    expect(part(html, 'footer')).toContain(metadataWords.use);
+  });
+
+  it('belongs to the location: a Save replaces the opened entry and leaves its key', async () => {
+    const { agent, pipelines } = await openedPipelines();
+    const before = pipelines.current().opened;
+    if (before === null) throw new Error('not opened');
+    expect(messagesKey(before)).toEqual([where.root, where.directory]);
+    pipelines.save(before.pipeline);
+    agent
+      .next('PUT', '/api/pipelines')
+      .answer(json(200, { ...where, sha256: 'b'.repeat(64) }));
+    await agent.settle();
+    const after = pipelines.current().opened;
+    expect(after?.sha256).toBe('b'.repeat(64));
+    expect(after).not.toBe(before);
+    // Two strings, compared by value, as useMemo compares its dependencies.
+    const [root, directory] = messagesKey(after);
+    expect(Object.is(root, messagesKey(before)[0])).toBe(true);
+    expect(Object.is(directory, messagesKey(before)[1])).toBe(true);
+    // Another pipeline's differs, and going back to the list has none.
+    expect(messagesKey({ ...before, location: { root: where.root } })).toEqual([
+      where.root,
+      undefined,
+    ]);
+    pipelines.close();
+    expect(messagesKey(pipelines.current().opened)).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 });
 

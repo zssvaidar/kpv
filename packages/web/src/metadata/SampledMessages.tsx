@@ -3,9 +3,12 @@
 // answered, and the selected message's metadata below it. It draws the state
 // its controller owns and reports what the person activates; it sends
 // nothing itself. The metadata view is a sibling of the form and the list,
-// never inside either, so nothing in it is part of a control.
+// never inside either, so nothing in it is part of a control; the button that
+// hands the selected message to the message editor (#28) comes after it.
 
 import { useId } from 'react';
+
+import type { SampledMessage } from '@kpv/schema';
 
 import './metadata.css';
 
@@ -28,8 +31,10 @@ export function SampledMessages(props: {
   names: ConnectionNamesState;
   /** The connection state's words while disconnected, else null. */
   offline: string | null;
+  /** Takes the selected message into a message set (#28). */
+  onUse?: (message: SampledMessage) => void;
 }) {
-  const { state, actions, names, offline } = props;
+  const { state, actions, names, offline, onUse } = props;
   const prefix = useId();
   const listed = names.names ?? [];
   const choices =
@@ -148,7 +153,14 @@ export function SampledMessages(props: {
           <p className="sampled-message">{metadataWords.noneSelected}</p>
         )
       ) : (
-        <MessageMetadata message={selected} />
+        <>
+          <MessageMetadata message={selected} />
+          {onUse === undefined ? null : (
+            <button type="button" onClick={() => onUse(selected)}>
+              {metadataWords.use}
+            </button>
+          )}
+        </>
       )}
     </section>
   );

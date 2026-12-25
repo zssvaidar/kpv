@@ -8,7 +8,9 @@ import type { Pipeline, ProcessingStep, SourceError } from '@kpv/schema';
 import { customCodeReferenceSchema, sourceErrorKindSchema } from '@kpv/schema';
 
 import { graphFixtures } from '../graph/fixtures.ts';
+import { reservedMark, treeWords } from '../code/words.ts';
 import { insertStep, newStep } from '../graph/edit.ts';
+import { reviewErrorWords } from '../review/words.ts';
 import {
   agentReadsPath,
   agentWritesPath,
@@ -434,6 +436,29 @@ describe('the shared source-path corpus (#130)', () => {
       expect(typeof sourceRefusalWords[kind]).toBe('string');
       expect(sourceRefusalWords[kind].length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('the two reserved files (#28)', () => {
+  it('names both in every reserved sentence', () => {
+    for (const sentence of [
+      sourceRefusalWords.reserved,
+      treeWords.reserved,
+      reviewErrorWords.reserved,
+    ]) {
+      expect(sentence).toContain('pipeline.yaml');
+      expect(sentence).toContain('kpv-messages.json');
+    }
+  });
+
+  it("calls only pipeline.yaml the graph's file", () => {
+    expect(reservedMark('Pipeline.yaml')).toBe(treeWords.graphFile);
+    expect(reservedMark('KPV-Messages.json')).toBe(treeWords.messagesFile);
+    expect(treeWords.messagesFile).not.toBe(treeWords.graphFile);
+  });
+
+  it('allows either name deeper in a path', () => {
+    expect(sourcePathRefusal('src/kpv-messages.json', 'write')).toBeNull();
   });
 });
 

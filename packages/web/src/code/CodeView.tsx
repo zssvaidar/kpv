@@ -23,7 +23,12 @@ import type { CodeTreeController } from './controller.ts';
 import { MonacoEditor } from './MonacoEditor.tsx';
 import type { DirectoryState, TreeEntry } from './model.ts';
 import { baseName, codeTabView } from './model.ts';
-import { entryKindWords, hiddenCountWords, treeWords } from './words.ts';
+import {
+  entryKindWords,
+  hiddenCountWords,
+  reservedMark,
+  treeWords,
+} from './words.ts';
 
 export function CodeView(props: {
   tree: CodeTreeController;
@@ -162,8 +167,8 @@ export function CodeView(props: {
         </div>
         {reservedPath === null ? null : (
           <p className="code-tree-message" role="status">
-            <code>{baseName(reservedPath)}</code> is {treeWords.graphFile}:{' '}
-            {treeWords.reserved}
+            <code>{baseName(reservedPath)}</code> is{' '}
+            {reservedMark(baseName(reservedPath))}: {treeWords.reserved}
           </p>
         )}
         {directoryView('', 0)}
@@ -348,7 +353,7 @@ function TreeEntryView(props: {
         <span className="code-entry-mark">{treeWords.generated}</span>
       ) : null}
       {entry.reserved ? (
-        <span className="code-entry-mark">{treeWords.graphFile}</span>
+        <span className="code-entry-mark">{reservedMark(entry.name)}</span>
       ) : null}
       {entry.kind === 'file' && entry.size !== undefined ? (
         <span className="code-entry-size">{entry.size} bytes</span>
