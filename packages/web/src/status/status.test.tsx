@@ -468,6 +468,35 @@ describe('the status controller', () => {
     expect(controller.current()).toBe(before);
   });
 
+  it('frees the slot of a query that throws, and shows it as unanswered', async () => {
+    const agent = fakeAgent();
+    let calls = 0;
+    const controller = createStatusController(
+      {
+        ...agent.client,
+        deployStatus: () => {
+          calls += 1;
+          return Promise.reject(new Error('unexpected'));
+        },
+      },
+      new FakeMonitor(),
+    );
+    const targets = Array.from({ length: queryLimit + 1 }, (_, i) =>
+      target(`p${i}`),
+    );
+    controller.setOnline(true);
+    controller.setTargets(targets);
+    expect(calls).toBe(queryLimit);
+    await agent.settle();
+    expect(calls).toBe(queryLimit + 1);
+    for (const each of targets) {
+      expect(controller.current().get(keyOf(each))).toEqual({
+        kind: 'problem',
+        problem: { kind: 'unreachable' },
+      });
+    }
+  });
+
   it('releases a removed target and drops its view', () => {
     const { monitor, controller } = setup();
     controller.setOnline(true);

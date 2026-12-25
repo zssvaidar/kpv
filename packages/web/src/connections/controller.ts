@@ -390,6 +390,8 @@ export function createConnectionsController(
     set({ checks: withEntry(state.checks, name, { topic, kind: 'running' }) });
     void client
       .probeConnection(topic === null ? { name } : { name, topic })
+      // A call that throws is an unanswered one, so the check ends.
+      .catch(() => ({ kind: 'unreachable' as const }))
       .then((result) => {
         if (started.get(name)?.token !== token) return;
         const gone =
