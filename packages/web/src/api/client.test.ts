@@ -152,6 +152,10 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
       }),
   ],
   ['deleteConnection', (api) => api.deleteConnection({ name: 'local' })],
+  [
+    'sampleConnection',
+    (api) => api.sampleConnection({ name: 'local', topic: 'orders' }),
+  ],
   ['listWorkcopies', (api) => api.listWorkcopies()],
   [
     'reviewWorkcopy',
@@ -284,6 +288,7 @@ describe('createAgentClient', () => {
       'restoreSnapshot',
       'reviewWorkcopy',
       'revokeRoot',
+      'sampleConnection',
       'savePipeline',
       'updateConnection',
       'writeSource',
@@ -926,6 +931,106 @@ describe('the connection methods', () => {
         name: 'x',
       }),
     ).toEqual({ kind: 'error', status: 404, error: notFound });
+  });
+
+  const message = {
+    key: null,
+    value: 'AAEC',
+    valueEncoding: 'base64',
+    headers: [
+      { name: 'trace', value: 'a' },
+      { name: 'trace', value: 'b' },
+      { name: 'empty', value: null },
+    ],
+    timestamp: '2026-12-25T10:15:00.123Z',
+    partition: 0,
+    offset: 42,
+    truncated: true,
+    valueBytes: 70000,
+  };
+
+  it('samples with POST /api/connections/sample, sending count only when it is given', async () => {
+    const { api, sent } = client(() =>
+      json(200, { messages: [], outcome: 'idle' }),
+    );
+    const extra = { name: 'local', topic: 'orders', extra: 'x' };
+    await api.sampleConnection(extra);
+    await api.sampleConnection({ name: 'local', topic: 'orders', count: 5 });
+    // A count present but undefined, as a caller spreading a form may send.
+    await api.sampleConnection({
+      name: 'local',
+      topic: 'orders',
+      count: undefined,
+    } as never);
+    expect(new URL(sent[0]?.url ?? '').pathname).toBe(
+      '/api/connections/sample',
+    );
+    expect(sent[0]?.init?.method).toBe('POST');
+    expect(JSON.parse(sent[0]?.init?.body as string)).toEqual({
+      name: 'local',
+      topic: 'orders',
+    });
+    expect(JSON.parse(sent[1]?.init?.body as string)).toEqual({
+      name: 'local',
+      topic: 'orders',
+      count: 5,
+    });
+    expect(sent[2]?.init?.body).toBe('{"name":"local","topic":"orders"}');
+  });
+
+  it('answers a sample unchanged: a null key, base64, repeated and null headers, truncation', async () => {
+    const sample = { messages: [message], outcome: 'idle' };
+    expect(
+      await client(() => json(200, sample)).api.sampleConnection({
+        name: 'local',
+        topic: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: sample });
+  });
+
+  it('reads an empty sample as an answer, not a failure', async () => {
+    const empty = { messages: [], outcome: 'timeout' };
+    expect(
+      await client(() => json(200, empty)).api.sampleConnection({
+        name: 'local',
+        topic: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: empty });
+  });
+
+  it("reads a sample refusal as the endpoint's own error, with its status and problems", async () => {
+    const topicMissing = {
+      error: 'topicMissing',
+      message: 'there is no topic with this name on this cluster',
+    };
+    expect(
+      await client(() => json(404, topicMissing)).api.sampleConnection({
+        name: 'local',
+        topic: 'gone',
+      }),
+    ).toEqual({ kind: 'error', status: 404, error: topicMissing });
+    const invalid = {
+      error: 'invalid',
+      message: 'm',
+      problems: [{ pointer: '/count', message: 'at most 100' }],
+    };
+    expect(
+      await client(() => json(400, invalid)).api.sampleConnection({
+        name: 'local',
+        topic: 'orders',
+        count: 101,
+      }),
+    ).toEqual({ kind: 'error', status: 400, error: invalid });
+  });
+
+  it('refuses a sampled message with a property the schema does not have', async () => {
+    const odd = { messages: [{ ...message, extra: 1 }], outcome: 'count' };
+    expect(
+      await client(() => json(200, odd)).api.sampleConnection({
+        name: 'local',
+        topic: 'orders',
+      }),
+    ).toEqual({ kind: 'failed', status: 200 });
   });
 });
 

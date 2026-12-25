@@ -87,8 +87,9 @@ Rules a change can break
   agent's report and sends `confirm` only when the person asks.
   `client.ts`'s `listConnectionNames` is what #12's select is filled from
 - the Kafka form names a connection only by a `<select>` of the names
-  `panel/connection-names.ts` read last, re-read whenever a Kafka form is
-  shown and after the connection screen's list changes; never free text. A
+  `panel/connection-names.ts` read last, re-read whenever a Kafka form or the
+  sampled messages section is shown and after the connection screen's list
+  changes; never free text. A
   name the block holds that the list lacks is offered as it is, marked
   dangling (or unchecked before any read), and kept on save: a reference
   matches exactly, letter case included (`connectionChoices` in
@@ -255,6 +256,28 @@ Rules a change can break
   else) and `send` writes subscribe/unsubscribe commands on the open
   socket; the controller unregisters and unsubscribes on dispose, which
   the shell calls when the controller is replaced.
+- the sampled messages section (`src/metadata/`, #31): an opened pipeline
+  shows a `sample-summary` button beside the staged, generated and deploy
+  summaries, which opens `SampledMessages` in the bottom panel (the shell's
+  footer). A fixture pipeline has neither. `metadata/controller.ts` owns one
+  request (`client.ts`'s `sampleConnection`), one controller per opened entry,
+  its connection and topic filled from the pipeline's source. It sends only
+  when the person activates Sample: opening the section, coming online and
+  editing the form send nothing. A blank count is left out of the request, so
+  the agent's default applies. An error or a problem keeps the last result on
+  screen, and an answer that arrives after a disconnect is dropped. Message
+  contents are held in memory only, never stored or logged. The metadata view
+  (`MessageMetadata.tsx`) is display only and holds no control
+  (`metadata.test.tsx`): partition, offset and timestamp are in the "Kafka
+  metadata" band, key and headers in the "Message" part, and the payload is
+  not shown (#30). `render.ts` decodes nothing: base64 is shown as it came and
+  marked, headers keep their order and repeated names, and a null key (`null`),
+  an empty key (`(empty)`) and a header with no value (`no value`) each have
+  their own words. A timestamp is always `YYYY-MM-DD HH:mm:ss.SSS UTC`, built
+  from UTC parts, never the locale, and says "(type not reported)" because the
+  sample has no timestamp type; never guess one. Words are exhaustive records
+  over the sample enums (`words.ts`). A Save of the pipeline replaces the
+  opened entry, so the section starts again: closed, with no result
 - the import flow (`src/import/`, #96, slice C): the pipeline list offers an
   `Import` for each directory the agent lists as importable — an authorized
   root (#63) or a directory directly inside one that holds no `pipeline.yaml`

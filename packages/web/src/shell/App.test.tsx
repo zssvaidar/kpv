@@ -18,6 +18,8 @@ import { createGeneratedController } from '../generated/controller.ts';
 import { generatedWords } from '../generated/words.ts';
 import { createDeployController } from '../deploy/controller.ts';
 import { deployWords } from '../deploy/words.ts';
+import { createSampleController } from '../metadata/controller.ts';
+import { metadataWords } from '../metadata/words.ts';
 import type { ConnectionMonitor } from '../connection/monitor.ts';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
@@ -734,5 +736,161 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
       />,
     );
     expect(html).not.toContain('deploy-summary');
+  });
+});
+
+describe('the sampled messages (#31)', () => {
+  const withConnection = {
+    ...graphFixtures['every-block-type'],
+    source: {
+      ...graphFixtures['every-block-type'].source,
+      connection: 'local',
+    },
+  };
+
+  async function openedPipelines() {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    controller.open({ root: '/home/user/code/app', directory: 'billing' });
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: withConnection,
+      }),
+    );
+    await agent.settle();
+    return controller;
+  }
+
+  const footerOf = (html: string) =>
+    /<footer class="bottom-panel"[^>]*>(.*)<\/footer>/s.exec(html)?.[1] ?? '';
+  const graphAreaOf = (html: string) =>
+    /<main class="graph-area"[^>]*>(.*)<\/main>/s.exec(html)?.[1] ?? '';
+
+  it('has no entry on the pipeline list, nor for a fixture pipeline', () => {
+    const list = renderToStaticMarkup(
+      <Shell state={{ status: 'connected' }} client={null} />,
+    );
+    expect(list).not.toContain('sample-summary');
+    const fixture = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(fixture).not.toContain('sample-summary');
+    expect(fixture).not.toContain('sampled-messages');
+  });
+
+  it('shows the entry for an opened pipeline, connected and disconnected', async () => {
+    const controller = await openedPipelines();
+    for (const state of [
+      { status: 'connected' as const },
+      { status: 'unreachable' as const, retryInMs: 1000 },
+    ]) {
+      const html = renderToStaticMarkup(
+        <Shell state={state} client={null} pipelines={controller} />,
+      );
+      expect(graphAreaOf(html)).toContain(
+        `<div class="sample-summary"><button type="button">${metadataWords.show}</button></div>`,
+      );
+      expect(html).not.toContain('sampled-messages');
+    }
+  });
+
+  it('opens inside the footer, filled from the source, and the entry is gone', async () => {
+    const controller = await openedPipelines();
+    const samples = createSampleController(null, {
+      connection: 'local',
+      topic: withConnection.source.topic,
+    });
+    samples.show();
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={controller}
+        samples={samples}
+      />,
+    );
+    const footer = footerOf(html);
+    expect(footer).toContain('class="sampled-messages"');
+    expect(footer).toContain(
+      '<option value="local" selected="">local</option>',
+    );
+    expect(footer).toContain(`value="${withConnection.source.topic}"`);
+    expect(graphAreaOf(html)).not.toContain('sampled-messages');
+    expect(html).not.toContain('sample-summary');
+    expect(footer).toContain('Agent: Connected');
+  });
+
+  it('makes a default controller for an opened pipeline and sends nothing', async () => {
+    const agent = fakeAgent();
+    const controller = await openedPipelines();
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={agent.client}
+        pipelines={controller}
+      />,
+    );
+    expect(html).toContain('sample-summary');
+    expect(agent.sent.filter((r) => r.path.includes('sample'))).toHaveLength(0);
+  });
+
+  it('disables Sample while disconnected and shows why, keeping an earlier result', async () => {
+    const agent = fakeAgent();
+    const controller = await openedPipelines();
+    const samples = createSampleController(agent.client, {
+      connection: 'local',
+      topic: withConnection.source.topic,
+    });
+    samples.setOnline(true);
+    samples.show();
+    samples.sample();
+    agent.next('POST', '/api/connections/sample').answer(
+      json(200, {
+        messages: [
+          {
+            key: 'order-7',
+            value: '{}',
+            headers: [],
+            timestamp: '2026-03-04T05:06:07.089Z',
+            partition: 0,
+            offset: 3,
+            truncated: false,
+            valueBytes: 2,
+          },
+        ],
+        outcome: 'count',
+      }),
+    );
+    await agent.settle();
+    samples.select(0);
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'unreachable', retryInMs: 1000 }}
+        client={null}
+        pipelines={controller}
+        samples={samples}
+      />,
+    );
+    const footer = footerOf(html);
+    expect(footer).toMatch(
+      new RegExp(
+        `<button type="submit" disabled=""[^>]*>${metadataWords.sample}<`,
+      ),
+    );
+    expect(footer).toContain('class="sampled-reason"');
+    expect(footer).toContain('Agent not reachable');
+    expect(footer).toContain('order-7');
+    expect(footer).toContain('class="message-metadata"');
   });
 });
