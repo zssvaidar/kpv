@@ -15,12 +15,23 @@
 // The agent gets a scratch HOME and XDG_CONFIG_HOME, as in import.test.ts,
 // and the project, Vite's cache and Chrome's profile are inside that home too.
 // Without Chrome the cases are skipped, except under CI, where they fail.
+//
+// A wait that times out reports what led up to it and what the page shows:
+// from the start of the dev server on, every message Vite sends the page, every
+// request for the document and every response of 400 or above are recorded,
+// each with the milliseconds since recording began; the page's navigation type,
+// age, text, buttons and requests to `/api` are read when the wait gives up.
+// Nothing recorded or read is a URL or a query string, because the URL the page
+// is opened with carries the session token, and the token is replaced in the
+// final text as a last guard.
 
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { afterAll, beforeAll, describe, it } from 'vitest';
+
+import type { IncomingMessage, ServerResponse } from 'node:http';
 
 import { createAgentClient } from '../src/api/client.ts';
 import { findChrome, startChrome, type ChromePage } from './chrome.ts';
@@ -85,6 +96,114 @@ const clickWhenReady = (find: string) => `(() => {
 
 const buttonNamed = (name: string) =>
   `[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === ${JSON.stringify(name)} && !b.disabled)`;
+
+/** What happened since the dev server started, each line led by its milliseconds. */
+const events: string[] = [];
+let recordingSince = 0;
+
+function record(what: string): void {
+  events.push(`${Math.round(performance.now() - recordingSince)} ${what}`);
+}
+
+/**
+ * Records every message Vite sends the page, by its type only, and, from a
+ * handler ahead of Vite's own, every request for the document and every
+ * response of 400 or above, by path without its query. The path and the token
+ * flag are read before Vite rewrites `req.url`.
+ */
+function startRecording(setup: DevSetup): void {
+  recordingSince = performance.now();
+  const hot = setup.vite.environments.client.hot as unknown as {
+    send: (...args: unknown[]) => void;
+  };
+  const send = hot.send;
+  hot.send = (...args: unknown[]) => {
+    try {
+      const first = args[0];
+      const type =
+        typeof first === 'string'
+          ? 'custom'
+          : String((first as { type?: unknown } | undefined)?.type);
+      record(`vite sends ${type}`);
+    } finally {
+      send.apply(hot, args);
+    }
+  };
+  setup.vite.middlewares.stack.unshift({
+    route: '',
+    handle: (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+      let path = '(unreadable)';
+      let token = false;
+      try {
+        const url = new URL(req.url ?? '', 'http://localhost');
+        path = url.pathname;
+        token = url.searchParams.has('token');
+      } catch {
+        // The path stays unreadable; the request still goes on.
+      }
+      if (path === '/') record(`document, token: ${token}`);
+      res.on('finish', () => {
+        if (res.statusCode >= 400) record(`${res.statusCode} ${path}`);
+      });
+      next();
+    },
+  });
+}
+
+/** What the page shows, without a URL: its text, buttons and `/api` requests. */
+const pageSnapshot = `(() => {
+  const root = document.getElementById('root');
+  return {
+    navigation: performance.getEntriesByType('navigation')[0]?.type ?? null,
+    now: Math.round(performance.now()),
+    rootChildren: root ? root.childElementCount : null,
+    text: (document.body?.innerText ?? '').replace(/\\s+/g, ' ').trim().slice(0, 900),
+    buttons: [...document.querySelectorAll('button')].map((b) => ({
+      text: b.textContent.trim(),
+      disabled: b.disabled,
+    })),
+    api: performance.getEntriesByType('resource').flatMap((entry) => {
+      const path = new URL(entry.name).pathname;
+      if (!path.startsWith('/api')) return [];
+      return [{
+        path,
+        status: entry.responseStatus,
+        start: Math.round(entry.startTime),
+        duration: Math.round(entry.duration),
+      }];
+    }),
+  };
+})()`;
+
+/**
+ * `page.waitFor`, but a timeout fails with the recorded events and what the
+ * page shows after its own message. A snapshot that cannot be taken is named
+ * in its place and does not hide the timeout.
+ */
+async function waitFor<T>(
+  page: ChromePage,
+  expression: string,
+  what: string,
+  timeoutMs: number,
+): Promise<T> {
+  try {
+    return await page.waitFor<T>(expression, what, timeoutMs);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (!message.startsWith('timed out after ')) throw err;
+    let snapshot: string;
+    try {
+      snapshot = JSON.stringify(await page.evaluate(pageSnapshot), null, 2);
+    } catch (snapshotErr) {
+      snapshot = `no snapshot: ${snapshotErr instanceof Error ? snapshotErr.message : String(snapshotErr)}`;
+    }
+    const text = `${message}\nevents (ms since recording began):\n${events.map((e) => `  ${e}`).join('\n') || '  none'}\npage: ${snapshot}`;
+    const token = dev?.agent.token;
+    // No cause: it would be printed without passing the token guard.
+    // eslint-disable-next-line preserve-caught-error
+    throw new Error(token ? text.replaceAll(token, '<token>') : text);
+  }
+}
 
 interface Measurement {
   problems: string[];
@@ -160,14 +279,16 @@ async function expectGraphDrawn(
  * blank for 30 s, and a fresh navigation recovered; the cause is not known.
  * Neither the URL nor anything holding it goes into an error, because the URL
  * carries the session token. A reload would not do: the page removes the token
- * from its URL.
+ * from its URL. For the same reason a page that reloaded without its token
+ * also passes this check, since it renders its "Not authorized" view.
  */
 async function loadOnce(page: ChromePage, url: string): Promise<void> {
   let last = '';
   for (let attempt = 1; attempt <= loadAttempts; attempt++) {
     try {
       await page.navigate(url);
-      await page.waitFor(
+      await waitFor(
+        page,
         `!!document.getElementById('root')?.firstElementChild`,
         'the page to render',
         loadTimeout,
@@ -219,6 +340,7 @@ describe.skipIf(chromeBinary === null && !inCI)(
         },
         cacheDir: join(home, 'vite'),
       });
+      startRecording(dev);
       const { agent } = dev;
       const client = createAgentClient(agent.token, {
         origin: agent.origin,
@@ -259,12 +381,14 @@ describe.skipIf(chromeBinary === null && !inCI)(
       async () => {
         const page = chrome!;
         await page.navigate(dev!.openUrl);
-        await page.waitFor(
+        await waitFor(
+          page,
           clickWhenReady(buttonNamed('Open')),
           'the Open button',
           appearTimeout,
         );
-        await page.waitFor(
+        await waitFor(
+          page,
           `!!document.querySelector('.pipeline-graph')`,
           'the opened graph',
           appearTimeout,
@@ -279,24 +403,28 @@ describe.skipIf(chromeBinary === null && !inCI)(
       async () => {
         const page = chrome!;
         await page.navigate(dev!.openUrl);
-        await page.waitFor(
+        await waitFor(
+          page,
           clickWhenReady(
             `[...document.querySelectorAll('.import-offer')].find((o) => o.textContent.includes('orders'))?.querySelector('button')`,
           ),
           'the Import button of "orders"',
           appearTimeout,
         );
-        await page.waitFor(
+        await waitFor(
+          page,
           clickWhenReady(`document.querySelector('.import-candidate input')`),
           'the import candidate',
           appearTimeout,
         );
-        await page.waitFor(
+        await waitFor(
+          page,
           clickWhenReady(`document.querySelector('.import-submit')`),
           'the import confirmation',
           appearTimeout,
         );
-        await page.waitFor(
+        await waitFor(
+          page,
           `!!document.querySelector('.imported-graph')`,
           'the imported graph',
           appearTimeout,
