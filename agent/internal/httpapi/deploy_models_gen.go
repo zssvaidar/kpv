@@ -249,8 +249,9 @@ func (j *DeployGeneratedPath) UnmarshalJSON(value []byte) error {
 
 // A pipeline's container log state, answered by GET
 // /api/pipelines/logs?root=&directory= (#34, slice 1). A successful deploy starts
-// one follower for the pipeline location; the next deploy stops it as replaced
-// before its own up; cleanup-down and agent shutdown stop it as stopped; its own
+// one follower for the pipeline location; the next deploy ends it as replaced
+// before its up, and a recreate before its down; a stop ends it as stopped before
+// its down, and cleanup-down and agent shutdown stop it as stopped; its own
 // process exit is stopped on exit 0 and failed otherwise. The ring holds at most
 // 1000 lines and 1 MiB of redacted line text, whichever binds first; nothing is
 // persisted. Before any follower has run, generation, firstSeq and ended are
