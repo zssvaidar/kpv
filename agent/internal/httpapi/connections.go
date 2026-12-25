@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/probe"
@@ -43,6 +44,17 @@ const maxConnectionRequestBytes = 256 << 10
 // maxProbeRequestBytes caps a probe body: one connection name and one optional
 // topic, both short schema strings. 8 KiB is far more than either allows.
 const maxProbeRequestBytes = 8 << 10
+
+// probeWriteTimeout extends the connection's write deadline for the probe
+// route alone, as deployWriteTimeout does for deploy: the server's 30-second
+// write timeout would otherwise expire under a healthy first check and drop
+// its answer. The engine builds one image at a time, so a first check may
+// wait for another check's build (5 minutes in internal/process's table) and
+// then build itself (5 minutes more); the prerequisite probes, the inspects,
+// the run and the forced removal are bounded at under 2 minutes together. 15
+// minutes covers all of it with margin. Setting it fails quietly where the
+// writer cannot (a test recorder), which changes nothing there.
+const probeWriteTimeout = 15 * time.Minute
 
 // connectionNameShape and connectionTopicShape are the two schema rules a
 // probe body is checked against before anything looks a connection up. They
@@ -227,6 +239,7 @@ func (g *guard) connectionsProbeRoute() http.HandlerFunc {
 			writeProbeError(w, &probe.Error{Kind: probe.KindInvalid})
 			return
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(probeWriteTimeout))
 		result, err := g.prober.Probe(r.Context(), name, topic)
 		if err != nil {
 			writeProbeError(w, err)

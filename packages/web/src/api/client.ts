@@ -67,6 +67,8 @@ import type {
   PipelineLocation,
   PipelineSaved,
   PipelinesError,
+  ProbeRequest,
+  ProbeResult,
   RootList,
   RootsError,
   SampleError,
@@ -115,6 +117,7 @@ import {
   pipelineListSchema,
   pipelineSavedSchema,
   pipelinesErrorSchema,
+  probeResultSchema,
   rootListSchema,
   rootsErrorSchema,
   sampleErrorSchema,
@@ -421,6 +424,17 @@ export interface AgentClient {
   deleteConnection(
     request: ConnectionDelete,
   ): Promise<AgentResult<ConnectionList, ConnectionsError>>;
+  /**
+   * Checks one stored connection: `POST /api/connections/probe` (#25). The
+   * request names the connection and, optionally, a topic; no credential is
+   * ever sent, because the check uses the connection as stored. Answered at
+   * 200 with a `ProbeResult` whenever the check ran, a failed check
+   * included; a check that never ran is the typed `ConnectionsError`
+   * (`prerequisites` when Docker is unavailable).
+   */
+  probeConnection(
+    request: ProbeRequest,
+  ): Promise<AgentResult<ProbeResult, ConnectionsError>>;
   /**
    * Reads a bounded sample of live messages from a topic through a stored
    * connection: `POST /api/connections/sample` (#31). The agent waits for 10
@@ -873,6 +887,20 @@ export function createAgentClient(
       );
     },
 
+    probeConnection(request) {
+      const body: ProbeRequest = { name: request.name };
+      if (request.topic !== undefined) {
+        body.topic = request.topic;
+      }
+      return call(
+        '/api/connections/probe',
+        probeResultParser,
+        connectionsErrorParser,
+        'POST',
+        body,
+      );
+    },
+
     sampleConnection(request) {
       const body: SampleRequest = {
         name: request.name,
@@ -1141,6 +1169,8 @@ const connectionSummaryParser =
   connectionSummarySchema as unknown as Parser<ConnectionSummary>;
 const connectionsErrorParser =
   connectionsErrorSchema as unknown as Parser<ConnectionsError>;
+// The probe answer likewise (#25): its topic and failure are optional.
+const probeResultParser = probeResultSchema as unknown as Parser<ProbeResult>;
 // The sample answers likewise (#31): a message's and a header's encodings
 // and an error's problems are optional.
 const sampleResultParser =
@@ -1261,7 +1291,8 @@ type RequestBody =
   | ImportRequest
   | Connection
   | ConnectionUpdate
-  | ConnectionDelete;
+  | ConnectionDelete
+  | ProbeRequest;
 
 async function readJSON(answer: Response): Promise<unknown> {
   try {

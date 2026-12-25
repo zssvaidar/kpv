@@ -9,8 +9,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/probe"
 )
@@ -19,10 +21,15 @@ type fakeProber struct {
 	result probe.Result
 	err    error
 	calls  []struct{ name, topic string }
+	// onProbe, when set, runs as the engine is called.
+	onProbe func()
 }
 
 func (f *fakeProber) Probe(_ context.Context, name, topic string) (probe.Result, error) {
 	f.calls = append(f.calls, struct{ name, topic string }{name, topic})
+	if f.onProbe != nil {
+		f.onProbe()
+	}
 	return f.result, f.err
 }
 
@@ -175,6 +182,57 @@ func TestAProbeBodyHasAContentTypeAndASizeCap(t *testing.T) {
 	}
 	if len(prober.calls) != 0 {
 		t.Fatalf("a refused body reached the engine: %+v", prober.calls)
+	}
+}
+
+// deadlineRecorder is the writer the probe route's write deadline is set
+// on: a recorder cannot take one, so this wrapper records the deadline the
+// route asks http.ResponseController for.
+type deadlineRecorder struct {
+	http.ResponseWriter
+	deadline time.Time
+	set      bool
+}
+
+func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+	w.deadline, w.set = deadline, true
+	return nil
+}
+
+func (w *deadlineRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// A first check may wait for another check's image build and then build
+// itself, 5 minutes each, so the route extends the write deadline past both
+// before the engine runs; an invalid body is refused first and sets none.
+func TestTheProbeRouteExtendsTheWriteDeadlinePastTheServers(t *testing.T) {
+	prober := &fakeProber{result: probe.Result{Reachable: true, Authenticated: true, CheckedWith: probe.CheckedWith}}
+	handler := (&guard{prober: prober}).connectionsProbeRoute()
+
+	before := time.Now()
+	recorder := httptest.NewRecorder()
+	writer := &deadlineRecorder{ResponseWriter: recorder}
+	setWhenCalled := false
+	prober.onProbe = func() { setWhenCalled = writer.set }
+	request := httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{"name":"orders-kafka"}`))
+	request.Header.Set("Content-Type", jsonType)
+	handler(writer, request)
+	if recorder.Code != http.StatusOK {
+		t.Fatalf("want 200, got %d: %s", recorder.Code, recorder.Body)
+	}
+	if !setWhenCalled {
+		t.Fatal("the write deadline was not set when the engine was called")
+	}
+	if until := writer.deadline.Sub(before); until <= 12*time.Minute {
+		t.Fatalf("write deadline is %s away, want more than the 12 minutes a check may take", until)
+	}
+
+	recorder = httptest.NewRecorder()
+	writer = &deadlineRecorder{ResponseWriter: recorder}
+	request = httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{}`))
+	request.Header.Set("Content-Type", jsonType)
+	handler(writer, request)
+	if recorder.Code != http.StatusBadRequest || writer.set || len(prober.calls) != 1 {
+		t.Fatalf("an invalid body got %d with a deadline set %v", recorder.Code, writer.set)
 	}
 }
 

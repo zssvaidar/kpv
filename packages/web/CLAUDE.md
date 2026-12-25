@@ -85,7 +85,21 @@ Rules a change can break
   save is sent (`controller.ts`); a kept one is left out of the update, a
   removed one listed in `remove`. A referenced delete or rename shows the
   agent's report and sends `confirm` only when the person asks.
-  `client.ts`'s `listConnectionNames` is what #12's select is filled from
+  `client.ts`'s `listConnectionNames` is what #12's select is filled from.
+  Each row can check its connection as it is stored (#25,
+  `client.ts`'s `probeConnection`), about a topic when one is typed;
+  `checkBlocker` says why it cannot, for the button and the action both.
+  State by connection name is a `ReadonlyMap`, never an object: a connection
+  may be named `constructor`. An answer that is out of date is never shown:
+  each check has a token never used again, and its answer is applied only
+  while the check stored for that name still has it. A check, running or
+  finished, is dropped when an edit of its connection is sent (old and new
+  name; sent, not answered, since the agent may apply an edit whose answer is
+  lost and a changed password does not show in the list), when a delete of it
+  is sent, when a list arrives without it or with a different summary of it,
+  and when the agent goes away. Success is said only when `checkOutcome`
+  (`check-words.ts`) answers `ok`, never by default, and the agent's sentence
+  about a failure is shown as it is
 - the Kafka form names a connection only by a `<select>` of the names
   `panel/connection-names.ts` read last, re-read whenever a Kafka form or the
   sampled messages section is shown and after the connection screen's list
@@ -439,6 +453,14 @@ Development (`pnpm dev`, `dev/`)
   drives the monitor and the log controller against it: a dropped socket,
   bursts of 600 and 3000 lines, a second deploy and a stop. It does not test
   Compose itself
+- `dev/connections.test.ts` (#25) starts the agent the same way and checks
+  stored connections through the connections controller, looking after every
+  check for a planted password and client key in the raw answers, the state,
+  the drawn page, the agent's log and the files left behind. Its first group
+  needs no Docker: the agent's `PATH` holds only a stand-in. Its live case is
+  skipped unless `KPV_TEST_DOCKER=1` is set, and when the probe image is not
+  built also needs `KPV_TEST_PROBE_BUILD=1`, which lets the check build it. It
+  draws a screen, so `tsconfig.node.json` sets `jsx`
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out

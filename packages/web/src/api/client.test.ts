@@ -153,6 +153,10 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
   ],
   ['deleteConnection', (api) => api.deleteConnection({ name: 'local' })],
   [
+    'probeConnection',
+    (api) => api.probeConnection({ name: 'local', topic: 'orders' }),
+  ],
+  [
     'sampleConnection',
     (api) => api.sampleConnection({ name: 'local', topic: 'orders' }),
   ],
@@ -321,6 +325,7 @@ describe('createAgentClient', () => {
       'openPipeline',
       'previewGenerated',
       'probe',
+      'probeConnection',
       'readMessageSet',
       'readSource',
       'removeSnapshot',
@@ -972,6 +977,82 @@ describe('the connection methods', () => {
         name: 'x',
       }),
     ).toEqual({ kind: 'error', status: 404, error: notFound });
+  });
+
+  const checkedWith = 'confluent-kafka 2.16.2 (librdkafka 2.16.0), Python';
+
+  it('checks a connection with POST /api/connections/probe, sending only the name and a given topic', async () => {
+    const result = {
+      reachable: true,
+      authenticated: true,
+      topic: 'present',
+      checkedWith,
+    };
+    const { api, sent } = client(() => json(200, result));
+    expect(await api.probeConnection({ name: 'local' })).toEqual({
+      kind: 'ok',
+      value: result,
+    });
+    await api.probeConnection({ name: 'local', topic: 'orders.created' });
+    // A topic present but undefined, and fields a caller spreading a form or
+    // a stored connection may send along: none of them leaves the page.
+    const extra = {
+      name: 'local',
+      topic: undefined,
+      saslPassword: 'typed',
+      tlsClientKey: 'typed',
+    };
+    await api.probeConnection(extra as never);
+    for (const request of sent) {
+      expect(new URL(request.url ?? '').pathname).toBe(
+        '/api/connections/probe',
+      );
+      expect(request.init?.method).toBe('POST');
+    }
+    expect(sent.map((request) => request.init?.body)).toEqual([
+      '{"name":"local"}',
+      '{"name":"local","topic":"orders.created"}',
+      '{"name":"local"}',
+    ]);
+  });
+
+  it('reads a check that ran and failed as an answer, not an error', async () => {
+    const failed = {
+      reachable: true,
+      authenticated: false,
+      failure: { kind: 'auth', message: 'The broker rejected it.' },
+      checkedWith,
+    };
+    expect(
+      await client(() => json(200, failed)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'ok', value: failed });
+  });
+
+  it('keeps the sentences of a check that could not run', async () => {
+    const prerequisites = {
+      error: 'prerequisites',
+      message: 'the connectivity check could not run',
+      sentences: ['Docker is not installed.'],
+    };
+    expect(
+      await client(() => json(503, prerequisites)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'error', status: 503, error: prerequisites });
+  });
+
+  it('tells a connection that is not there from a rejection', async () => {
+    const notFound = { error: 'notFound', message: 'no such connection' };
+    expect(
+      await client(() => json(404, notFound)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'error', status: 404, error: notFound });
+    expect(
+      await client(rejection).api.probeConnection({ name: 'local' }),
+    ).toEqual({ kind: 'rejected' });
   });
 
   const message = {

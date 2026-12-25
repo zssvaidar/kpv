@@ -96,7 +96,10 @@ The connection endpoints (`connections.go`, #24)
   never ran answer the connections error vocabulary through `probeFailures`
   (`notFound`, `invalid`, `prerequisites` with the unavailable tools'
   sentences, `io`), statuses as there; no message carries an underlying error
-  or credential. `connections_probe_test.go` has the rejection matrix and the
+  or credential. The route extends its own write deadline
+  (`probeWriteTimeout`, 15 minutes, as deploy's) before the engine runs, since
+  a first check may wait for another check's image build and then build itself.
+  `connections_probe_test.go` has the rejection matrix and the
   route over a fake prober; `internal/probe` holds the engine rules. The
   route is also a row in the security suite's `routeTable`
 
