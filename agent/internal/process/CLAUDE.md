@@ -128,6 +128,14 @@ them:
   loads a file (`-e`, `--eval`, `-p`, `--print`, `-r`, `--require`,
   `--import`)
 
+  #29 adds `PythonCode` (value `pythonCustomCode`): `python3 -I -B -`, and
+  `NodeCode` (value `nodeCustomCode`): `node --input-type=module -`, both for
+  `internal/replay`, which runs a custom-code step's own file with them.
+  Nothing but `PATH`, 90 s and 1 MiB of stdout. The 90 s is a backstop: the
+  replay's own 60 s deadline ends first. `-B` is there because this entry,
+  unlike the parser's, imports the user's files: without it Python would write
+  `__pycache__` into the user's project
+
   #32 adds `DockerComposeUp` and `DockerComposeDown`, for
   `internal/deploy`; #35 adds `DockerComposePs` beside them. They hold
   the `{project}` template slot, and `Run` refuses any template holder:

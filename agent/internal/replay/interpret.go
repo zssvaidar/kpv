@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/expression"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 )
@@ -54,7 +55,7 @@ type compiledStep struct {
 
 	entrypoint string
 	path       string
-	timeout    time.Duration
+	timeoutMs  int
 }
 
 // expressionBearing reports whether this step's behaviour comes from an
@@ -70,11 +71,16 @@ func (c compiledStep) expressionBearing() bool {
 }
 
 // plan is one pipeline ready to replay: its payload format, its language
-// and its steps in order.
+// and its steps in order, and what custom code is told beside them: where
+// the pipeline is, its source topic and whether its destination is text.
 type plan struct {
-	format   Format
-	language string
-	steps    []compiledStep
+	format     Format
+	language   string
+	steps      []compiledStep
+	location   catalog.Location
+	directory  string
+	topic      string
+	textOutput bool
 }
 
 // compile parses every expression and field path of the pipeline's
@@ -86,6 +92,8 @@ func compile(model *pipeline.Pipeline, steps []pipeline.Step) *plan {
 	if model.Source.MessageFormat != nil && *model.Source.MessageFormat == pipeline.MessageFormatText {
 		built.format = FormatText
 	}
+	built.topic = string(model.Source.Topic)
+	built.textOutput = model.Destination.MessageFormat == pipeline.MessageFormatText
 	for _, step := range steps {
 		built.steps = append(built.steps, compileStep(step))
 	}
@@ -135,7 +143,7 @@ func compileStep(step pipeline.Step) compiledStep {
 	case *pipeline.CustomCodeStep:
 		compiled.entrypoint = typed.Configuration.Entrypoint
 		if typed.Configuration.TimeoutMs != nil {
-			compiled.timeout = time.Duration(*typed.Configuration.TimeoutMs) * time.Millisecond
+			compiled.timeoutMs = *typed.Configuration.TimeoutMs
 		}
 		if typed.CustomCode != nil {
 			compiled.path = typed.CustomCode.Path
@@ -159,6 +167,14 @@ func (p *plan) notStarted(index int) MessageResult {
 	return MessageResult{Index: index, Stages: stages, Outcome: OutcomeTimeout}
 }
 
+// record is the message beside its payload as it goes from step to step. A
+// custom-code step's answer replaces both parts for later custom-code
+// steps; a built-in step reads and changes neither.
+type record struct {
+	message     Message
+	timestampMs int64
+}
+
 // replayMessage runs one message through every step and captures what
 // each did. The next message is unaffected by this one, whatever
 // happened: nothing here is shared between messages but the plan, which
@@ -175,8 +191,9 @@ func (s *Store) replayMessage(ctx context.Context, p *plan, index int, input dec
 	}
 	stages := make([]Stage, 0, len(p.steps))
 	current := payload
+	travelling := record{message: input.message, timestampMs: input.timestampMs}
 	for position, step := range p.steps {
-		stage, next, after := s.runStep(ctx, p, step, input.message, current)
+		stage, next, after := s.runStep(ctx, p, step, &travelling, current)
 		stages = append(stages, stage)
 		if after.stop {
 			if after.reason != "" {
@@ -259,11 +276,12 @@ type afterStep struct {
 }
 
 var (
-	carryOn     = afterStep{}
-	endHere     = afterStep{stop: true}
-	endErrored  = afterStep{stop: true, reason: ReasonUpstreamError}
-	endTimedOut = afterStep{stop: true, reason: ReasonUpstreamTimeout}
-	endNotRun   = afterStep{stop: true, reason: ReasonCustomCodeNotRun}
+	carryOn      = afterStep{}
+	endHere      = afterStep{stop: true}
+	endErrored   = afterStep{stop: true, reason: ReasonUpstreamError}
+	endTimedOut  = afterStep{stop: true, reason: ReasonUpstreamTimeout}
+	endNotRun    = afterStep{stop: true, reason: ReasonCustomCodeNotRun}
+	endToolchain = afterStep{stop: true, reason: ReasonToolchainMissing}
 )
 
 // outcomeOf is the message's outcome for the stage that stopped it.
@@ -286,7 +304,7 @@ func outcomeOf(status StageStatus) Outcome {
 
 // runStep runs one step against one payload. It answers the stage to
 // record, the payload the next step sees, and what the message does next.
-func (s *Store) runStep(ctx context.Context, p *plan, step compiledStep, message Message, current Payload) (Stage, Payload, afterStep) {
+func (s *Store) runStep(ctx context.Context, p *plan, step compiledStep, travelling *record, current Payload) (Stage, Payload, afterStep) {
 	input := clonePayload(current)
 	stage := Stage{StepID: step.id, StepType: step.typ, Input: &input}
 	if step.parseFailed {
@@ -302,7 +320,7 @@ func (s *Store) runStep(ctx context.Context, p *plan, step compiledStep, message
 	case StepValidate:
 		return runValidate(step, stage, current)
 	case StepCustomCode:
-		return s.runCustomCode(ctx, p, step, stage, message, current)
+		return s.runCustomCode(ctx, p, step, stage, travelling, current)
 	}
 	// A step type no branch covers cannot reach here: internal/pipeline's
 	// TypedSteps refuses one before the pipeline is opened. It is still
@@ -446,53 +464,66 @@ func hasFieldType(value any, fieldType string) bool {
 	return false
 }
 
+// failureTimeout is an executor reporting that the code itself was still
+// running at the step's timeoutMs. The stage's status is then timeout, as
+// when the bound here expires, so it never reaches an answer as an
+// errorKind.
+const failureTimeout StageFailure = "timeout"
+
 // runCustomCode runs a custom-code step through the wired Executor, or
 // reports that it was not run. Go custom code is compiled into the
 // deployed binary and is never executed locally, whatever is wired; with
-// no executor wired — this slice — no custom code of any language runs.
+// no executor wired — RunCode off — no custom code of any language runs.
 // Either way the step is notRun with reason customCodeNotRun and the
 // customCodeNotRun divergence names it: a recorded gap, never a silent
-// skip and never a false pass.
-func (s *Store) runCustomCode(ctx context.Context, p *plan, step compiledStep, stage Stage, message Message, current Payload) (Stage, Payload, afterStep) {
+// skip and never a false pass. An interpreter that is not there is the same
+// gap with reason toolchainMissing.
+func (s *Store) runCustomCode(ctx context.Context, p *plan, step compiledStep, stage Stage, travelling *record, current Payload) (Stage, Payload, afterStep) {
 	if s.executor == nil || p.language == string(pipeline.LanguageGo) {
 		stage.Status = StatusNotRun
 		stage.NotRunReason = ReasonCustomCodeNotRun
 		return stage, current, endNotRun
 	}
-	bound := step.timeout
+	bound := time.Duration(step.timeoutMs) * time.Millisecond
 	if bound <= 0 {
 		bound = s.options.StageTimeout
 	}
-	stepCtx, cancel := context.WithTimeout(ctx, bound)
+	stepCtx, cancel := context.WithTimeout(ctx, bound+s.options.StartupAllowance)
 	defer cancel()
-	answer, finished := s.execute(stepCtx, Invocation{
-		StepID: step.id, Language: p.language, Entrypoint: step.entrypoint,
-		Path: step.path, Message: message, Payload: clonePayload(current),
+	ran, finished := s.execute(stepCtx, Invocation{
+		StepID: step.id, Language: p.language, Entrypoint: step.entrypoint, Path: step.path,
+		Location: p.location, Directory: p.directory, TimeoutMs: step.timeoutMs,
+		Topic: p.topic, TextInput: p.format == FormatText, TextOutput: p.textOutput,
+		Message: travelling.message, TimestampMs: travelling.timestampMs, Payload: clonePayload(current),
 	})
-	output, dropped, err := answer.payload, answer.dropped, answer.err
+	answer, err := ran.answer, ran.err
 	switch {
-	case !finished, err != nil && stepCtx.Err() != nil:
+	case !finished, err != nil && (stepCtx.Err() != nil || executorFailure(err) == failureTimeout):
 		stage.Status = StatusTimeout
 		return stage, current, endTimedOut
+	case errors.Is(err, ErrToolchainMissing):
+		stage.Status = StatusNotRun
+		stage.NotRunReason = ReasonToolchainMissing
+		return stage, current, endToolchain
 	case err != nil:
 		stage.Status = StatusError
 		stage.ErrorKind = executorFailure(err)
 		return stage, current, endErrored
-	case dropped:
+	case answer.Dropped:
 		stage.Status = StatusFiltered
 		return stage, current, endHere
 	}
+	travelling.message, travelling.timestampMs = answer.Message, answer.TimestampMs
 	stage.Status = StatusOK
-	captured := clonePayload(output)
+	captured := clonePayload(answer.Payload)
 	stage.Output = &captured
-	return stage, output, carryOn
+	return stage, answer.Payload, carryOn
 }
 
 // executed is what one executor call answered.
 type executed struct {
-	payload Payload
-	dropped bool
-	err     error
+	answer Answer
+	err    error
 }
 
 // execute calls the executor and waits for it at most until ctx ends, so
@@ -505,12 +536,12 @@ type executed struct {
 func (s *Store) execute(ctx context.Context, invocation Invocation) (executed, bool) {
 	done := make(chan executed, 1)
 	go func() {
-		payload, dropped, err := s.executor.Execute(ctx, invocation)
-		done <- executed{payload: payload, dropped: dropped, err: err}
+		answer, err := s.executor.Execute(ctx, invocation)
+		done <- executed{answer: answer, err: err}
 	}()
 	select {
-	case answer := <-done:
-		return answer, true
+	case ran := <-done:
+		return ran, true
 	case <-ctx.Done():
 		return executed{}, false
 	}
@@ -573,9 +604,11 @@ func deepCopy(value any) any {
 // Each stage is classified by its own evidence, first match wins: an
 // invalidPayload stage ran nothing, so it names a custom-code step not
 // run and counts for nothing else; a custom-code step notRun with
-// customCodeNotRun is not run; any other notRun stage counts for nothing;
-// a custom-code stage left is one the executor was called on, so it is
-// executed; and an expression-bearing step left evaluated an expression.
+// customCodeNotRun or toolchainMissing is not run; any other notRun stage
+// counts for nothing; a custom-code stage left is one the executor was
+// called on, so it is executed, and the code was given the message unless
+// the file did not load or has no such function; and an expression-bearing
+// step left evaluated an expression.
 func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) []Divergence {
 	if len(results) == 0 {
 		return []Divergence{}
@@ -584,6 +617,7 @@ func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) [
 	notRun := map[string]bool{}
 	executed := map[string]bool{}
 	deadLettered := false
+	metadataMissing := false
 	byID := map[string]compiledStep{}
 	for _, step := range p.steps {
 		byID[step.id] = step
@@ -600,11 +634,16 @@ func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) [
 				if step.typ == StepCustomCode {
 					notRun[stage.StepID] = true
 				}
-			case stage.Status == StatusNotRun && stage.NotRunReason == ReasonCustomCodeNotRun && step.typ == StepCustomCode:
+			case stage.Status == StatusNotRun && step.typ == StepCustomCode &&
+				(stage.NotRunReason == ReasonCustomCodeNotRun || stage.NotRunReason == ReasonToolchainMissing):
 				notRun[stage.StepID] = true
 			case stage.Status == StatusNotRun:
 			case step.typ == StepCustomCode:
 				executed[stage.StepID] = true
+				if stage.ErrorKind != FailureCustomCodeMissing && stage.ErrorKind != FailureEntrypointMissing &&
+					inputs[result.Index].message.Timestamp == "" {
+					metadataMissing = true
+				}
 			case step.expressionBearing():
 				ranExpression = true
 			}
@@ -639,6 +678,9 @@ func divergencesFor(p *plan, inputs []decodedMessage, results []MessageResult) [
 	add(DivergenceDestinationSuppressed, nil)
 	if timestamped {
 		add(DivergenceTimestamps, nil)
+	}
+	if metadataMissing {
+		add(DivergenceRecordMetadataMissing, nil)
 	}
 	return out
 }

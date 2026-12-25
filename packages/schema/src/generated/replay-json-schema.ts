@@ -35,7 +35,7 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
       type: 'string',
       pattern: '^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9_-])?$',
       description:
-        "The name of one of the pipeline's saved message sets (#28) to replay whole, in its order, instead of messages. The same rule as messages.schema.json's MessageName, held equal by a Go test. The agent reads the set from the pipeline's saved messages file: an unknown name, or no such file, is notFound, and a file that cannot be read as message sets is unreadable. A saved message has no timestamp, partition or offset, and none is invented, so a replay of a set carries no timestamps divergence. Its payload is run as the exact bytes stored, whatever its valueType says: the pipeline's own message format decides how they are read, as in the deployed runtime.",
+        "The name of one of the pipeline's saved message sets (#28) to replay whole, in its order, instead of messages. The same rule as messages.schema.json's MessageName, held equal by a Go test. The agent reads the set from the pipeline's saved messages file: an unknown name, or no such file, is notFound, and a file that cannot be read as message sets is unreadable. A saved message has no timestamp, partition or offset, and none is invented in the answer, so a replay of a set carries no timestamps divergence; a custom-code step is given 0 for each, which the recordMetadataMissing divergence states. Its payload is run as the exact bytes stored, whatever its valueType says: the pipeline's own message format decides how they are read, as in the deployed runtime.",
     },
   },
   $defs: {
@@ -187,14 +187,14 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
     replayOutcome: {
       title: 'ReplayOutcome',
       description:
-        "How one message's replay ended: ok it reached the end of the pipeline and its output is present; filtered a filter step dropped it, or a validate step's drop or deadLetter action did, at the stage named last; error a stage failed, which that stage names; timeout a stage exceeded its bound, or the whole replay's deadline expired before this message started; notRun the first stage that could decide anything was not executed locally, so nothing about this message was learned.",
+        "How one message's replay ended: ok it reached the end of the pipeline and its output is present; filtered a filter step or a custom-code step dropped it, or a validate step's drop or deadLetter action did, at the stage named last; error a stage failed, which that stage names; timeout a stage exceeded its bound, or the whole replay's deadline expired before this message started; notRun the first stage that could decide anything was not executed locally, so nothing about this message was learned.",
       type: 'string',
       enum: ['ok', 'filtered', 'error', 'timeout', 'notRun'],
     },
     replayStage: {
       title: 'ReplayStage',
       description:
-        'One processing step as this message met it. input is the payload as it entered the step and output the payload as it left, each present when the replay got that far: a filtered, failed, timed-out or not-run stage has no output. errorKind is present exactly when the status is error; notRunReason exactly when the status is notRun. validationAction is present only on a validate step, and only when that step found this message invalid: it records the configured action, including a deadLetter that was recorded and never published.',
+        'One processing step as this message met it. input is the payload as it entered the step and output the payload as it left, each present when the replay got that far: a filtered, failed, timed-out or not-run stage has no output. input and output are the payload only: a change custom code makes to the key, headers or timestamp is not captured. A custom-code step that dropped the message has status filtered. errorKind is present exactly when the status is error; notRunReason exactly when the status is notRun. validationAction is present only on a validate step, and only when that step found this message invalid: it records the configured action, including a deadLetter that was recorded and never published.',
       type: 'object',
       additionalProperties: false,
       required: ['stepId', 'stepType', 'status'],
@@ -237,14 +237,14 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
     replayStageStatus: {
       title: 'ReplayStageStatus',
       description:
-        "What happened at one stage: ok the step ran and the message continued (a validate step that dropped the message is still ok at its own stage, with its action recorded and the message's outcome filtered); filtered this filter step dropped the message, which is terminal and reaches no later stage; error the step failed, which errorKind says how; timeout the step was still running at its bound; notRun the step was not executed, which notRunReason says why.",
+        "What happened at one stage: ok the step ran and the message continued (a validate step that dropped the message is still ok at its own stage, with its action recorded and the message's outcome filtered); filtered this filter step or custom-code step dropped the message, which is terminal and reaches no later stage; error the step failed, which errorKind says how; timeout the step was still running at its bound; notRun the step was not executed, which notRunReason says why.",
       type: 'string',
       enum: ['ok', 'filtered', 'error', 'timeout', 'notRun'],
     },
     replayStageFailure: {
       title: 'ReplayStageFailure',
       description:
-        "How a stage failed, in the step-failure words of the generated runtime contract (#89): expression an expression could not be evaluated, or could not be parsed at all, against this payload; validationFailed a validate step with the fail action found the message invalid; invalidPayload the message's own bytes are not the format the source block declares, so no step could run; raised custom code raised, threw, rejected or returned an error; invalidResult custom code returned something that is not a message the next step could take. Present exactly when the stage's status is error — a stage still running at its bound has status timeout instead. In slice 1 only expression, validationFailed and invalidPayload are reachable, because no custom code is executed.",
+        "How a stage failed, in the step-failure words of the generated runtime contract (#89): expression an expression could not be evaluated, or could not be parsed at all, against this payload; validationFailed a validate step with the fail action found the message invalid; invalidPayload the message's own bytes are not the format the source block declares, so no step could run; raised custom code raised, threw, rejected or returned an error; invalidResult custom code returned something that is not a message the next step could take; customCodeMissing the custom-code file is not there or did not load on this machine, a package it imports being absent included; entrypointMissing the custom-code file loaded and has no function of the step's entrypoint name. In the deployed runtime customCodeMissing and entrypointMissing both stop the pipeline at startup, before any message. Present exactly when the stage's status is error — a stage still running at its bound has status timeout instead.",
       type: 'string',
       enum: [
         'expression',
@@ -252,12 +252,14 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
         'invalidPayload',
         'raised',
         'invalidResult',
+        'customCodeMissing',
+        'entrypointMissing',
       ],
     },
     replayNotRunReason: {
       title: 'ReplayNotRunReason',
       description:
-        "Why a stage was not executed: upstreamError an earlier stage failed; upstreamTimeout an earlier stage exceeded its bound; customCodeNotRun this is a custom-code step the local replay does not execute at all (every Go custom-code step, and in slice 1 every custom-code step of any language), so nothing about it was learned; toolchainMissing the interpreter this step's custom code needs is not on PATH; deadline the whole replay's deadline expired before this stage started. Present exactly when the stage's status is notRun.",
+        "Why a stage was not executed: upstreamError an earlier stage failed; upstreamTimeout an earlier stage exceeded its bound; customCodeNotRun this is a custom-code step the local replay does not execute at all (every Go custom-code step, because Go custom code is compiled into the deployed program), so nothing about it was learned; toolchainMissing the interpreter this step's custom code needs is not on PATH; deadline the whole replay's deadline expired before this stage started. Present exactly when the stage's status is notRun.",
       type: 'string',
       enum: [
         'upstreamError',
@@ -332,7 +334,7 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
     replayDivergenceKind: {
       title: 'ReplayDivergenceKind',
       description:
-        "The ways a local replay differs from the deployed runtime; this list is exhaustive, and a new one needs a value here and a fixture. expressionEvaluation: the agent's own Go evaluator judged every expression, not the generated runtime's rendering of it (present whenever any expression-bearing step ran). customCodeExecution: a custom-code step ran in a short-lived subprocess, one per message, so module-level state did not survive between messages as it does in the deployed runtime (present per executed custom-code step; no custom code is executed in slice 1). customCodeNotRun: custom-code steps that were not executed at all, named in stepIds. deadLetterSuppressed: a validate step's dead-letter action fired and was recorded, never published. destinationSuppressed: the final outputs are captures; nothing was produced to any topic (present in every non-empty result). timestamps: input timestamps were carried through unchanged, there being no broker or publish timestamp locally (present when any input carried a timestamp).",
+        "The ways a local replay differs from the deployed runtime; this list is exhaustive, and a new one needs a value here and a fixture. expressionEvaluation: the agent's own Go evaluator judged every expression, not the generated runtime's rendering of it (present whenever any expression-bearing step ran). customCodeExecution: a custom-code step ran in a short-lived subprocess, one per message, so module-level state did not survive between messages as it does in the deployed runtime; the code ran with this machine's interpreter and installed packages, not the pipeline's image, and a change it made to the key, headers or timestamp reaches later custom-code steps and is not shown in the capture (present per executed custom-code step). customCodeNotRun: custom-code steps that were not executed at all, named in stepIds: Go custom code, which is compiled into the deployed program, and custom code whose interpreter is missing. deadLetterSuppressed: a validate step's dead-letter action fired and was recorded, never published. destinationSuppressed: the final outputs are captures; nothing was produced to any topic (present in every non-empty result). timestamps: no broker or publish timestamp was added to any message, there being none locally (present when any input carried a timestamp). recordMetadataMissing: a custom-code step ran on a message that carries no timestamp, partition or offset, as a saved message does, so the code was given 0 for each (present exactly when that happened).",
       type: 'string',
       enum: [
         'expressionEvaluation',
@@ -341,6 +343,7 @@ export const replayJsonSchema: Readonly<Record<string, unknown>> = {
         'deadLetterSuppressed',
         'destinationSuppressed',
         'timestamps',
+        'recordMetadataMissing',
       ],
     },
     replayError: {

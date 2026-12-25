@@ -420,6 +420,28 @@ describe('checking a connection', () => {
     expect(agent.pending()).toHaveLength(1);
   });
 
+  it('ends a check whose call throws as unanswered, and can check again', async () => {
+    const agent = fakeAgent();
+    const controller = createConnectionsController({
+      ...agent.client,
+      probeConnection: () => Promise.reject(new Error('unexpected')),
+    });
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/connections')
+      .answer(json(200, { connections: [summary] }));
+    await agent.settle();
+    controller.test('eu');
+    expect(checkBlocker(controller.current(), 'eu')).toBe('running');
+    await agent.settle();
+    expect(controller.current().checks.get('eu')).toEqual({
+      topic: null,
+      kind: 'problem',
+      problem: { kind: 'unreachable' },
+    });
+    expect(checkBlocker(controller.current(), 'eu')).toBeNull();
+  });
+
   it('sends nothing for a name the list does not hold, or while offline', async () => {
     const { agent, controller } = await online();
     controller.test('nowhere');
