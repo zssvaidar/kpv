@@ -218,6 +218,14 @@ func debugNoise(seed string) string {
 	return "%7|1798205096.610|METADATA|rdkafka#producer-1| [thrd:sasl_ssl://" + seed + "/bootstrap]: sasl ssl tls certificate authentication: Requesting metadata for all topics\n"
 }
 
+// disconnected is the log of a client whose seed closes every connection,
+// as a SASL_PLAINTEXT client sees a TLS listener: no "Broker #" line, and
+// only the broker names say "ssl".
+func disconnected(protocol, seed string) string {
+	line := "%3|1798206345.232|FAIL|rdkafka#producer-1| [thrd:" + protocol + "://" + seed + "/bootstrap]: " + protocol + "://" + seed + "/bootstrap: Disconnected: connection closed by peer: receive 0 after 0 bytes (after 2ms in state APIVERSION_QUERY)\n"
+	return line + line
+}
+
 func TestTheScriptNamesTheAdvertisedAddressItCouldNotReach(t *testing.T) {
 	t.Parallel()
 	brokers := func(entries ...[]any) [][]any { return entries }
@@ -280,6 +288,46 @@ func TestTheScriptNamesTheAdvertisedAddressItCouldNotReach(t *testing.T) {
 				}
 			},
 			want: `{"outcome":"tls"}`,
+		},
+		{
+			name: "a wrong password on SASL_SSL is auth",
+			play: func(string) scenario {
+				return scenario{
+					ErrorCode: code("_TRANSPORT"), ErrorText: "Local: Broker transport failure",
+					Log: "%3|1798206345.232|FAIL|rdkafka#producer-1| [thrd:sasl_ssl://172.17.0.2:9092/bootstrap]: sasl_ssl://172.17.0.2:9092/bootstrap: SASL authentication error: Authentication failed: Invalid username or password (after 185ms in state AUTH_REQ)\n",
+				}
+			},
+			want: `{"outcome":"auth"}`,
+		},
+		{
+			name: "a failed certificate check on SASL_SSL is tls",
+			play: func(seed string) scenario {
+				return scenario{
+					ErrorCode: code("_TRANSPORT"), ErrorText: "Local: Broker transport failure",
+					Log: "%3|1798206345.232|FAIL|rdkafka#producer-1| [thrd:sasl_ssl://" + seed + "/bootstrap]: sasl_ssl://" + seed + "/bootstrap: SSL handshake failed: error:0A000086:SSL routines::certificate verify failed (after 4ms in state SSL_HANDSHAKE)\n",
+				}
+			},
+			want: `{"outcome":"tls"}`,
+		},
+		{
+			name: "only Disconnected lines under sasl_ssl names are advertisedListener",
+			play: func(seed string) scenario {
+				return scenario{
+					ErrorCode: code("_TRANSPORT"), ErrorText: "Local: Broker transport failure",
+					Log: disconnected("sasl_ssl", seed),
+				}
+			},
+			want: `{"outcome":"advertisedListener"}`,
+		},
+		{
+			name: "only Disconnected lines under ssl names are advertisedListener",
+			play: func(seed string) scenario {
+				return scenario{
+					ErrorCode: code("_TRANSPORT"), ErrorText: "Local: Broker transport failure",
+					Log: disconnected("ssl", seed),
+				}
+			},
+			want: `{"outcome":"advertisedListener"}`,
 		},
 		{
 			name: "three unreachable brokers come in id order within one advertised bound",

@@ -12,14 +12,20 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -29,6 +35,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/process"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
 )
 
 func requireProbeDocker(t *testing.T) {
@@ -288,11 +295,10 @@ func requireKafkaImage(t *testing.T) {
 // "". It answers the broker's bridge IP; the container is removed in
 // t.Cleanup.
 func startKafka(advertised string) (name, ip string, err error) {
-	raw := make([]byte, 6)
-	if _, err := rand.Read(raw); err != nil {
+	name, err = kafkaContainerName()
+	if err != nil {
 		return "", "", err
 	}
-	name = "kpv-probe-test-" + hex.EncodeToString(raw)
 	host := advertised
 	if host == "" {
 		host = "$(hostname -i)"
@@ -311,12 +317,27 @@ func startKafka(advertised string) (name, ip string, err error) {
 	if err != nil {
 		return name, "", fmt.Errorf("docker run: %v: %s", err, out)
 	}
-	out, err = exec.Command("docker", "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name).CombinedOutput()
-	ip = strings.TrimSpace(string(out))
-	if err != nil || net.ParseIP(ip) == nil {
-		return name, "", fmt.Errorf("docker inspect: %v: %s", err, out)
+	ip, err = bridgeIP(name)
+	return name, ip, err
+}
+
+// kafkaContainerName is a fresh name for a broker a test starts.
+func kafkaContainerName() (string, error) {
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
 	}
-	return name, ip, nil
+	return "kpv-probe-test-" + hex.EncodeToString(raw), nil
+}
+
+// bridgeIP answers a running container's IP on Docker's default bridge.
+func bridgeIP(name string) (string, error) {
+	out, err := exec.Command("docker", "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name).CombinedOutput()
+	ip := strings.TrimSpace(string(out))
+	if err != nil || net.ParseIP(ip) == nil {
+		return "", fmt.Errorf("docker inspect: %v: %s", err, out)
+	}
+	return ip, nil
 }
 
 // waitForPort dials address until it connects or the deadline passes.
@@ -483,4 +504,186 @@ func TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap(t *testing.T) {
 			}
 		})
 	}
+}
+
+// saslSSLServerConfig is a single-node KRaft broker whose only client
+// listener is SASL_SSL with PLAIN, one user u, and its key and certificate
+// in /k/ks.pem. The brokers talk to each other on a loopback listener.
+const saslSSLServerConfig = `node.id=1
+process.roles=broker,controller
+listeners=SASL_SSL://:9092,CONTROLLER://:9093,INT://127.0.0.1:9094
+advertised.listeners=SASL_SSL://%[1]s:9092,INT://127.0.0.1:9094
+inter.broker.listener.name=INT
+controller.listener.names=CONTROLLER
+listener.security.protocol.map=CONTROLLER:PLAINTEXT,INT:PLAINTEXT,SASL_SSL:SASL_SSL
+controller.quorum.voters=1@localhost:9093
+offsets.topic.replication.factor=1
+log.dirs=/tmp/kd
+ssl.keystore.type=PEM
+ssl.keystore.location=/k/ks.pem
+sasl.enabled.mechanisms=PLAIN
+listener.name.sasl_ssl.plain.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required user_u="%[2]s";
+`
+
+// saslSSLStart waits for the test to write /k/ready, formats the storage and
+// starts the broker. The test writes the files only once it knows the
+// container's bridge IP, which the broker's certificate has to name.
+const saslSSLStart = `while [ ! -f /k/ready ]; do sleep 0.1; done
+sed "s/@IP@/$(hostname -i)/" /k/server.properties > /tmp/server.properties
+/opt/kafka/bin/kafka-storage.sh format -t MkU3OEVBNTcwNTJENDM2Qg -c /tmp/server.properties
+exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
+`
+
+// testCertificates makes a CA valid for one hour and a broker certificate it
+// signed for ip. It answers the CA as PEM and the broker's PKCS#8 key
+// followed by its certificate, which is what a PEM keystore holds.
+func testCertificates(ip net.IP) (caPEM, keystore []byte, err error) {
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now()
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "kpv-probe-test-ca"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	brokerKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	brokerTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: ip.String()},
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{ip},
+	}
+	brokerDER, err := x509.CreateCertificate(rand.Reader, brokerTemplate, caTemplate, &brokerKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(brokerKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	caPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	keystore = append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: brokerDER})...)
+	return caPEM, keystore, nil
+}
+
+// startSASLSSLKafka starts a SASL_SSL broker that accepts user u with
+// password and answers its bridge IP and the CA that signed its certificate.
+// The container is removed in t.Cleanup.
+func startSASLSSLKafka(t *testing.T, password string) (ip string, caPEM []byte) {
+	t.Helper()
+	directory := t.TempDir()
+	// The broker's user is not this one, so it reads through "other".
+	if err := os.Chmod(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, err := kafkaContainerName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull", "never", "--name", name,
+		"-v", directory+":/k:ro", "--entrypoint", "sh", kafkaImage, "-c", saslSSLStart).CombinedOutput()
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	if err != nil {
+		t.Fatalf("docker run: %v: %s", err, out)
+	}
+	ip, err = bridgeIP(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM, keystore, err := testCertificates(net.ParseIP(ip))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []struct {
+		name    string
+		content []byte
+	}{
+		{"ks.pem", keystore},
+		{"server.properties", []byte(fmt.Sprintf(saslSSLServerConfig, "@IP@", password))},
+		{"ready", nil},
+	} {
+		path := filepath.Join(directory, file.name)
+		if err := os.WriteFile(path, file.content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// WriteFile's mode passes through the umask.
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := waitForPort(ip+":9092", 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return ip, caPEM
+}
+
+// TestLiveTheCheckTellsAWrongPasswordFromATLSFailure: on SASL_SSL every log
+// line's thread and broker names say "ssl", so only what librdkafka says
+// happened may decide between auth and tls.
+func TestLiveTheCheckTellsAWrongPasswordFromATLSFailure(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	requireKafkaImage(t)
+
+	raw := make([]byte, 12)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	password := hex.EncodeToString(raw)
+	ip, caPEM := startSASLSSLKafka(t, password)
+	scratch := liveScratch(t)
+
+	connection := func(password string, ca []byte) connections.Connection {
+		secret := secrets.NewSecret(password)
+		return connections.Connection{
+			Name:             "orders-kafka",
+			BootstrapServers: []string{ip + ":9092"},
+			SecurityProtocol: "SASL_SSL",
+			SASLMechanism:    "PLAIN",
+			SASLUsername:     "u",
+			SASLPassword:     &secret,
+			TLSCACertificate: string(ca),
+		}
+	}
+	t.Run("the right password and the CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(password, caPEM), "")
+		if result.Failure != nil || !result.Reachable || !result.Authenticated {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+	})
+	t.Run("a wrong password and the CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(marker, caPEM), "")
+		wantFailure(t, result, FailureAuth)
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(encoded, []byte(marker)) {
+			t.Fatalf("the result carries the password: %s", encoded)
+		}
+	})
+	t.Run("the right password and no CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(password, nil), "")
+		wantFailure(t, result, FailureTLS)
+	})
 }

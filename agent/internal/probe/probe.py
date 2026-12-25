@@ -53,6 +53,8 @@ ADVERTISED_MAX_LENGTH = 261
 #   ... planner45-k3:9092/bootstrap:   Broker #0/1: 10.255.255.1:9092 NodeId 1
 BROKER_LINE = re.compile(r"Broker #\d+/\d+: (\S+) NodeId (-?\d+)")
 DEBUG_PREFIX = "%7|"
+# A log line's thread name and the <protocol>://<broker> names it carries.
+BROKER_NAMES = re.compile(r"\[thrd:[^\]\n]*\]|\b(?:sasl_plaintext|sasl_ssl|plaintext|ssl)://\S+")
 
 AUTH_CODES = {
     KafkaError.SASL_AUTHENTICATION_FAILED,
@@ -217,10 +219,14 @@ def classify(error, log):
     return "advertisedListener"
 
 
-def without_debug(log):
-    # The METADATA debug lines name "sasl" and "ssl" on every connection, so
-    # classify() must not see them.
-    return "\n".join(line for line in log.split("\n") if not line.startswith(DEBUG_PREFIX))
+def for_classify(log):
+    # The METADATA debug lines, and on the lines that stay the thread name and
+    # each broker's name, hold "sasl" and "ssl" on every SASL or TLS
+    # connection ("[thrd:sasl_ssl://host:9092/bootstrap]: sasl_ssl://..."),
+    # so classify() must see neither: only what librdkafka says happened.
+    return "\n".join(
+        BROKER_NAMES.sub("", line) for line in log.split("\n") if not line.startswith(DEBUG_PREFIX)
+    )
 
 
 def endpoint(host, port):
@@ -327,7 +333,7 @@ def main(captured):
             missed = unreachable(endpoints, seeds)
             if missed:
                 fail("advertisedListener", advertised_list(missed))
-        fail(classify(failure, without_debug(log).lower()))
+        fail(classify(failure, for_classify(log).lower()))
 
     # The seed answered; now the listeners it advertises have to answer too.
     # A broker that only advertises an internal host is exactly this failure.
