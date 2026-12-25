@@ -1,5 +1,5 @@
 {
-  "$comment": "Recorded librdkafka outcomes (#25), captured 2026-12-14 by running internal/probe/probe.py inside kpv-probe-lab:1 (Python 3.10.22, confluent-kafka 2.16.2, librdkafka 2.16.0) against local fixtures: unresolvable.invalid and an unroutable address for dns/timeout, a Redpanda 24.2.7 listener from redpandadata/redpanda:v24.2.7 for ok/topicMissing, the same listener with an unresolvable advertised host for advertisedListener, a plaintext listener asked for TLS for tls, and a SCRAM-SHA-256 listener with a wrong password for auth. Each entry keeps the evidence the script classified. The Go test reads this file; no test starts a container from it.",
+  "$comment": "Recorded librdkafka outcomes (#25), captured 2026-12-14 by running internal/probe/probe.py inside kpv-probe-lab:1 (Python 3.10.22, confluent-kafka 2.16.2, librdkafka 2.16.0) against local fixtures: unresolvable.invalid and an unroutable address for dns/timeout, a Redpanda 24.2.7 listener from redpandadata/redpanda:v24.2.7 for ok/topicMissing, the same listener with an unresolvable advertised host for advertisedListener, a plaintext listener asked for TLS for tls, and a SCRAM-SHA-256 listener with a wrong password for auth. Each entry keeps the evidence the script classified. The Go test reads this file; no test starts a container from it. The first seven entries stay the 2026-12-14 record. The four entries with \"log\" were captured on 2026-12-25 in the probe image against apache/kafka:4.0.0, with the client's metadata debug log on. \"log\" holds the one line that decided the outcome, not the whole log. The SASL_SSL certificate and TLS-listener lines were captured in lower case, as classify() compares them, and the certificate line is cut after \"certificate verify failed\".",
   "outcomes": [
     {
       "name": "dns",
@@ -69,6 +69,51 @@
       "captured": "metadata listed orders.created",
       "outcome": "ok",
       "kind": null,
+      "reachable": true
+    },
+    {
+      "name": "advertised-listener-from-log",
+      "why": "The request fails and its error names no address; the metadata debug line does.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "Failed to get metadata: Local: Broker transport failure",
+      "log": "%7|1798205096.613|METADATA|rdkafka#producer-1| [thrd:main]: planner45-k3:9092/bootstrap:   Broker #0/1: 10.255.255.1:9092 NodeId 1",
+      "outcome": "advertisedListener",
+      "kind": "advertisedListener",
+      "reachable": true,
+      "advertised": ["10.255.255.1:9092"]
+    },
+    {
+      "name": "sasl-ssl-auth",
+      "why": "The thread and broker names hold \"ssl\", and the answer is still auth.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "SASL authentication error: Authentication failed: Invalid username or password (after 185ms in state AUTH_REQ)",
+      "log": "%3|1798206345.232|FAIL|rdkafka#producer-1| [thrd:sasl_ssl://172.17.0.2:9092/bootstrap]: sasl_ssl://172.17.0.2:9092/bootstrap: SASL authentication error: Authentication failed: Invalid username or password (after 185ms in state AUTH_REQ)",
+      "outcome": "auth",
+      "kind": "auth",
+      "reachable": true
+    },
+    {
+      "name": "sasl-ssl-certificate",
+      "why": "The same listener, checked without its CA certificate.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "ssl handshake failed: ssl/statem/statem_clnt.c:2124:tls_post_process_server_certificate error:0a000086:ssl routines::certificate verify failed",
+      "log": "%3|1798206288.391|fail|rdkafka#producer-1| [thrd:sasl_ssl://172.17.0.2:9092/bootstrap]: sasl_ssl://172.17.0.2:9092/bootstrap: ssl handshake failed: ssl/statem/statem_clnt.c:2124:tls_post_process_server_certificate error:0a000086:ssl routines::certificate verify failed",
+      "outcome": "tls",
+      "kind": "tls",
+      "reachable": true
+    },
+    {
+      "name": "tls-listener-without-tls",
+      "why": "An accepted limit. A client without TLS on a TLS listener sees only closed connections, so the check cannot name the cause.",
+      "librdkafkaCode": -195,
+      "librdkafkaName": "_TRANSPORT",
+      "captured": "Failed to get metadata: Local: Broker transport failure",
+      "log": "%6|1798206304.263|fail|rdkafka#producer-1| [thrd:sasl_plaintext://172.17.0.2:9092/bootstrap]: sasl_plaintext://172.17.0.2:9092/bootstrap: disconnected: connection closed by peer: receive 0 after pollin (after 2ms in state apiversion_query)",
+      "outcome": "advertisedListener",
+      "kind": "advertisedListener",
       "reachable": true
     }
   ]
