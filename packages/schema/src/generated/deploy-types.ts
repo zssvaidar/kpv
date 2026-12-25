@@ -1,7 +1,7 @@
 // Code generated from schema/deploy.schema.json by scripts/generate-schema.mjs.
 // DO NOT EDIT. Run `pnpm run generate` instead; CI fails when packages/schema/src/generated/deploy-types.ts is stale.
 /**
- * The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), validation (the pre-deploy validation check, which writes nothing; an error finding stops the deploy here), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).
+ * The steps an operation can run, in the order each operation uses: prerequisites (Docker and Compose v2 are available), validation (the pre-deploy validation check, which writes nothing; an error finding stops the deploy or recreate here), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), down (docker compose down for this pipeline's project: the only step of a stop, and in a recreate the step before up; ok also when there was nothing to stop; not cleanup, which runs only after a failed up), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStepName".
@@ -11,10 +11,11 @@ export type DeployStepName =
   | 'validation'
   | 'environment'
   | 'generate'
+  | 'down'
   | 'up'
   | 'cleanup';
 /**
- * What happened to one step: ok it completed; failed it stopped the deploy (every later step is skipped, cleanup included unless the up step is the one that failed, in which case cleanup ran); skipped it was not reached.
+ * What happened to one step: ok it completed; failed it stopped the operation (every later step is skipped, cleanup included unless the up step is the one that failed, in which case cleanup ran); skipped it was not reached.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStepStatus".
@@ -41,7 +42,7 @@ export type DeployFindingKind =
   | 'syntaxUnchecked'
   | 'source';
 /**
- * Why a deploy that ran did not complete: validationFailed is the pre-deploy validation reporting at least one error-level finding, listed in findings, which stops the deploy before the environment write and generation, touching no image, container or broker; conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy before anything is generated and names the variable, block and connection it is about, never a value; upFailed is the compose up run failing, after which the cleanup step's down has already been attempted.
+ * Why an operation that ran did not complete: validationFailed is the pre-deploy validation reporting at least one error-level finding, listed in findings, which stops the deploy or recreate before the environment write and generation, touching no image, container or broker; conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy or recreate before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy or recreate before anything is generated and names the variable, block and connection it is about, never a value; downFailed is the compose down of a stop or a recreate failing, so the container may still be running, and a recreate went no further (a failed cleanup is not downFailed); upFailed is the compose up run failing; in a recreate the old container is already gone, and after a failed up the cleanup step's down has already been attempted.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployProblemKind".
@@ -52,6 +53,7 @@ export type DeployProblemKind =
   | 'generatorFailed'
   | 'generateFailed'
   | 'environmentRefused'
+  | 'downFailed'
   | 'upFailed';
 /**
  * A path relative to generated/, segments separated by /. Only its presence is shaped here: the generator framework's own path rules remain the authority.
@@ -61,13 +63,14 @@ export type DeployProblemKind =
  */
 export type DeployGeneratedPath = string;
 /**
- * The steps of a deploy, in the order they run: prerequisites (Docker and Compose v2 are available), validation (the pre-deploy validation check, which writes nothing; an error finding stops the deploy here), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).
+ * The steps an operation can run, in the order each operation uses: prerequisites (Docker and Compose v2 are available), validation (the pre-deploy validation check, which writes nothing; an error finding stops the deploy or recreate here), environment (the connection variables written into the pipeline's .env), generate (the pipeline's files generated), down (docker compose down for this pipeline's project: the only step of a stop, and in a recreate the step before up; ok also when there was nothing to stop; not cleanup, which runs only after a failed up), up (docker compose up -d --build), cleanup (the best-effort compose down after a failed up).
  */
 export type DeployStepName1 =
   | 'prerequisites'
   | 'validation'
   | 'environment'
   | 'generate'
+  | 'down'
   | 'up'
   | 'cleanup';
 /**
@@ -86,7 +89,7 @@ export type DeployStatusReason =
   | 'timedOut'
   | 'unsupported';
 /**
- * Why a deploy never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no deploy running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. busy: a deploy is already running for this pipeline; one deploy per pipeline at a time, and the running one is unaffected. io: a guard refusal resolving the opened directory, or anything else before the deploy could run.
+ * Why an operation never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no operation running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. A stop never answers unavailable or prerequisites. busy: a deploy, stop or recreate is already running for this pipeline; one operation per pipeline at a time, and the running one is unaffected. io: a guard refusal resolving the opened directory, or anything else before the operation could run. No new kind.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployErrorKind".
@@ -157,7 +160,7 @@ export type LogEndedReason = 'stopped' | 'replaced' | 'failed';
 export type LogEndedReason1 = 'stopped' | 'replaced' | 'failed';
 
 /**
- * Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the pre-deploy validation (#36), the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. A request that could not be served is answered with a DeployError instead, including busy when a deploy is already running for that pipeline. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last deploy (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running deploy's context. A logs snapshot query (#34, slice 1) is GET /api/pipelines/logs (root and directory as the open route takes them), answering DeployLogs for the pipeline's current or last container log follower; its location failures are DeployError kinds from the same subset the status query uses (invalid, notAuthorized, rootUnavailable, notFound, unreadable, io). This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ * Deploy, stop or recreate one pipeline (#32, #33): POST /api/pipelines/deploy takes a DeployRequest — the pipeline addressed by its root and directory as GET /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the operation ran: the prerequisites check, the pre-deploy validation (#36), the connection environment write, generation, and one docker compose up -d --build, each named as a step, with a best-effort compose down cleanup after a failed up. POST /api/pipelines/down stops one pipeline. POST /api/pipelines/recreate stops it and starts it again from the files as they are now. Both take a DeployRequest and answer a DeployReport or a DeployError, as the deploy does. There is no new shape and no field naming the operation: the list of steps says it. A request that could not be served is answered with a DeployError instead, including busy when a deploy, stop or recreate is already running for that pipeline. Only one operation per pipeline at a time across deploy, stop and recreate; the same channel messages, status query and cancel serve all three. A stop does not check prerequisites, validate, write the environment or generate, so a pipeline that no longer validates can still be stopped; it removes only this pipeline's container and network, and keeps its generated files and .env. Slice 2 streams the run over the channel's deploy messages as it happens; the POST still answers the final report, whose up, down and cleanup output is now the bounded redacted tail of the run rather than a capture-until-end. GET /api/pipelines/deploy answers the DeployStatus of the pipeline's current or last operation (the channel has no replay, so this is how a late subscriber reconciles), now carrying the derived runtime state fields (#35, same pairing as schema/channel.schema.json's StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running operation's context. A logs snapshot query (#34, slice 1) is GET /api/pipelines/logs (root and directory as the open route takes them), answering DeployLogs for the pipeline's current or last container log follower; its location failures are DeployError kinds from the same subset the status query uses (invalid, notAuthorized, rootUnavailable, notFound, unreadable, io). This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
  */
 export interface DeployRequest {
   /**
@@ -170,14 +173,14 @@ export interface DeployRequest {
   directory?: string;
 }
 /**
- * The answer whenever a deploy ran (200): every step in running order — prerequisites, validation, environment, generate, up, cleanup — with its status, findings from the pre-deploy validation (#36; empty when clean, warnings ride along and deployment proceeds), and problem exactly when the deploy did not complete cleanly (some step failed). A report never carries a credential value: the up and cleanup steps' output is redacted before it is returned.
+ * The answer whenever an operation ran (200): every step of that operation in running order, with its status, findings from the pre-deploy validation (#36; empty when clean, warnings ride along and deployment proceeds), and problem exactly when the operation did not complete cleanly (some step failed). A stop's findings are always empty. The steps, always all of them, in this order: deploy — prerequisites, validation, environment, generate, up, cleanup (unchanged, never with a down step); stop — down; recreate — prerequisites, validation, environment, generate, down, up, cleanup. A recreate that fails before its down leaves the old container running. One whose down failed skips up and cleanup, and the old container may still be running. One whose up failed leaves the pipeline stopped, after its cleanup. A report never carries a credential value: the up, down and cleanup steps' output is redacted before it is returned.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployReport".
  */
 export interface DeployReport {
   /**
-   * All six steps, in order: prerequisites, validation, environment, generate, up, cleanup. A step that was not reached is skipped: cleanup is skipped whenever the up step did not fail, and every step after a failed one is skipped.
+   * All the operation's steps, in order: deploy — prerequisites, validation, environment, generate, up, cleanup (cleanup is skipped whenever the up step did not fail, and every step after a failed one is skipped); stop — down; recreate — prerequisites, validation, environment, generate, down, up, cleanup. A step that was not reached is skipped.
    */
   steps: DeployStep[];
   /**
@@ -187,7 +190,7 @@ export interface DeployReport {
   problem?: DeployProblem;
 }
 /**
- * One step of a deploy. output is present only on the up step, and on the cleanup step when its down run wrote anything: that run's bounded redacted tail (its last lines, stdout and stderr interleaved as they arrived; the same bound the status query's tail shares), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.
+ * One step of an operation. output is present only on the up, down and cleanup steps, and only when that run wrote something: that run's bounded redacted tail (its last lines, stdout and stderr interleaved as they arrived; the same bound the status query's tail shares), with every resolved credential value replaced by [redacted]. No other step carries output, and a run that wrote nothing carries none.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStep".
@@ -196,7 +199,7 @@ export interface DeployStep {
   step: DeployStepName;
   status: DeployStepStatus;
   /**
-   * The run's captured output, redacted. Present only on the up and cleanup steps, and only when the run wrote something.
+   * The run's captured output, redacted. Present only on the up, down and cleanup steps, and only when the run wrote something.
    */
   output?: string;
 }
@@ -219,7 +222,7 @@ export interface DeployFinding {
   message: string;
 }
 /**
- * Why a deploy that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed, the process outcome's kind word; validationFailed carries none of them, its reason being the error-level findings in the report. No other combination is sent.
+ * Why an operation that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed and downFailed, the process outcome's kind word; validationFailed carries none of them, its reason being the error-level findings in the report. No other combination is sent.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployProblem".
@@ -247,23 +250,23 @@ export interface DeployProblem {
    */
   connection?: string;
   /**
-   * How the compose up run ended, in process's kind words: exited, signaled, timedOut, canceled, outputTooLarge, notFound, unsupported or startFailed. Present exactly when kind is upFailed.
+   * How the compose run ended, in process's kind words: exited, signaled, timedOut, canceled, outputTooLarge, notFound, unsupported or startFailed. Present exactly when kind is upFailed or downFailed.
    */
   processKind?: string;
 }
 /**
- * Where a pipeline's deploy stands and what its runtime is derived to be, answered by GET /api/pipelines/deploy and by a successful cancel: running is true while a deploy runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no deploy runs, report is the last finished deploy's report if one finished in this agent's lifetime, and tail is that deploy's tail; before any deploy, both are absent and tail is empty. report is never present while running, and step is present exactly while running. state, reason, exitCode and derivedAt are the runtime derivation (#35), on every answer: state is one of the six RuntimeStates copied from schema/channel.schema.json's runtimeState; reason is present exactly when state is unknown and Docker could not be reached, from the copied status reasons; exitCode is present exactly when a container exited (failed, and stopped by exit); derivedAt is the RFC3339 time of the derivation.
+ * Where a pipeline's operation stands and what its runtime is derived to be, answered by GET /api/pipelines/deploy and by a successful cancel. running is true while an operation (deploy, stop or recreate) runs for this pipeline, with deployId naming it, step naming the step it is on, and tail the bounded redacted lines written so far. When no operation runs, report is the last finished operation's report if one finished in this agent's lifetime, and tail is that operation's tail; before any operation, both are absent and tail is empty. report is never present while running, and step is present exactly while running. state, reason, exitCode and derivedAt are the runtime derivation (#35), on every answer: state is one of the six RuntimeStates copied from schema/channel.schema.json's runtimeState; reason is present exactly when state is unknown and Docker could not be reached, from the copied status reasons; exitCode is present exactly when a container exited (failed, and stopped by exit); derivedAt is the RFC3339 time of the derivation.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployStatus".
  */
 export interface DeployStatus {
   /**
-   * Whether a deploy is running for this pipeline right now.
+   * Whether an operation is running for this pipeline right now.
    */
   running: boolean;
   /**
-   * The running deploy's id, matching its channel deploy messages. Present while running, and with the last finished report.
+   * The running operation's id, matching its channel deploy messages. Present while running, and with the last finished report.
    */
   deployId?: string;
   step?: DeployStepName1;
