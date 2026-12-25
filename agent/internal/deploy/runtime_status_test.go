@@ -804,7 +804,10 @@ func TestStatusAndCancelAnswersAlwaysCarryDerivedAt(t *testing.T) {
 		}
 		check("Cancel", snapshot.Runtime)
 		select {
-		case <-done:
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the cancelled deploy answered an error, want its report: %v", err)
+			}
 		case <-time.After(30 * time.Second):
 			t.Fatal("the cancelled deploy never finished")
 		}
