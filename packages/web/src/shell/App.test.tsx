@@ -17,6 +17,7 @@ import {
   App,
   discardQuestion,
   leaveQuestion,
+  logsKey,
   messagesKey,
   Shell,
   showsList,
@@ -26,6 +27,8 @@ import { createGeneratedController } from '../generated/controller.ts';
 import { generatedWords } from '../generated/words.ts';
 import { createDeployController } from '../deploy/controller.ts';
 import { deployWords } from '../deploy/words.ts';
+import { createLogsController } from '../deploy/logs-controller.ts';
+import { logWords } from '../deploy/log-words.ts';
 import { createSampleController } from '../metadata/controller.ts';
 import { metadataWords } from '../metadata/words.ts';
 import { createMessagesController } from '../messages/controller.ts';
@@ -763,6 +766,199 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
       />,
     );
     expect(html).not.toContain('deploy-summary');
+  });
+});
+
+describe('the log entry of an opened pipeline (#34)', () => {
+  async function openedWithLogs(disconnected = false) {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    const location = { root: '/home/user/code/app', directory: 'billing' };
+    controller.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: graphFixtures['every-block-type'],
+      }),
+    );
+    await agent.settle();
+    const monitor: ConnectionMonitor = {
+      current: () =>
+        disconnected
+          ? { status: 'unreachable', retryInMs: 1000 }
+          : { status: 'connected' },
+      subscribe: () => () => undefined,
+      start: () => undefined,
+      stop: () => undefined,
+      onMessage: () => () => undefined,
+      watch: () => () => undefined,
+    };
+    const deploy = createDeployController(
+      agent.client,
+      location,
+      monitor,
+      graphFixtures['every-block-type']?.id ?? 'orders',
+    );
+    deploy.setOnline(!disconnected);
+    agent.next('GET', '/api/pipelines/deploy').answer(
+      json(200, {
+        running: false,
+        tail: [],
+        state: 'neverDeployed',
+        derivedAt: '2026-12-19T00:00:00Z',
+      }),
+    );
+    await agent.settle();
+    const logs = createLogsController(
+      agent.client,
+      location,
+      monitor,
+      graphFixtures['every-block-type']?.id ?? 'orders',
+    );
+    const sources = createSourcesController(agent.client, location);
+    return { agent, controller, sources, deploy, logs, monitor };
+  }
+
+  it('shows Logs beside Deploy and beside Show deploy while one runs', async () => {
+    const idle = await openedWithLogs();
+    const idleHtml = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={idle.controller}
+        sources={idle.sources}
+        deploy={idle.deploy}
+        logs={idle.logs}
+        monitor={idle.monitor}
+      />,
+    );
+    expect(idleHtml).toContain(`>${logWords.button}</button>`);
+    expect(idleHtml).toContain(`>${deployWords.deploy}</button>`);
+
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    const location = { root: '/home/user/code/app', directory: 'billing' };
+    controller.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: graphFixtures['every-block-type'],
+      }),
+    );
+    await agent.settle();
+    const monitor: ConnectionMonitor = {
+      current: () => ({ status: 'connected' }),
+      subscribe: () => () => undefined,
+      start: () => undefined,
+      stop: () => undefined,
+      onMessage: () => () => undefined,
+      watch: () => () => undefined,
+    };
+    const deploy = createDeployController(
+      agent.client,
+      location,
+      monitor,
+      graphFixtures['every-block-type']?.id ?? 'orders',
+    );
+    deploy.setOnline(true);
+    agent.next('GET', '/api/pipelines/deploy').answer(
+      json(200, {
+        running: true,
+        deployId: 'd1',
+        step: 'up',
+        tail: [],
+        state: 'unknown',
+        derivedAt: '2026-12-19T00:00:00Z',
+      }),
+    );
+    await agent.settle();
+    const logs = createLogsController(
+      agent.client,
+      location,
+      monitor,
+      graphFixtures['every-block-type']?.id ?? 'orders',
+    );
+    const runningHtml = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={controller}
+        sources={createSourcesController(agent.client, location)}
+        deploy={deploy}
+        logs={logs}
+        monitor={monitor}
+      />,
+    );
+    expect(runningHtml).toContain(`>${deployWords.show}</button>`);
+    expect(runningHtml).toContain(`>${logWords.button}</button>`);
+  });
+
+  it('shows none for a fixture pipeline', () => {
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(html).not.toContain(`>${logWords.button}</button>`);
+  });
+
+  it('shows the section inside an open deploy panel, connected and disconnected', async () => {
+    const opened = await openedWithLogs();
+    opened.deploy.show();
+    const connected = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={opened.controller}
+        sources={opened.sources}
+        deploy={opened.deploy}
+        logs={opened.logs}
+        monitor={opened.monitor}
+      />,
+    );
+    expect(connected).toContain('log-section');
+    expect(connected).toContain(logWords.title);
+
+    const disc = await openedWithLogs(true);
+    disc.deploy.show();
+    const disconnected = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'unreachable', retryInMs: 1000 }}
+        client={null}
+        pipelines={disc.controller}
+        sources={disc.sources}
+        deploy={disc.deploy}
+        logs={disc.logs}
+        monitor={disc.monitor}
+      />,
+    );
+    expect(disconnected).toContain('log-section');
+    expect(disconnected).toContain(logWords.title);
+  });
+
+  it('the key is equal before and after a Save of the same pipeline', () => {
+    const opened = {
+      location: { root: '/home/user/code/app', directory: 'billing' },
+      pipeline: graphFixtures['every-block-type'],
+      sha256: 'a'.repeat(64),
+      envTracking: { state: 'notTracked' as const },
+    };
+    const saved = { ...opened, sha256: 'b'.repeat(64) };
+    expect(logsKey(opened)).toEqual(logsKey(saved));
   });
 });
 
