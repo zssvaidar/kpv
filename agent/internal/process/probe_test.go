@@ -193,7 +193,7 @@ func TestRunProbeRefusesEveryOtherTableEntryAndEveryMalformedSlot(t *testing.T) 
 
 func TestRunRefusesEveryTemplateEntryOutright(t *testing.T) {
 	fake := fakeProbeDocker(t)
-	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerBuildProbe, DockerInspectProbe, DockerRunProbe, DockerRemoveProbe} {
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs, DockerComposeLogs, DockerBuildProbe, DockerInspectProbe, DockerRunProbe, DockerRemoveProbe} {
 		program, found := Lookup(name)
 		if !found {
 			t.Fatalf("%s is not in the table", name)

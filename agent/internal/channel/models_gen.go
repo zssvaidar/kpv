@@ -163,8 +163,14 @@ func (j *ChannelMessage) UnmarshalJSON(value []byte) error {
 // step, output or finished; seq is monotonic per deploy from 1; a step event
 // carries step and its status (running, ok, failed or skipped); an output event
 // carries step, stream (stdout or stderr) and redacted coalesced lines; a finished
-// event carries the final DeployReport. The channel has no replay: a late
-// subscriber reconciles through GET /api/pipelines/deploy instead.
+// event carries the final DeployReport. A log payload (#34, slice 1) is {event:
+// "lines", generation, lines: [{seq, stream, text}]} or {event: "ended",
+// generation, seq, reason}, where generation is log- plus 16 hex, stream is out or
+// err, text is redacted and length-capped at source, reason is stopped, replaced
+// or failed, and an ended event's seq is the generation's last seq (0 if none);
+// lines carry no top-level seq and never a token. The channel has no replay: a
+// late subscriber reconciles through GET /api/pipelines/deploy or GET
+// /api/pipelines/logs instead.
 type ChannelPayload map[string]interface{}
 
 // The id of the pipeline a message is about. The pattern is the one

@@ -352,6 +352,11 @@ func (s *Server) Serve() error {
 // Shutdown stops the server gracefully: no new connections, and in-flight
 // requests get until ctx is done to finish.
 func (s *Server) Shutdown(ctx context.Context) error {
+	// The deploy service stops with the server: Deploy.Close stops the
+	// runtime status tick (#35) and the container log followers (#34),
+	// cancelling each and waiting bounded, so a followed compose process is
+	// killed with its process group. It comes before the channel closes so
+	// a follower's ended event still has a hub to publish on.
 	if s.deploy != nil {
 		s.deploy.Close()
 	}

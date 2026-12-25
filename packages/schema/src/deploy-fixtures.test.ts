@@ -11,6 +11,7 @@ import type { ZodType } from 'zod';
 
 import type {
   DeployError,
+  DeployLogs,
   DeployProblem,
   DeployReport,
   DeployStatus,
@@ -18,6 +19,7 @@ import type {
 import {
   deployErrorSchema,
   deployJsonSchema,
+  deployLogsSchema,
   deployReportSchema,
   deployRequestSchema,
   deployStatusSchema,
@@ -40,10 +42,12 @@ interface Fixtures {
   reports: CaseSet;
   errors: CaseSet;
   statuses: CaseSet;
+  logs: CaseSet;
   pairingViolations: {
     reports: Case[];
     errors: Case[];
     statuses: Case[];
+    logs: Case[];
   };
 }
 
@@ -87,6 +91,7 @@ const groups: [string, CaseSet, Validator, ZodType][] = [
     validatorFor('deployStatus'),
     deployStatusSchema,
   ],
+  ['logs', fixtures.logs, validatorFor('deployLogs'), deployLogsSchema],
 ];
 
 const stepOrder = [
@@ -179,9 +184,38 @@ const statusPaired = (status: DeployStatus): boolean => {
   return status.reason === undefined || status.state === 'unknown';
 };
 
+/** Whether a logs snapshot keeps the pairings its description states. */
+const logsPaired = (logs: DeployLogs): boolean => {
+  if (logs.generation === undefined) {
+    return (
+      !logs.following &&
+      logs.ended === undefined &&
+      logs.firstSeq === undefined &&
+      logs.lastSeq === 0 &&
+      logs.droppedBefore === 0 &&
+      logs.lines.length === 0
+    );
+  }
+  if (logs.following && logs.ended !== undefined) return false;
+  if (!logs.following && logs.ended === undefined) return false;
+  if (logs.lines.length === 0) {
+    return (
+      logs.firstSeq === undefined &&
+      logs.lastSeq === 0 &&
+      logs.droppedBefore === 0
+    );
+  }
+  if (logs.firstSeq === undefined || logs.firstSeq !== logs.lines[0]?.seq) {
+    return false;
+  }
+  if (logs.lastSeq !== logs.lines[logs.lines.length - 1]?.seq) return false;
+  if (logs.droppedBefore !== logs.firstSeq - 1) return false;
+  return logs.lines.every((line, index) => line.seq === logs.firstSeq! + index);
+};
+
 const paired = (
-  shape: 'request' | 'report' | 'error' | 'status',
-  value: DeployReport | DeployError | DeployStatus | object,
+  shape: 'request' | 'report' | 'error' | 'status' | 'logs',
+  value: DeployReport | DeployError | DeployStatus | DeployLogs | object,
 ): boolean => {
   switch (shape) {
     case 'report':
@@ -190,6 +224,8 @@ const paired = (
       return errorPaired(value as DeployError);
     case 'status':
       return statusPaired(value as DeployStatus);
+    case 'logs':
+      return logsPaired(value as DeployLogs);
     case 'request':
       return true;
   }
@@ -204,6 +240,7 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
     expect(fixtures.pairingViolations.reports.length).toBeGreaterThan(0);
     expect(fixtures.pairingViolations.errors.length).toBeGreaterThan(0);
     expect(fixtures.pairingViolations.statuses.length).toBeGreaterThan(0);
+    expect(fixtures.pairingViolations.logs.length).toBeGreaterThan(0);
   });
 
   for (const [name, set, validator, zod] of groups) {
@@ -214,7 +251,7 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
         expect(parsed.error?.issues ?? [], why).toEqual([]);
         expect(
           paired(
-            name as 'request' | 'report' | 'error' | 'status',
+            name as 'request' | 'report' | 'error' | 'status' | 'logs',
             parsed.data as never,
           ),
           why,
@@ -235,6 +272,7 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
       ['report', fixtures.pairingViolations.reports, deployReportSchema],
       ['error', fixtures.pairingViolations.errors, deployErrorSchema],
       ['status', fixtures.pairingViolations.statuses, deployStatusSchema],
+      ['logs', fixtures.pairingViolations.logs, deployLogsSchema],
     ];
     for (const [name, cases, zod] of violations) {
       for (const { body, why } of cases) {
@@ -242,7 +280,7 @@ describe('the deploy endpoint shapes in @kpv/schema', () => {
         expect(parsed.success, why).toBe(true);
         expect(
           paired(
-            name as 'request' | 'report' | 'error' | 'status',
+            name as 'request' | 'report' | 'error' | 'status' | 'logs',
             parsed.data as never,
           ),
           why,

@@ -57,6 +57,22 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 	if text == "" {
 		return text
 	}
+	return m.Redactor(plan)(text)
+}
+
+// Redactor resolves plan's credential value set once and answers the
+// text redactor Redact applies. Deploy resolves one redactor when it starts
+// a log follower (#34) and calls it for every line: the set is the one the
+// mapping wrote at Apply time, not re-read from the store on each line, so
+// changing or deleting a connection does not change what an already running
+// follower redacts. The snapshot has the same limits as Redact: it covers
+// the resolved credential values of the plan's source and destination
+// connections (whole values, each line of a multi-line value, and a
+// trailing proper prefix left by a cut), never arbitrary user-code secrets,
+// and the trailing strip can remove an ordinary text suffix that happens to
+// be a prefix of a credential value. The answered function is safe for
+// concurrent use: it reads only the immutable slices built here.
+func (m *Mapping) Redactor(plan Plan) func(string) string {
 	var values []string
 	for _, pair := range []struct {
 		which runtimecontract.Side
@@ -101,17 +117,10 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 	// is the line replacement's to mark [redacted], and the
 	// whole-value trailing strip after replacement still removes a
 	// single-line fragment left at the text's end.
-	text = stripTrailingMultiLinePrefixes(text, values)
 	sort.Slice(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
-	for _, value := range values {
-		text = strings.ReplaceAll(text, value, "[redacted]")
-	}
-	// Each line of a multi-line value is a redactable value of its
-	// own (the comment above): a PEM echoed line by line reaches
-	// here a body or footer line at a time, which no whole value
-	// matches. Lines are deduplicated (one text can be held by two
-	// variables), trimmed of the carriage return a CRLF text leaves
-	// on each line and of surrounding whitespace, and never empty.
+	// Each line of a multi-line value is a redactable value of its own
+	// (the comment on Redact): a PEM echoed line by line reaches here a
+	// body or footer line at a time, which no whole value matches.
 	seen := map[string]bool{}
 	var lines []string
 	for _, value := range values {
@@ -128,12 +137,21 @@ func (m *Mapping) Redact(plan Plan, text string) string {
 		}
 	}
 	sort.Slice(lines, func(i, j int) bool { return len(lines[i]) > len(lines[j]) })
-	for _, line := range lines {
-		text = strings.ReplaceAll(text, line, "[redacted]")
+	return func(text string) string {
+		if text == "" {
+			return text
+		}
+		text = stripTrailingMultiLinePrefixes(text, values)
+		for _, value := range values {
+			text = strings.ReplaceAll(text, value, "[redacted]")
+		}
+		for _, line := range lines {
+			text = strings.ReplaceAll(text, line, "[redacted]")
+		}
+		text = stripTrailingPrefixes(text, values, 1)
+		text = stripTrailingPrefixes(text, lines, minLineFragmentBytes)
+		return text
 	}
-	text = stripTrailingPrefixes(text, values, 1)
-	text = stripTrailingPrefixes(text, lines, minLineFragmentBytes)
-	return text
 }
 
 // minLineFragmentBytes is the shortest end-of-line fragment of a

@@ -168,26 +168,6 @@ func (s *Store) Start() {
 	}()
 }
 
-// Close stops the derivation tick and waits for it to return. It is
-// idempotent and safe before Start.
-func (s *Store) Close() {
-	s.mu.Lock()
-	if s.closed {
-		s.mu.Unlock()
-		return
-	}
-	s.closed = true
-	cancel := s.tickCancel
-	done := s.tickDone
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
-	if done != nil {
-		<-done
-	}
-}
-
 // statusTick derives one status for every watched location and publishes
 // only what changed.
 func (s *Store) statusTick(ctx context.Context) {

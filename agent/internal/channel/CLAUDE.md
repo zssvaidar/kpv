@@ -3,8 +3,13 @@
 One WebSocket per client (`github.com/coder/websocket`), the envelope
 generated from `schema/channel.schema.json` on it, and a subscription per
 pipeline. The package comment in `channel.go` gives the reasons for each rule
-below. What goes in the `log` payload is #34; the `status` payload
-(#35, slice 1) is `{state, reason?, exitCode?, derivedAt}` per
+below. The `log` kind (#34, slice 1) carries container log events for the
+pipeline the message is routed to: `{event: "lines", generation, lines:
+[{seq, stream, text}]}` with no top-level seq, or `{event: "ended",
+generation, seq, reason}` where seq is the generation's last seq and reason
+is stopped, replaced or failed; the payload is redacted and length-capped
+at source by `internal/deploy`, and never carries a token. The `status`
+payload (#35, slice 1) is `{state, reason?, exitCode?, derivedAt}` per
 `channel.schema.json`'s `statusPayload`, published by the deploy
 service on change only; the `deploy` kind (#32, slice 2) carries one
 deploy run's events:
@@ -13,9 +18,10 @@ deploy run's events:
 from 1, output lines redacted and coalesced by the publisher
 (`internal/deploy`). The channel has no replay: a client that
 subscribes late or reconnects reconciles from
-`GET /api/pipelines/deploy` (the deploy status query), never from a
-backlog here. Deploy messages publish per pipeline only, like every
-kind; no command a client sends can start or cancel anything.
+`GET /api/pipelines/deploy` (the deploy status query) or
+`GET /api/pipelines/logs` (the log snapshot), never from a
+backlog here. Deploy, status and log messages publish per pipeline
+only, like every kind; no command a client sends can start or cancel anything.
 
 - no authorization here: the token and origin are checked by `httpapi` before
   the upgrade. This package is never given a credential, cannot import

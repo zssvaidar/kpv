@@ -402,10 +402,17 @@ func appendBounded(tail []string, line string) []string {
 // truncateLine caps one already-redacted line at maxLineBytes on a rune
 // boundary, marking the cut.
 func truncateLine(line string) string {
-	if len(line) <= maxLineBytes {
+	return truncateTo(line, maxLineBytes)
+}
+
+// truncateTo caps one already-redacted line at max bytes on a rune
+// boundary, marking the cut. Deploy's build tail uses maxLineBytes; the
+// log ring uses logLineMaxBytes (#34).
+func truncateTo(line string, limit int) string {
+	if len(line) <= limit {
 		return line
 	}
-	cut := maxLineBytes
+	cut := limit
 	for cut > 0 && !utf8.RuneStart(line[cut]) {
 		cut--
 	}

@@ -110,6 +110,7 @@ func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTr
 	mapping := connectionenv.New(store, secrets.New(guard, logger))
 	tree.guard, tree.pipelines, tree.store, tree.mapping = guard, pipelines, store, mapping
 	tree.deploy = newStore(t, pipelines, guard, mapping, logger, runtime, image)
+	t.Cleanup(tree.deploy.Close)
 	return tree
 }
 
@@ -202,7 +203,10 @@ func (tree *deployTree) project() string {
 // psdaemon/pspermission/psfail (ps fails with a recognized daemon,
 // permission or generic error), prereqdaemon/allfail (ps fails generically
 // and the prereq probes report Docker daemonUnreachable/failed). A ps
-// success prints $HOME/fake-ps when present, empty otherwise.
+// success prints $HOME/fake-ps when present, empty otherwise. A
+// `compose ... logs` call is the #34 follower: it prints $HOME/logs-lines
+// when that file exists, then sleeps (hold, default) or exits 0/1
+// according to $HOME/fake-logs-mode (exit, fail; hold otherwise).
 func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
@@ -229,6 +233,14 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"    exit 0;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  *' logs '*)\n" +
+		"    if [ -f \"$HOME/logs-lines\" ]; then cat \"$HOME/logs-lines\"; fi\n" +
+		"    lm=hold; if [ -f \"$HOME/fake-logs-mode\" ]; then read lm < \"$HOME/fake-logs-mode\"; fi\n" +
+		"    case \"$lm\" in\n" +
+		"      exit) exit 0;;\n" +
+		"      fail) echo 'planted-logs-fail' >&2; exit 1;;\n" +
+		"      *) sleep 30; exit 0;;\n" +
+		"    esac;;\n" +
 		"  *' up -d --build'*) up=1;;\n" +
 		"  *' down'*) up=0;;\n" +
 		"  *) echo \"unexpected docker argv: $*\" >&2; exit 9;;\n" +

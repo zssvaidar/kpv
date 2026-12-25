@@ -140,12 +140,15 @@ and `projectfs` together.
   generators `cmd/agent`'s factory builds for the location — compose
   (#21) and the image generator (#20) — and compose's `ProjectName`
   arrives as a `ProjectNamer` func, so no generator package is imported
-  here either. It is on `processImporters` for `process.RunCompose`
-  alone. Slice 2's streaming publishes through deploy's own `Publisher`
-  seam (`stream.go`): `httpapi.New` backs it with an adapter over the
-  hub it serves, so deploy imports no channel package either and the
-  report conversion stays the one in `httpapi` — the one hub instance
-  serves subscriptions and deploy events alike
+  here either. It is on `processImporters` for `process.RunCompose`,
+  `process.RunComposeStreaming` and `process.RunComposeFollowing`.
+  Slice 2's streaming publishes through deploy's own `Publisher` seam
+  (`stream.go`), and container logs (#34, slice 1) through the separate
+  one-method `LogPublisher` seam (`logs.go`): `httpapi.New` backs both
+  with an adapter over the hub it serves, so deploy imports no channel
+  package either and the report conversion stays the one in `httpapi`
+  — the one hub instance serves subscriptions, deploy events, status
+  messages and log events alike
 - `internal/probe` (#25, slice 1) imports `internal/connectionenv`,
   `internal/connections`, `internal/prereq`, `internal/process`,
   `internal/projectfs`, `internal/runtimecontract` and `internal/secrets` and
@@ -188,7 +191,10 @@ and `projectfs` together.
   guard. No lower package imports it, `internal/httpapi` does not either, and
   `Reveal` is called from `value.go` only
   (`internal/connectionenv/source_test.go`): it maps a block's connection
-  onto the `KPV_` variables, and deploy (#32) is its caller
+  onto the `KPV_` variables, and deploy (#32) is its caller. `Redactor`
+  (#34) resolves the same credential value set once into one closure a
+  log follower reuses per line, while `Redact` keeps its per-call
+  behaviour; both are held to the `.env` the mapping wrote
 - `internal/runtimecontract` (#89) imports nothing from the agent and only
   the standard library, and no file, process or network package
   (`internal/runtimecontract/source_test.go`): it is the leaf every generator

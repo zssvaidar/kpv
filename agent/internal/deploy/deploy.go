@@ -178,16 +178,20 @@ type Store struct {
 	environment *connectionenv.Mapping
 	logger      *slog.Logger
 
-	mu         sync.Mutex
-	publisher  Publisher
-	states     map[catalog.Location]*runState
-	records    map[catalog.Location]*locationRecord
-	published  map[string]RuntimeStatus
-	interval   time.Duration
-	started    bool
-	closed     bool
-	tickCancel context.CancelFunc
-	tickDone   chan struct{}
+	mu           sync.Mutex
+	publisher    Publisher
+	logPublisher LogPublisher
+	states       map[catalog.Location]*runState
+	records      map[catalog.Location]*locationRecord
+	published    map[string]RuntimeStatus
+	interval     time.Duration
+	started      bool
+	closed       bool
+	tickCancel   context.CancelFunc
+	tickDone     chan struct{}
+	followers    map[catalog.Location]*follower
+	baseCtx      context.Context
+	baseCancel   context.CancelFunc
 }
 
 // SetPublisher wires where deploy events go (#32, slice 2). httpapi
@@ -200,6 +204,11 @@ func (s *Store) SetPublisher(publisher Publisher) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.publisher = publisher
+	if logPublisher, ok := publisher.(LogPublisher); ok {
+		s.logPublisher = logPublisher
+	} else {
+		s.logPublisher = nil
+	}
 }
 
 // New returns the store over the catalog pipelines are opened through,
@@ -225,12 +234,58 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Store{
 		catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn,
 		projectName: projectName, environment: environment, logger: logger,
 		states: map[catalog.Location]*runState{}, records: map[catalog.Location]*locationRecord{},
 		published: map[string]RuntimeStatus{}, interval: statusInterval,
+		followers: map[catalog.Location]*follower{}, baseCtx: baseCtx, baseCancel: baseCancel,
 	}, nil
+}
+
+// Close ends everything the store runs in the background: the runtime
+// status tick (#35) and every container log follower (#34), which ends as
+// stopped. It marks the store closed first, so no tick and no follower
+// starts afterwards, then cancels all of them and waits: for the tick to
+// return, and for the followers within followerStopTimeout in total. It is
+// safe before Start and more than once; a later call returns at once.
+func (s *Store) Close() {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.closed = true
+	tickCancel, tickDone := s.tickCancel, s.tickDone
+	recs := make([]*follower, 0, len(s.followers))
+	for _, rec := range s.followers {
+		recs = append(recs, rec)
+	}
+	s.mu.Unlock()
+
+	// The reason is requested before anything is cancelled, so a follower
+	// ends as stopped and not as failed.
+	for _, rec := range recs {
+		rec.requestStop(logReasonStopped)
+	}
+	deadline := time.Now().Add(followerStopTimeout)
+	s.baseCancel()
+	if tickCancel != nil {
+		tickCancel()
+	}
+	if tickDone != nil {
+		<-tickDone
+	}
+	for _, rec := range recs {
+		timer := time.NewTimer(max(0, time.Until(deadline)))
+		select {
+		case <-rec.done:
+		case <-timer.C:
+			s.logger.Debug("a log follower did not stop in time", "reason", logReasonStopped)
+		}
+		timer.Stop()
+	}
 }
 
 // located is one opened pipeline ready to deploy: its document, the
@@ -432,6 +487,11 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	setStatus(StepGenerate, StatusOK)
 	sess.emitStep(StepGenerate, string(StatusOK))
 
+	// A follower from an earlier up must stop before this up: its
+	// container being replaced is not a natural stop, and the old ring
+	// stays queryable with ended replaced until the new up succeeds and
+	// starts a new generation with a fresh ring.
+	s.stopFollower(location, logReasonReplaced)
 	sess.emitStep(StepUp, statusRunning)
 	_, err = process.RunComposeStreaming(runCtx, process.DockerComposeUp, found.project, found.document.Dir, sess.sinkFor(StepUp, found.plan))
 	up := setStatus(StepUp, StatusOK)
@@ -447,6 +507,7 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	}
 	s.RecordOperation(location, OperationDeploy, true)
 	sess.emitStep(StepUp, string(StatusOK))
+	s.startFollower(location, found)
 	sess.emitStep(StepCleanup, string(StatusSkipped))
 	s.logger.Debug("a pipeline was deployed", "step", string(StepUp))
 	return finish()
@@ -460,6 +521,7 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 // already the answer's reason, and a down that cannot run is logged by
 // kind, never by its output.
 func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *Step, sess *session) {
+	s.stopFollower(found.document.Location, logReasonStopped)
 	cleanup := setStatus(StepCleanup, StatusOK)
 	sess.emitStep(StepCleanup, statusRunning)
 	ctx, stop := context.WithTimeout(context.Background(), cleanupTimeout)

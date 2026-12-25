@@ -5,6 +5,7 @@ package httpapi
 import "encoding/json"
 import "fmt"
 import "reflect"
+import "regexp"
 import "time"
 import "unicode/utf8"
 
@@ -246,6 +247,94 @@ func (j *DeployGeneratedPath) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// A pipeline's container log state, answered by GET
+// /api/pipelines/logs?root=&directory= (#34, slice 1). A successful deploy starts
+// one follower for the pipeline location; the next deploy stops it as replaced
+// before its own up; cleanup-down and agent shutdown stop it as stopped; its own
+// process exit is stopped on exit 0 and failed otherwise. The ring holds at most
+// 1000 lines and 1 MiB of redacted line text, whichever binds first; nothing is
+// persisted. Before any follower has run, generation, firstSeq and ended are
+// absent, following is false, lastSeq and droppedBefore are 0 and lines is empty.
+// generation is present whenever a follower has run for the location (current or
+// last); following is true exactly while that generation's follower is live; ended
+// is present exactly when generation is present and following is false. firstSeq
+// is present exactly when lines is non-empty and equals the first retained line's
+// seq; lastSeq equals the last retained line's seq when lines is non-empty, and is
+// 0 when lines is empty.
+type DeployLogs struct {
+	// How many lines were evicted from the front of the ring under its line and byte
+	// caps; 0 when none and before any follower.
+	DroppedBefore int `json:"droppedBefore" yaml:"droppedBefore"`
+
+	// Why the current or last generation ended. Present exactly when generation is
+	// present and following is false; absent while following and before any follower.
+	Ended *LogEndedReason `json:"ended,omitempty,omitzero" yaml:"ended,omitempty"`
+
+	// The seq of the first retained line, present exactly when lines is non-empty.
+	// Lines before it were evicted by the ring's bounds and counted by droppedBefore.
+	FirstSeq *int `json:"firstSeq,omitempty,omitzero" yaml:"firstSeq,omitempty"`
+
+	// Whether the current generation's follower is live right now. False before any
+	// follower and after one ended, including while a re-deploy's up has stopped the
+	// old one and not yet succeeded.
+	Following bool `json:"following" yaml:"following"`
+
+	// The current or last generation's id: log- plus 16 lowercase hex characters from
+	// crypto/rand, minted anew for each successful up. Absent before any follower has
+	// run for the location.
+	Generation *string `json:"generation,omitempty,omitzero" yaml:"generation,omitempty"`
+
+	// The highest seq assigned in the generation, 0 when no line has been written or
+	// before any follower. Matches the last retained line's seq when lines is
+	// non-empty.
+	LastSeq int `json:"lastSeq" yaml:"lastSeq"`
+
+	// The retained lines, oldest first. Always present, empty before any follower or
+	// when nothing has been written.
+	Lines []LogLine `json:"lines" yaml:"lines"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployLogs) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["droppedBefore"]; raw != nil && !ok {
+		return fmt.Errorf("field droppedBefore in DeployLogs: required")
+	}
+	if _, ok := raw["following"]; raw != nil && !ok {
+		return fmt.Errorf("field following in DeployLogs: required")
+	}
+	if _, ok := raw["lastSeq"]; raw != nil && !ok {
+		return fmt.Errorf("field lastSeq in DeployLogs: required")
+	}
+	if _, ok := raw["lines"]; raw != nil && !ok {
+		return fmt.Errorf("field lines in DeployLogs: required")
+	}
+	type Plain DeployLogs
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 0 > plain.DroppedBefore {
+		return fmt.Errorf("field %s: must be >= %v", "droppedBefore", 0)
+	}
+	if plain.FirstSeq != nil && 1 > *plain.FirstSeq {
+		return fmt.Errorf("field %s: must be >= %v", "firstSeq", 1)
+	}
+	if plain.Generation != nil {
+		if matched, _ := regexp.MatchString(`^log-[0-9a-f]{16}$`, string(*plain.Generation)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Generation", `^log-[0-9a-f]{16}$`)
+		}
+	}
+	if 0 > plain.LastSeq {
+		return fmt.Errorf("field %s: must be >= %v", "lastSeq", 0)
+	}
+	*j = DeployLogs(plain)
+	return nil
+}
+
 // Why a deploy that ran did not complete cleanly. The optional fields ride exactly
 // with their kinds: paths with conflicts (always, non-empty) and with
 // generateFailed (when the failure is about files); generator with
@@ -414,9 +503,14 @@ func (j *DeployReport) UnmarshalJSON(value []byte) error {
 // replay, so this is how a late subscriber reconciles), now carrying the derived
 // runtime state fields (#35, same pairing as schema/channel.schema.json's
 // StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running
-// deploy's context. This file is the single source of truth for those routes; the
-// Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema
-// are generated from it and must never be hand-edited.
+// deploy's context. A logs snapshot query (#34, slice 1) is GET
+// /api/pipelines/logs (root and directory as the open route takes them), answering
+// DeployLogs for the pipeline's current or last container log follower; its
+// location failures are DeployError kinds from the same subset the status query
+// uses (invalid, notAuthorized, rootUnavailable, notFound, unreadable, io). This
+// file is the single source of truth for those routes; the Go structs in the agent
+// and the TypeScript types and Zod schemas in @kpv/schema are generated from it
+// and must never be hand-edited.
 type DeployRequest struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -751,5 +845,113 @@ func (j *DeployStep) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = DeployStep(plain)
+	return nil
+}
+
+type LogEndedReason string
+
+const LogEndedReasonFailed LogEndedReason = "failed"
+const LogEndedReasonReplaced LogEndedReason = "replaced"
+const LogEndedReasonStopped LogEndedReason = "stopped"
+
+var enumValues_LogEndedReason = []interface{}{
+	"stopped",
+	"replaced",
+	"failed",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *LogEndedReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_LogEndedReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_LogEndedReason, v)
+	}
+	*j = LogEndedReason(v)
+	return nil
+}
+
+// One retained container log line of a follower generation. text is redacted at
+// source — every resolved credential value of the pipeline's source and
+// destination connections replaced with [redacted] — and capped at 4096 bytes on a
+// rune boundary after redaction, with …[truncated] appended when cut. No
+// credential value and no line is written to disk or to the agent's own log.
+type LogLine struct {
+	// The line's sequence number within its generation, assigned in arrival order
+	// from 1 under the ring's lock. A gap in published lines is a line that stayed in
+	// the ring but was not published; the snapshot's retained lines are contiguous.
+	Seq int `json:"seq" yaml:"seq"`
+
+	// Stream corresponds to the JSON schema field "stream".
+	Stream LogStream `json:"stream" yaml:"stream"`
+
+	// The line's redacted text, without its trailing newline, at most 4096 bytes
+	// before the truncation marker.
+	Text string `json:"text" yaml:"text"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *LogLine) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["seq"]; raw != nil && !ok {
+		return fmt.Errorf("field seq in LogLine: required")
+	}
+	if _, ok := raw["stream"]; raw != nil && !ok {
+		return fmt.Errorf("field stream in LogLine: required")
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in LogLine: required")
+	}
+	type Plain LogLine
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if 1 > plain.Seq {
+		return fmt.Errorf("field %s: must be >= %v", "seq", 1)
+	}
+	*j = LogLine(plain)
+	return nil
+}
+
+type LogStream string
+
+const LogStreamErr LogStream = "err"
+const LogStreamOut LogStream = "out"
+
+var enumValues_LogStream = []interface{}{
+	"out",
+	"err",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *LogStream) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_LogStream {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_LogStream, v)
+	}
+	*j = LogStream(v)
 	return nil
 }

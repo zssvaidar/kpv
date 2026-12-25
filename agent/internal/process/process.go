@@ -43,8 +43,15 @@ type Limits struct {
 	// deadline wins.
 	Timeout time.Duration
 	// MaxStdout is the most stdout the child may write. One byte more kills
-	// it and the run is outputTooLarge.
+	// it and the run is outputTooLarge. In follow mode (#34) stdout is
+	// discarded and never capped or retained; the field still must be
+	// positive because the program table check requires one.
 	MaxStdout int64
+	// Follow marks a long-running follower whose stdout is delivered
+	// linewise to a sink and discarded rather than retained (#34). Its
+	// run ends on exit, its timeout or its context; the stdout overflow
+	// kill never fires. A follower has no reason to run without a sink.
+	Follow bool
 }
 
 // Program is one thing Run may start. Its fields are unexported, so another
@@ -155,14 +162,14 @@ var (
 // left in the child's process group is killed before Run returns. Run is safe
 // to call concurrently.
 //
-// Run refuses every template entry (DockerComposeUp, DockerComposeDown and
-// DockerComposePs, whose argument lists hold the {project} slot, and the
-// four probe entries
+// Run refuses every template entry (DockerComposeUp, DockerComposeDown,
+// DockerComposePs and DockerComposeLogs, whose argument lists hold the
+// {project} slot, and the four probe entries
 // of #25, which hold the {tag}, {context}, {container} and {envfile} slots;
 // programs.go): a slot may be filled only by the entry point that validates
-// it — RunCompose (compose.go) or RunProbe (probe.go) — where executing one
-// here would pass the literal slot to the child. The refusal is
-// invalidProgram, before anything starts.
+// it — RunCompose, RunComposeStreaming or RunComposeFollowing (compose.go)
+// or RunProbe (probe.go) — where executing one here would pass the literal
+// slot to the child. The refusal is invalidProgram, before anything starts.
 func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 	for _, arg := range program.args {
 		if templateSlot(arg) {
@@ -207,7 +214,10 @@ func execute(ctx context.Context, program Program, args []string, dir string, st
 	running, stop := context.WithCancelCause(timed)
 	defer stop(nil)
 
-	stdout := &cappedBuffer{limit: program.limits.MaxStdout, stop: stop}
+	// Follow mode (#34) discards stdout instead of capping it: a follower
+	// never kills its child for talking, and its lines reach the sink
+	// alone (run through lineWriter below, with no overflow to stop it).
+	stdout := &cappedBuffer{limit: program.limits.MaxStdout, stop: stop, discard: program.limits.Follow}
 	stderr := &retainedBuffer{}
 
 	command := exec.CommandContext(running, path, args...)
@@ -342,18 +352,24 @@ func environment(names []string) []string {
 
 // cappedBuffer keeps stdout up to its limit. The first byte past it cancels
 // the run with errStdoutTooLarge, which kills the child, and everything after
-// is discarded so the child is never blocked writing.
+// is discarded so the child is never blocked writing. In follow mode it is a
+// discard writer: nothing is kept, nothing overflows and the run is never
+// killed for stdout.
 type cappedBuffer struct {
-	mu     sync.Mutex
-	limit  int64
-	buffer bytes.Buffer
-	over   bool
-	stop   context.CancelCauseFunc
+	mu      sync.Mutex
+	limit   int64
+	buffer  bytes.Buffer
+	over    bool
+	discard bool
+	stop    context.CancelCauseFunc
 }
 
 func (b *cappedBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if b.discard {
+		return len(p), nil
+	}
 	if b.over {
 		return len(p), nil
 	}

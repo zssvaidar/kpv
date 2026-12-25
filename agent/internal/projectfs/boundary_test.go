@@ -148,7 +148,7 @@ func importsOfFile(t *testing.T, file moduleFile) []string {
 // The one package that may start a process, and why. It is a single entry on
 // purpose: a second package that wants to start one goes through this one.
 var processAllowance = map[string]string{
-	"internal/process": "runs only a Program from its fixed table (RunCompose's three entries with the one project slot validated inside process, #32/#35, and RunProbe's four with their tag, context, container and env-file slots validated the same way, #25), with no shell, no caller-chosen flag, executable or environment, and a kill of the whole process group after every run",
+	"internal/process": "runs only a Program from its fixed table (RunCompose's three entries with the one project slot validated inside process, #32/#35, RunComposeFollowing's logs entry with the same slot, #34, and RunProbe's four with their tag, context, container and env-file slots validated the same way, #25), with no shell, no caller-chosen flag, executable or environment, and a kill of the whole process group after every run",
 }
 
 // What the allowance lets internal/process do that no other package may. A
@@ -169,7 +169,7 @@ var (
 // The packages whose non-test files may import internal/process, and why.
 // #51 and #36 add theirs here rather than making another exception.
 var processImporters = map[string]string{
-	"internal/deploy":       "runs docker compose up/down/ps for a deploy and runtime status, through RunCompose only (#32/#35)",
+	"internal/deploy":       "runs docker compose up/down/ps for a deploy and runtime status and follows container logs, through RunCompose, RunComposeStreaming and RunComposeFollowing only (#32, #34, #35)",
 	"internal/probe":        "builds the connectivity probe's image and runs and removes one probe container, through RunProbe only (#25)",
 	"internal/parser":       "runs a parser sidecar (#37, #38, #39)",
 	"internal/prereq":       "runs the Docker, Compose, python3 and node probes (#51)",
