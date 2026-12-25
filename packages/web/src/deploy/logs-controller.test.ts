@@ -407,6 +407,64 @@ describe('the log controller', () => {
     expect(controller.current().problem).toBeNull();
   });
 
+  it('a log message it cannot read causes one read, at most one a second', async () => {
+    const { monitor, agent, clock, reads, answer, seqs } = await ready();
+    clock.advance(1000);
+    const bad = logMessage('orders', {
+      event: 'lines',
+      generation: g1,
+      lines: [],
+    });
+    for (let i = 0; i < 10; i++) monitor.emit(bad);
+    expect(reads()).toBe(3);
+    await answer(snapshot(g1, range(1, 3)));
+    expect(seqs()).toEqual([1, 2, 3]);
+    clock.advance(1000);
+    expect(reads()).toBe(4);
+    await answer(snapshot(g1, range(1, 3)));
+    clock.advance(5000);
+    await agent.settle();
+    expect(reads()).toBe(4);
+    monitor.emit(logMessage('billing', { event: 'lines' }));
+    monitor.emit({ ...bad, kind: 'deploy' });
+    expect(reads()).toBe(4);
+  });
+
+  it('a read that throws ends as a failed read, and retry() reads again', async () => {
+    const agent = fakeAgent();
+    const clock = manualClock();
+    let calls = 0;
+    const controller = createLogsController(
+      {
+        ...agent.client,
+        deployLogs: (where) => {
+          calls += 1;
+          return calls === 1
+            ? Promise.reject(new Error('unexpected'))
+            : agent.client.deployLogs(where);
+        },
+      },
+      location,
+      new FakeMonitor(),
+      'orders',
+      { timers: clock.timers },
+    );
+    open(controller);
+    await agent.settle();
+    expect(controller.current().reading).toBe(false);
+    expect(controller.current().problem).toEqual({ kind: 'unreachable' });
+    clock.advance(5000);
+    expect(calls).toBe(1);
+    controller.retry();
+    expect(calls).toBe(2);
+    agent.next('GET', logsPath).answer(json(200, snapshot(g1, range(1, 1))));
+    await agent.settle();
+    expect(controller.current().problem).toBeNull();
+    expect(controller.current().view.lines.map((entry) => entry.seq)).toEqual([
+      1,
+    ]);
+  });
+
   it('closing the panel releases the hold once and keeps the lines; opening it reads again', async () => {
     const { monitor, controller, reads, seqs } = await ready();
     controller.setShown(false);

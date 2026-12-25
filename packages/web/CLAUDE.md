@@ -289,7 +289,8 @@ Rules a change can break
   `watch`) and then reads the snapshot (`client.ts`'s `deployLogs`). At most
   one read is in flight and at most one is started per second; a failed read
   stops automatic reads until a new log event, becoming active again or Read
-  again. The agent publishes at most 200 lines per 100 ms and keeps the rest
+  again. A log message the page cannot read causes a read, and a read that
+  throws counts as a failed read. The agent publishes at most 200 lines per 100 ms and keeps the rest
   only in its ring, so lines cut at the end of a burst are followed by no
   event that would show the gap: the quiet check reads once after 200 or more
   live lines and then a second of silence, and once after becoming active.
