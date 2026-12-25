@@ -57,6 +57,9 @@
 //     (no franz-go, Kafka or sarama name reachable), TestReplayWritesNothingAndProducesNothing,
 //     and destinationSuppressed on every non-empty result in the runtime
 //     contract test
+//   - the group's offsets and the topics unchanged on a real broker, with
+//     custom code run, in replay_live_test.go (gated on KPV_TEST_DOCKER and
+//     KPV_TEST_KAFKA): TestLiveReplayLeavesThePipelinesGroupAndTopicsAlone
 
 package httpapi
 

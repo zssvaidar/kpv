@@ -25,8 +25,9 @@ import (
 // and evaluator it never touches. Every shape it takes and answers is
 // generated from schema/replay.schema.json.
 //
-// POST changes no state here — nothing is produced, written or joined —
-// but it is still a POST, so #58's relaxation does not reach it, as for
+// Replay itself produces, writes and joins nothing, but the user's own
+// custom code runs here and may do what any local program may. It is a
+// POST, so #58's relaxation does not reach it, as for
 // rootsAuthorizePattern.
 const replayPattern = "POST /api/pipelines/replay"
 

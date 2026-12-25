@@ -160,12 +160,12 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
-	// Replay (#29, slice 1) runs through the same catalog: it opens the
-	// pipeline, interprets its built-in steps over internal/expression in
-	// this process and reaches no broker, no file and no process. No
-	// custom-code executor is wired in this slice, so every custom-code
-	// step answers notRun and the response's divergences say so.
-	replayer, err := replay.New(pipelines, logger, replay.Options{})
+	// Replay (#29) runs through the same catalog: it opens the pipeline and
+	// interprets its built-in steps over internal/expression in this
+	// process. A Python or TypeScript custom-code step runs its own file in
+	// a short-lived python3 or node, one per message. Go custom code is not
+	// run, and the answer names it. Replay itself reaches no broker.
+	replayer, err := replay.New(pipelines, logger, replay.Options{RunCode: true})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err
