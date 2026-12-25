@@ -479,7 +479,7 @@ Development (`pnpm dev`, `dev/`)
   and status controllers against it: a stop, a second stop, a recreate, a
   recreate that fails before its down and one whose image does not build. It
   does not test Compose itself
-- `dev/graph.test.ts` (#146) starts the dev setup with the agent the same way
+- `dev/graph.test.ts` starts the dev setup with the agent the same way
   (`startDev`'s `environment`, and its own Vite `cacheDir` because other dev
   tests run beside it on the same root) and opens the page in headless Chrome
   at 1600x1000 through `dev/chrome.ts`, which speaks the DevTools protocol

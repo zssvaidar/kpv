@@ -1,5 +1,5 @@
 /* React Flow takes a percentage of this height, so it must be definite: a
-   min-height alone draws nothing (#146). Colours and type as a system are #53. */
+   min-height alone draws nothing. Colours and type as a system are #53. */
 
 .pipeline-graph {
   height: max(20rem, 40vh);

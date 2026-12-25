@@ -1,4 +1,4 @@
-// The pipeline graph as a browser draws it (#146): the dev setup against a
+// The pipeline graph as a browser draws it: the dev setup against a
 // real agent, a real project on disk, and the page opened in headless Chrome.
 // The other tests render components to a string, where a graph that a browser
 // draws 0 px high looks the same as one it draws in full; this one measures
