@@ -1,4 +1,4 @@
-// The payload comparison the replay stage inspector shows (#30, slice 1):
+// The payload comparison the replay stage inspector shows (#30):
 // pure, tested without a DOM, as review/diff.ts is (a different algorithm:
 // field-level JSON comparison rather than a line diff, and review/diff.ts is
 // deliberately not imported here).
@@ -11,7 +11,8 @@
 // "text-identical" (the exact strings are equal). The "same value, different
 // formatting" state is unreachable from the landed #29 response and is not
 // claimed. Text payloads are shown as plain text, never line-diffed, and a
-// format mismatch is plain side-by-side too.
+// format mismatch is plain side-by-side too. Equal text is said to be
+// identical at any size; only different text and JSON are held to the bounds.
 //
 // Large integers lose precision when the response is parsed as JSON; the
 // comparison works on the parsed values it was handed and makes no claim
@@ -685,15 +686,20 @@ export function comparePayloads(
   if (input.format === 'text') {
     const left = input.text ?? '';
     const right = output.text ?? '';
+    // String equality is one linear pass with no diff behind it, so text of
+    // any size can be said to be identical. Only different text is held to
+    // the bound, which says how much the panel will compare.
+    if (left === right) return { kind: 'identical', reason: 'text-identical' };
     if (
       utf8Bytes(left) > MAX_DIFF_TEXT_BYTES ||
       utf8Bytes(right) > MAX_DIFF_TEXT_BYTES
     ) {
       return { kind: 'plain', why: 'too-large' };
     }
-    if (left === right) return { kind: 'identical', reason: 'text-identical' };
     return { kind: 'plain', why: 'text' };
   }
+  // JSON is held to the bounds before deepEqual: the walk that compares two
+  // values is the costly part, and it must never run on an unbounded value.
   const left = input.json === undefined ? null : input.json;
   const right = output.json === undefined ? null : output.json;
   const leftBounds = jsonBounds(left);

@@ -1,10 +1,12 @@
-// What the replay stage inspector says (#30, slice 1). Every status, error
+// What the replay stage inspector says (#30). Every status, error
 // kind, not-run reason, validation action, outcome, step type, divergence
 // kind and replay error kind has a sentence in an exhaustive record over the
 // generated @kpv/schema union, so a regenerated schema that adds a value
 // fails typecheck here rather than rendering blank. The words only describe
 // what the #29 capture record says; they add no interpretation, re-execute
-// nothing and recompute no outcome.
+// nothing and recompute no outcome. The control words say what Run does
+// before it is pressed: it runs the pipeline's own code on this computer,
+// from the files as they are saved.
 
 import type {
   ReplayDivergenceKind,
@@ -95,8 +97,8 @@ export const replayErrorWords: Record<ReplayErrorKind, string> = {
   invalid: 'The replay request was not valid.',
   notAuthorized: 'This pipeline is not in an authorized project root any more.',
   rootUnavailable: "This pipeline's project root is unavailable.",
-  notFound: 'There is no pipeline in this directory any more.',
-  unreadable: "This pipeline's pipeline.yaml could not be read.",
+  notFound: 'The pipeline or the saved message set is not there any more.',
+  unreadable: 'pipeline.yaml or the saved messages file could not be read.',
   busy: 'The agent is already running as many replays as it allows at once.',
   io: 'The replay could not run for another reason.',
 };
@@ -134,12 +136,31 @@ export const replayControlWords = {
   run: 'Run replay',
   running: 'A replay is running',
   offlineReason: 'Replay needs a connection to the agent',
-  noInputs: 'No messages to replay: none have been loaded',
+  setsNotRead: 'The saved message sets have not been read yet.',
+  noSets: 'There are no saved message sets yet. Add one under Test messages.',
+  noneChosen: 'Choose a saved message set to replay.',
   inFlight: 'A replay is running',
+  show: 'Replay a message set',
+  hide: 'Hide',
+  setLabel: 'Saved message set',
+  setOption: (name: string, count: number) =>
+    `${name} (${count} message${count === 1 ? '' : 's'})`,
+  readSets: 'Read the sets again',
+  usesSaved:
+    'A replay uses pipeline.yaml, the custom code and the message set as they are saved on disk. Unsaved changes are not used.',
+  runsCode:
+    "Run executes this pipeline's own Python or TypeScript code on this computer. That code can reach your files and the network. The replay itself sends nothing to Kafka.",
+  resultOf: (name: string) =>
+    `Result for the set ${name}, from the files as they were when it ran.`,
+  runThrew: 'The replay request failed before an answer arrived.',
+  setsThrew: 'The saved message sets could not be read.',
+  metaUnknown:
+    'Keys and headers are not shown: the saved messages could not be read, or changed while the replay ran.',
   noResult: 'No replay result yet.',
   emptyResult: 'The replay answered with no messages.',
   noStages: 'This message has no processing stages.',
   noInputPayload: 'No input payload was captured for this stage.',
+  notRunNoInput: 'This stage did not run, so it received no input.',
   noKey: 'no key',
   emptyValue: '(empty)',
   noValue: 'no value',

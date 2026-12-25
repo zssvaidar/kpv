@@ -1,5 +1,5 @@
 // Which message and stage the replay inspector has selected, and the derived
-// stage list and render-cap arithmetic (#30, slice 1): pure, no React, no
+// stage list and render-cap arithmetic (#30): pure, no React, no
 // DOM. Every index is clamped to the result that holds it so an empty result
 // or a message with no stages never indexes past the end of an array.
 
@@ -10,7 +10,7 @@ import type {
   ReplayStepType,
 } from '@kpv/schema';
 
-import { RENDER_LINES, RENDER_LINES_HARD, RENDER_LINES_STEP } from './diff.ts';
+import { RENDER_LINES_HARD, RENDER_LINES_STEP } from './diff.ts';
 import {
   errorKindWords,
   notRunReasonWords,
@@ -124,12 +124,6 @@ export function stageList(message: ReplayMessageResult): StageEntry[] {
   });
 }
 
-/** The first stage that did not run ok, or null when every stage was ok. */
-export function terminalStage(message: ReplayMessageResult): number | null {
-  const at = message.stages.findIndex((stage) => stage.status !== 'ok');
-  return at < 0 ? null : at;
-}
-
 /** The render cap after one Expand: one step up, never above the hard cap. */
 export const expandedCap = (current: number): number =>
   Math.min(current + RENDER_LINES_STEP, RENDER_LINES_HARD);
@@ -137,6 +131,3 @@ export const expandedCap = (current: number): number =>
 /** Whether a cap has reached the hard cap, beyond which Expand does nothing. */
 export const atHardCap = (current: number): boolean =>
   current >= RENDER_LINES_HARD;
-
-/** The starting cap for a side's first render. */
-export const initialCap = (): number => RENDER_LINES;
