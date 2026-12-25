@@ -153,6 +153,10 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
   ],
   ['deleteConnection', (api) => api.deleteConnection({ name: 'local' })],
   [
+    'probeConnection',
+    (api) => api.probeConnection({ name: 'local', topic: 'orders' }),
+  ],
+  [
     'sampleConnection',
     (api) => api.sampleConnection({ name: 'local', topic: 'orders' }),
   ],
@@ -316,6 +320,7 @@ describe('createAgentClient', () => {
       'openPipeline',
       'previewGenerated',
       'probe',
+      'probeConnection',
       'readMessageSet',
       'readSource',
       'removeSnapshot',
@@ -967,6 +972,57 @@ describe('the connection methods', () => {
         name: 'x',
       }),
     ).toEqual({ kind: 'error', status: 404, error: notFound });
+  });
+
+  it('probes with POST /api/connections/probe, the topic only when one is given', async () => {
+    const result = {
+      reachable: true,
+      authenticated: true,
+      topic: 'present',
+      checkedWith: 'confluent-kafka 2.16.2 (librdkafka 2.16.0), Python',
+    };
+    const { api, sent } = client(() => json(200, result));
+    expect(await api.probeConnection({ name: 'local' })).toEqual({
+      kind: 'ok',
+      value: result,
+    });
+    await api.probeConnection({ name: 'local', topic: 'orders.created' });
+    expect(sent.map((request) => new URL(request.url ?? '').pathname)).toEqual([
+      '/api/connections/probe',
+      '/api/connections/probe',
+    ]);
+    expect(sent.map((request) => request.init?.method)).toEqual([
+      'POST',
+      'POST',
+    ]);
+    expect(JSON.parse(sent[0]?.init?.body as string)).toEqual({
+      name: 'local',
+    });
+    expect(JSON.parse(sent[1]?.init?.body as string)).toEqual({
+      name: 'local',
+      topic: 'orders.created',
+    });
+    // No credential field is ever in a probe request.
+    for (const request of sent) {
+      expect(request.init?.body as string).not.toContain('saslPassword');
+      expect(request.init?.body as string).not.toContain('tlsClientKey');
+    }
+  });
+
+  it('reads a probe that never ran as the typed connections error', async () => {
+    const prerequisites = {
+      error: 'prerequisites',
+      message: 'the connectivity check could not run',
+      sentences: ['Docker is not installed.'],
+    };
+    expect(
+      await client(() => json(503, prerequisites)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'error', status: 503, error: prerequisites });
+    expect(
+      await client(rejection).api.probeConnection({ name: 'local' }),
+    ).toEqual({ kind: 'rejected' });
   });
 
   const message = {

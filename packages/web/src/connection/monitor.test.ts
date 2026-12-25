@@ -85,6 +85,7 @@ function setup(probes: AgentResult<null>[]) {
     createConnection: () => Promise.reject(new Error('not used')),
     updateConnection: () => Promise.reject(new Error('not used')),
     deleteConnection: () => Promise.reject(new Error('not used')),
+    probeConnection: () => Promise.reject(new Error('not used')),
     sampleConnection: () => Promise.reject(new Error('not used')),
     listMessageSets: () => Promise.reject(new Error('not used')),
     readMessageSet: () => Promise.reject(new Error('not used')),
