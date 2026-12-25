@@ -1,4 +1,4 @@
-import type { Connection } from '@kpv/schema';
+import type { Connection, MessagesSet } from '@kpv/schema';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -156,6 +156,38 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
     'sampleConnection',
     (api) => api.sampleConnection({ name: 'local', topic: 'orders' }),
   ],
+  [
+    'listMessageSets',
+    (api) => api.listMessageSets({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'readMessageSet',
+    (api) =>
+      api.readMessageSet({
+        root: '/home/user/code',
+        directory: 'a',
+        name: 'orders',
+      }),
+  ],
+  [
+    'saveMessageSet',
+    (api) =>
+      api.saveMessageSet({
+        root: '/home/user/code',
+        name: 'orders',
+        messages: [],
+        expectedAbsent: true,
+      }),
+  ],
+  [
+    'deleteMessageSet',
+    (api) =>
+      api.deleteMessageSet({
+        root: '/home/user/code',
+        name: 'orders',
+        expectedSha256: 'a'.repeat(64),
+      }),
+  ],
   ['listWorkcopies', (api) => api.listWorkcopies()],
   [
     'reviewWorkcopy',
@@ -265,6 +297,7 @@ describe('createAgentClient', () => {
       'createConnection',
       'createPipeline',
       'deleteConnection',
+      'deleteMessageSet',
       'deployPipeline',
       'deployStatus',
       'detectImport',
@@ -274,6 +307,7 @@ describe('createAgentClient', () => {
       'listConnections',
       'listDirectories',
       'listImportable',
+      'listMessageSets',
       'listPipelines',
       'listRoots',
       'listSourceFiles',
@@ -282,6 +316,7 @@ describe('createAgentClient', () => {
       'openPipeline',
       'previewGenerated',
       'probe',
+      'readMessageSet',
       'readSource',
       'removeSnapshot',
       'resolveGenerated',
@@ -289,6 +324,7 @@ describe('createAgentClient', () => {
       'reviewWorkcopy',
       'revokeRoot',
       'sampleConnection',
+      'saveMessageSet',
       'savePipeline',
       'updateConnection',
       'writeSource',
@@ -1031,6 +1067,221 @@ describe('the connection methods', () => {
         topic: 'orders',
       }),
     ).toEqual({ kind: 'failed', status: 200 });
+  });
+});
+
+describe('the message set methods (#28)', () => {
+  const sha = 'a'.repeat(64);
+  const written = { sha256: 'b'.repeat(64) };
+  const list = {
+    present: true,
+    sha256: sha,
+    sets: [{ name: 'orders', count: 2 }],
+  };
+  const set: MessagesSet = {
+    name: 'orders',
+    messages: [
+      {
+        key: null,
+        value: '/wA=',
+        valueEncoding: 'base64',
+        valueType: 'text',
+        headers: [
+          { name: 'trace', value: 'b' },
+          { name: 'trace', value: 'a' },
+          { name: 'none', value: null },
+          { name: 'bin', value: 'AP8=', valueEncoding: 'base64' },
+        ],
+      },
+      { key: '', value: ' {"b": 1.0}\r\n', valueType: 'json', headers: [] },
+      {
+        key: 'AAE=',
+        keyEncoding: 'base64',
+        value: '',
+        valueType: 'text',
+        headers: [],
+      },
+    ],
+    sha256: sha,
+  };
+  const path = '/api/pipelines/messages/set';
+  const bodyOf = (request: Sent | undefined) =>
+    JSON.parse(request?.init?.body as string) as unknown;
+
+  it('lists with GET and the root and directory, the directory only when there is one', async () => {
+    const { api, sent } = client(() => json(200, list));
+    expect(
+      await api.listMessageSets({ root: '/home/user/code', directory: 'a' }),
+    ).toEqual({ kind: 'ok', value: list });
+    await api.listMessageSets({ root: '/home/user/single' });
+    const [first, second] = sent.map((request) => new URL(request.url));
+    expect(sent.map((request) => request.init?.method)).toEqual(['GET', 'GET']);
+    expect(first?.pathname).toBe('/api/pipelines/messages');
+    expect([...(first?.searchParams ?? [])]).toEqual([
+      ['root', '/home/user/code'],
+      ['directory', 'a'],
+    ]);
+    expect(second?.pathname).toBe('/api/pipelines/messages');
+    expect([...(second?.searchParams ?? [])]).toEqual([
+      ['root', '/home/user/single'],
+    ]);
+  });
+
+  it('reads a pipeline with no messages file as an answer, not an error', async () => {
+    const none = { present: false, sets: [] };
+    const { api } = client(() => json(200, none));
+    expect(await api.listMessageSets({ root: '/x' })).toEqual({
+      kind: 'ok',
+      value: none,
+    });
+  });
+
+  it('reads one set with GET and its name', async () => {
+    const { api, sent } = client(() => json(200, set));
+    await api.readMessageSet({
+      root: '/home/user/code',
+      directory: 'a',
+      name: 'orders',
+    });
+    await api.readMessageSet({ root: '/home/user/single', name: 'orders' });
+    const [first, second] = sent.map((request) => new URL(request.url));
+    expect(sent.map((request) => request.init?.method)).toEqual(['GET', 'GET']);
+    expect(first?.pathname).toBe(path);
+    expect([...(first?.searchParams ?? [])]).toEqual([
+      ['root', '/home/user/code'],
+      ['directory', 'a'],
+      ['name', 'orders'],
+    ]);
+    expect(second?.pathname).toBe(path);
+    expect([...(second?.searchParams ?? [])]).toEqual([
+      ['root', '/home/user/single'],
+      ['name', 'orders'],
+    ]);
+  });
+
+  it('answers a set unchanged: base64, a null and an empty key, repeated and null headers', async () => {
+    const { api } = client(() => json(200, set));
+    const answer = await api.readMessageSet({ root: '/x', name: 'orders' });
+    expect(answer).toStrictEqual({ kind: 'ok', value: set });
+  });
+
+  it('saves with PUT and exactly the request fields, with either guard', async () => {
+    const { api, sent } = client(() => json(200, written));
+    expect(
+      await api.saveMessageSet({
+        root: '/home/user/code',
+        directory: 'a',
+        name: 'orders',
+        messages: set.messages,
+        expectedSha256: sha,
+      }),
+    ).toEqual({ kind: 'ok', value: written });
+    await api.saveMessageSet({
+      root: '/home/user/single',
+      name: 'orders',
+      messages: [],
+      expectedAbsent: true,
+    });
+    for (const request of sent) {
+      expect(request.init?.method).toBe('PUT');
+      const url = new URL(request.url);
+      expect(url.pathname).toBe(path);
+      expect(url.search).toBe('');
+      expect(new Headers(request.init?.headers).get('Content-Type')).toBe(
+        'application/json',
+      );
+    }
+    expect(bodyOf(sent[0])).toStrictEqual({
+      root: '/home/user/code',
+      directory: 'a',
+      name: 'orders',
+      messages: set.messages,
+      expectedSha256: sha,
+    });
+    expect(bodyOf(sent[1])).toStrictEqual({
+      root: '/home/user/single',
+      name: 'orders',
+      messages: [],
+      expectedAbsent: true,
+    });
+  });
+
+  it('takes exactly one of the hash and expectedAbsent, by its type', () => {
+    const { api } = client(() => json(200, written));
+    const write = { root: '/x', name: 'orders', messages: [] };
+    // @ts-expect-error neither expectation
+    void api.saveMessageSet({ ...write });
+    const both = {
+      ...write,
+      expectedSha256: sha,
+      expectedAbsent: true as const,
+    };
+    // @ts-expect-error both expectations
+    void api.saveMessageSet(both);
+  });
+
+  it('deletes with DELETE and exactly the request fields', async () => {
+    const { api, sent } = client(() => json(200, written));
+    expect(
+      await api.deleteMessageSet({
+        root: '/home/user/code',
+        directory: 'a',
+        name: 'orders',
+        expectedSha256: sha,
+      }),
+    ).toEqual({ kind: 'ok', value: written });
+    await api.deleteMessageSet({
+      root: '/home/user/single',
+      name: 'orders',
+      expectedSha256: sha,
+    });
+    expect(sent.map((request) => request.init?.method)).toEqual([
+      'DELETE',
+      'DELETE',
+    ]);
+    expect(sent.map((request) => new URL(request.url).pathname)).toEqual([
+      path,
+      path,
+    ]);
+    expect(bodyOf(sent[0])).toStrictEqual({
+      root: '/home/user/code',
+      directory: 'a',
+      name: 'orders',
+      expectedSha256: sha,
+    });
+    expect(bodyOf(sent[1])).toStrictEqual({
+      root: '/home/user/single',
+      name: 'orders',
+      expectedSha256: sha,
+    });
+  });
+
+  it('reads a changed file as a typed error with the hash it has now', async () => {
+    const changed = {
+      error: 'changed',
+      message: 'the saved messages changed, so nothing was written',
+      sha256: 'c'.repeat(64),
+    };
+    const { api } = client(() => json(409, changed));
+    expect(
+      await api.saveMessageSet({
+        root: '/x',
+        name: 'orders',
+        messages: [],
+        expectedSha256: sha,
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: changed });
+  });
+
+  it('reads a typed 404 as notFound, and only the uniform 404 as a rejection', async () => {
+    const notFound = { error: 'notFound', message: 'there is no such set' };
+    const read = { root: '/x', name: 'orders' };
+    expect(
+      await client(() => json(404, notFound)).api.readMessageSet(read),
+    ).toEqual({ kind: 'error', status: 404, error: notFound });
+    expect(await client(rejection).api.readMessageSet(read)).toEqual({
+      kind: 'rejected',
+    });
   });
 });
 
