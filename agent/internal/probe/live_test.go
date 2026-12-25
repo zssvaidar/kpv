@@ -11,17 +11,24 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/process"
+	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 )
 
 func requireProbeDocker(t *testing.T) {
@@ -262,5 +269,218 @@ func streamContains(r io.Reader, needle []byte) (bool, error) {
 		if err != nil {
 			return false, err
 		}
+	}
+}
+
+// kafkaImage is the broker the advertised-address cases start. A test never
+// pulls it: with the image missing they skip.
+const kafkaImage = "apache/kafka:4.0.0@sha256:3f7b939115cd4872e9cee9369d80bd69712fde55f9902f46d793f64848dedc75"
+
+func requireKafkaImage(t *testing.T) {
+	t.Helper()
+	if err := exec.Command("docker", "image", "inspect", kafkaImage).Run(); err != nil {
+		t.Skipf("the Kafka image %s is not on this machine, and these tests never pull it", kafkaImage)
+	}
+}
+
+// startKafka starts one single-node KRaft broker on Docker's default bridge
+// that advertises advertised:9092, or its own bridge IP when advertised is
+// "". It answers the broker's bridge IP; the container is removed in
+// t.Cleanup.
+func startKafka(advertised string) (name, ip string, err error) {
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		return "", "", err
+	}
+	name = "kpv-probe-test-" + hex.EncodeToString(raw)
+	host := advertised
+	if host == "" {
+		host = "$(hostname -i)"
+	}
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull", "never", "--name", name, "--entrypoint", "sh",
+		"-e", "KAFKA_NODE_ID=1",
+		"-e", "KAFKA_PROCESS_ROLES=broker,controller",
+		"-e", "KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093",
+		"-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+		"-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+		"-e", "KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093",
+		"-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
+		kafkaImage,
+		"-c", "export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://"+host+":9092; exec /__cacert_entrypoint.sh /etc/kafka/docker/run",
+	).CombinedOutput()
+	if err != nil {
+		return name, "", fmt.Errorf("docker run: %v: %s", err, out)
+	}
+	out, err = exec.Command("docker", "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name).CombinedOutput()
+	ip = strings.TrimSpace(string(out))
+	if err != nil || net.ParseIP(ip) == nil {
+		return name, "", fmt.Errorf("docker inspect: %v: %s", err, out)
+	}
+	return name, ip, nil
+}
+
+// waitForPort dials address until it connects or the deadline passes.
+func waitForPort(address string, deadline time.Duration) error {
+	until := time.Now().Add(deadline)
+	for {
+		connection, err := net.DialTimeout("tcp", address, time.Second)
+		if err == nil {
+			return connection.Close()
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("%s did not open within %v: %v", address, deadline, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func plaintextConnection(server string) connections.Connection {
+	return connections.Connection{Name: "orders-kafka", BootstrapServers: []string{server}, SecurityProtocol: "PLAINTEXT"}
+}
+
+// liveScratch is a private scratch directory with the probe image built, so
+// parallel checks never build it twice.
+func liveScratch(t *testing.T) *projectfs.PrivateScratch {
+	t.Helper()
+	scratch, _ := testScratchTree(t)
+	if _, err := New(nil, scratch, Options{Check: availableCheck}).ensureImage(context.Background()); err != nil {
+		t.Fatalf("the probe image could not be built: %v", err)
+	}
+	return scratch
+}
+
+// liveCheck runs one real check and logs its result and how long it took.
+func liveCheck(t *testing.T, scratch *projectfs.PrivateScratch, connection connections.Connection, topic string) Result {
+	t.Helper()
+	runner := New(nil, scratch, Options{Check: availableCheck})
+	runner.store = fakeStore{"orders-kafka": connection}
+	started := time.Now()
+	result, err := runner.Probe(context.Background(), "orders-kafka", topic)
+	took := time.Since(started)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	document, _ := json.Marshal(result)
+	t.Logf("result %s in %v", document, took.Round(10*time.Millisecond))
+	return result
+}
+
+func wantFailure(t *testing.T, result Result, kind FailureKind) {
+	t.Helper()
+	if result.Failure == nil || result.Failure.Kind != kind {
+		t.Fatalf("result = %+v, want %s", result, kind)
+	}
+}
+
+// TestLiveTheCheckNamesTheAdvertisedAddress starts three brokers at once:
+// one that advertises localhost, which the probe container reaches as
+// itself; one that advertises an address that drops packets, so the
+// metadata request itself fails; and one that advertises its own bridge IP.
+func TestLiveTheCheckNamesTheAdvertisedAddress(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	requireKafkaImage(t)
+
+	advertised := map[string]string{"localhost": "localhost", "dropped": "10.255.255.1", "own": ""}
+	ips := map[string]string{}
+	var mutex sync.Mutex
+	var started sync.WaitGroup
+	var failures []error
+	for role, host := range advertised {
+		started.Add(1)
+		go func() {
+			defer started.Done()
+			name, ip, err := startKafka(host)
+			if err == nil {
+				err = waitForPort(ip+":9092", 90*time.Second)
+			}
+			mutex.Lock()
+			defer mutex.Unlock()
+			if name != "" {
+				t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+			}
+			if err != nil {
+				failures = append(failures, err)
+			}
+			ips[role] = ip
+		}()
+	}
+	started.Wait()
+	if len(failures) != 0 {
+		t.Fatalf("the brokers did not start: %v", failures)
+	}
+
+	scratch := liveScratch(t)
+	t.Run("metadata answered", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["localhost"]+":9092"), "")
+		wantFailure(t, result, FailureAdvertisedListener)
+		if !reflect.DeepEqual(result.Advertised, []string{"localhost:9092"}) || result.ReachableFromHost != nil {
+			t.Fatalf("result = %+v, want advertised [localhost:9092]", result)
+		}
+	})
+	t.Run("metadata failed", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["dropped"]+":9092"), "")
+		wantFailure(t, result, FailureAdvertisedListener)
+		if !reflect.DeepEqual(result.Advertised, []string{"10.255.255.1:9092"}) || result.ReachableFromHost != nil {
+			t.Fatalf("result = %+v, want advertised [10.255.255.1:9092]", result)
+		}
+	})
+	t.Run("healthy", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["own"]+":9092"), "")
+		if result.Failure != nil || !result.Reachable || !result.Authenticated || result.Advertised != nil {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+		result = liveCheck(t, scratch, plaintextConnection(ips["own"]+":9092"), "kpv-probe-test-missing")
+		wantFailure(t, result, FailureTopicMissing)
+		if result.Topic != TopicMissing || result.Advertised != nil {
+			t.Fatalf("result = %+v, want topicMissing", result)
+		}
+	})
+}
+
+// TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap: a listener on the
+// host's 127.0.0.1 is the container's own loopback inside it, so the check
+// times out there and the host reaches it; an address neither reaches says
+// false.
+func TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = connection.Close()
+		}
+	}()
+
+	scratch := liveScratch(t)
+	for _, test := range []struct {
+		name   string
+		server string
+		kind   FailureKind
+		host   bool
+	}{
+		{"host only", listener.Addr().String(), FailureTimeout, true},
+		{"neither, a closed port", "127.0.0.1:1", FailureTimeout, false},
+		{"neither, a name that does not resolve", "unresolvable.invalid:9092", FailureDNS, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			result := liveCheck(t, scratch, plaintextConnection(test.server), "")
+			wantFailure(t, result, test.kind)
+			if result.ReachableFromHost == nil || *result.ReachableFromHost != test.host || result.Reachable {
+				t.Fatalf("result = %+v, want reachableFromHost %v", result, test.host)
+			}
+		})
 	}
 }

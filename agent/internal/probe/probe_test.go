@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -164,6 +163,8 @@ func newRunner(t *testing.T, docker *fakeDocker, store connectionStore, random i
 	}
 	runner := New(nil, testScratch(t), Options{
 		Logger: logger, Docker: docker, Check: availableCheck, Random: random,
+		// No unit test dials from the host unless it says so.
+		HostReach: func(context.Context, []string) bool { return false },
 	})
 	runner.store = store
 	return runner
@@ -683,44 +684,13 @@ func TestTheScriptClassifierMatchesRecordedLibrdkafkaFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	codes := map[string]int{
-		"SASL_AUTHENTICATION_FAILED":   -150,
-		"CLUSTER_AUTHORIZATION_FAILED": -152,
-		"TOPIC_AUTHORIZATION_FAILED":   -153,
-		"GROUP_AUTHORIZATION_FAILED":   -154,
-		"_AUTHENTICATION":              -169,
-		"_SSL":                         -181,
-		"_RESOLVE":                     -193,
-		"_TRANSPORT":                   -195,
-		"_ALL_BROKERS_DOWN":            -187,
-		"_TIMED_OUT":                   -185,
-		"_TIMED_OUT_QUEUE":             -184,
-		"_INVALID_ARG":                 -186,
-		"INVALID_CONFIG":               -198,
-	}
+	codes := standInCodes()
 	for _, recorded := range fixture.Outcomes {
 		if recorded.LibrdkafkaName != "" && recorded.LibrdkafkaCode != nil {
 			codes[recorded.LibrdkafkaName] = *recorded.LibrdkafkaCode
 		}
 	}
-
-	fakeRoot := t.TempDir()
-	packageDirectory := filepath.Join(fakeRoot, "confluent_kafka")
-	if err := os.MkdirAll(packageDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var module strings.Builder
-	module.WriteString("class KafkaError:\n")
-	for name, code := range codes {
-		module.WriteString("    " + name + " = " + strconv.Itoa(code) + "\n")
-	}
-	module.WriteString("class KafkaException(Exception):\n    pass\n")
-	if err := os.WriteFile(filepath.Join(packageDirectory, "__init__.py"), []byte(module.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(packageDirectory, "admin.py"), []byte("class AdminClient:\n    def __init__(self, config):\n        self.config = config\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	fakeRoot := standInKafka(t, codes)
 
 	type classified struct {
 		Name     string `json:"name"`
