@@ -25,7 +25,7 @@ type Input struct {
 	// What connectionenv.Mapping.Check answered.
 	ConnectionProblems []*connectionenv.Error
 	// Reads one custom-code file by its path in the pipeline. Nil: custom code is not checked
-	// and no finding says so, so internal/deploy must always set it (the next group enforces that).
+	// and no finding says so, so internal/deploy must always set it (deploy.New and run ensure it).
 	ReadSource func(path string) ([]byte, error)
 	// The parser for each pipeline language.
 	Parsers map[pipeline.Language]*parser.Parser

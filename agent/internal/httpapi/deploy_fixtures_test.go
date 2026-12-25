@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"regexp"
 	"testing"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
@@ -134,13 +135,32 @@ func deployStepOrderMatches(steps []DeployStep) ([]DeployStepName, bool) {
 // (deploy, stop or recreate) in order, output only on the up, down and
 // cleanup steps, findings paired with their levels and kinds
 // (syntaxUnchecked only as a warning, the other kinds only as errors, a
-// block id on every non-schema finding and never an empty one), the
+// block id never empty and on every finding but a schema finding and the
+// connection finding about a reserved environment variable name), the
 // validation step failed exactly when an error finding is present (and a
 // stop has no findings and no validation step), a problem exactly when a
 // step failed with validationFailed only on that validation failure and
 // downFailed exactly when the down step failed, each problem field with
 // exactly its kind, an error's reason exactly with rootUnavailable and
 // its sentences exactly with prerequisites.
+// reservedNameSentence is the one connection sentence about the
+// pipeline rather than a block: a KPV_ name its runtime configuration
+// lists, which is reserved for its connections.
+var reservedNameSentence = regexp.MustCompile(`^the pipeline lists KPV_[A-Z0-9_]+, which is reserved for its connections, as an environment variable$`)
+
+// findingMayOmitBlock reports whether a finding may come without a block
+// id: a schema finding about the pipeline, and the reserved-name
+// connection finding. Every other finding names its block.
+func findingMayOmitBlock(finding DeployFinding) bool {
+	switch finding.Kind {
+	case DeployFindingKindSchema:
+		return true
+	case DeployFindingKindConnection:
+		return reservedNameSentence.MatchString(finding.Message)
+	}
+	return false
+}
+
 func deployPairingsHold(value any) bool {
 	switch typed := value.(type) {
 	case *DeployReport:
@@ -173,7 +193,7 @@ func deployPairingsHold(value any) bool {
 			if finding.BlockID != nil && *finding.BlockID == "" {
 				return false
 			}
-			if finding.Kind != DeployFindingKindSchema && finding.BlockID == nil {
+			if finding.BlockID == nil && !findingMayOmitBlock(finding) {
 				return false
 			}
 			if finding.Level == DeployFindingLevelError {

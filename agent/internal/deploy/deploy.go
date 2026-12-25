@@ -17,18 +17,23 @@
 // through the catalog, resolves its directory through the guard, selects
 // the runtime generator its language wires plus the always-on generators
 // (compose and the image generator) the factory cmd/agent
-// supplies for its location, and imports no generator package —
-// cmd/agent hands it generator values, the compose package's ProjectName
-// as a func, and the connectionenv mapping. httpapi holds a *Store in
-// Options.Deploy and imports only this package of the pieces here.
+// supplies for its location, and imports no generator or parser
+// package — cmd/agent hands it generator values, a parser per language,
+// the compose package's ProjectName as a func, and the connectionenv
+// mapping. httpapi holds a *Store in Options.Deploy and imports only
+// this package of the pieces here.
 //
 // The steps, in order, each named in the report: prerequisites
 // (prereq.Check; Docker and Compose v2 must be available), validation
-// (predeploy.Check over the opened pipeline document; an error finding
-// stops before the environment is written or anything is generated and
-// is reported as problem validationFailed with the findings),
-// environment (connectionenv.Apply, whose refusal stops before anything
-// is generated or built), generate (codegen.Run; a conflict or a
+// (predeploy.Check over the opened pipeline document, the connection
+// refusals connectionenv.Mapping.Check answers without reading the .env,
+// and each custom-code file read through the catalog and parsed, never
+// run; an error finding stops before the environment is written or
+// anything is generated and is reported as problem validationFailed with
+// the findings, while a warning rides along), environment
+// (connectionenv.Apply, whose refusal stops before anything is generated
+// or built; a run canceled by then fails here before the write),
+// generate (codegen.Run; a conflict or a
 // generator failure stops before anything is built or started), down (a
 // recreate only: compose down of the running container, whose failure
 // stops before the up), up (the one compose call, which builds through
@@ -47,6 +52,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/codegen"
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/predeploy"
 	"github.com/zssvaidar/kpv/agent/internal/prereq"
@@ -59,6 +65,15 @@ import (
 type LanguageGenerator struct {
 	Language  pipeline.Language
 	Generator codegen.Generator
+}
+
+// LanguageParser is one wired parser for one pipeline language, paired
+// explicitly as internal/conflicts pairs them, so this package imports no
+// parser package. Validation parses each custom-code file with the parser
+// of its pipeline's language.
+type LanguageParser struct {
+	Language pipeline.Language
+	Parser   *parser.Parser
 }
 
 // GeneratorFactory makes the language-agnostic generators for one
@@ -140,9 +155,11 @@ const (
 	// generator paths (in Paths), a manifest or generated/ problem, a
 	// guard refusal or a write that failed part-way. Nothing was built.
 	ProblemGenerateFailed ProblemKind = "generateFailed"
-	// ProblemEnvironmentRefused is connectionenv.Apply refusing: it
-	// names the variable, block and connection it is about (each when
-	// the refusal has one) and never a value. Nothing was generated.
+	// ProblemEnvironmentRefused is connectionenv.Apply refusing on what
+	// needs the .env or changed since validation: it names the variable,
+	// block and connection it is about (each when the refusal has one)
+	// and never a value. A run canceled after validation and before the
+	// write is this kind too, with no field. Nothing was generated.
 	ProblemEnvironmentRefused ProblemKind = "environmentRefused"
 	// ProblemUpFailed is the compose up run failing, ProcessKind saying
 	// how in process's own kind words (exited, canceled, timedOut,
@@ -220,6 +237,7 @@ type Store struct {
 	catalog     *catalog.Catalog
 	guard       *projectfs.Guard
 	generators  map[pipeline.Language]codegen.Generator
+	parsers     map[pipeline.Language]*parser.Parser
 	alwaysOn    GeneratorFactory
 	projectName ProjectNamer
 	environment *connectionenv.Mapping
@@ -260,11 +278,15 @@ func (s *Store) SetPublisher(publisher Publisher) {
 
 // New returns the store over the catalog pipelines are opened through,
 // the guard directories are resolved through, the language-generator
-// pairs and always-on factory selection runs, the project namer, and
-// the connection environment mapping. Nil or duplicated wiring is a
-// startup failure (kind invalid), as generated.New refuses its wiring.
-// A nil logger discards everything.
-func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []LanguageGenerator, alwaysOn GeneratorFactory, projectName ProjectNamer, environment *connectionenv.Mapping, logger *slog.Logger) (*Store, error) {
+// pairs and always-on factory selection runs, the language-parser pairs
+// validation parses custom code with, the project namer, and the
+// connection environment mapping. Nil or duplicated wiring is a startup
+// failure (kind invalid), as generated.New refuses its wiring, and so is
+// a wired generator language with no parser: validation could otherwise
+// skip a pipeline's custom code without saying so. A parser for a
+// language with no generator is allowed. A nil logger discards
+// everything.
+func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []LanguageGenerator, parsers []LanguageParser, alwaysOn GeneratorFactory, projectName ProjectNamer, environment *connectionenv.Mapping, logger *slog.Logger) (*Store, error) {
 	if pipelines == nil || guard == nil || len(languages) == 0 || alwaysOn == nil || projectName == nil || environment == nil {
 		return nil, &Error{Kind: KindInvalid}
 	}
@@ -278,12 +300,27 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 		}
 		generators[pair.Language] = pair.Generator
 	}
+	parsersByLanguage := make(map[pipeline.Language]*parser.Parser, len(parsers))
+	for _, pair := range parsers {
+		if pair.Language == "" || pair.Parser == nil {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		if _, duplicate := parsersByLanguage[pair.Language]; duplicate {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		parsersByLanguage[pair.Language] = pair.Parser
+	}
+	for language := range generators {
+		if _, ok := parsersByLanguage[language]; !ok {
+			return nil, &Error{Kind: KindInvalid}
+		}
+	}
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Store{
-		catalog: pipelines, guard: guard, generators: generators, alwaysOn: alwaysOn,
+		catalog: pipelines, guard: guard, generators: generators, parsers: parsersByLanguage, alwaysOn: alwaysOn,
 		projectName: projectName, environment: environment, logger: logger,
 		states: map[catalog.Location]*runState{}, records: map[catalog.Location]*locationRecord{},
 		published: map[string]RuntimeStatus{}, interval: statusInterval,
@@ -422,10 +459,11 @@ func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 // location failure (not authorized, unavailable root, no pipeline,
 // unreadable) and a language with no wired generator are *Errors: the
 // deploy never ran and nothing was written — .env included, because the
-// prerequisites and the location are settled before the environment
-// step. Everything from the environment step on is the report: an env
-// refusal, a generation conflict or failure, and a failed up (with its
-// cleanup attempted) are its steps and problem, never an error.
+// prerequisites and the location are settled before the validation
+// step. Everything from the validation step on is the report: an error
+// finding, an env refusal, a run canceled before the environment write,
+// a generation conflict or failure, and a failed up (with its cleanup
+// attempted) are its steps and problem, never an error.
 func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report, error) {
 	return s.run(ctx, location, OperationDeploy, deploySteps)
 }
@@ -571,9 +609,22 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 	// an error finding stops the run here, writing nothing (no .env,
 	// no generated files) and starting no compose run beyond the
 	// prerequisite probes. Warnings ride along in the report and the
-	// run proceeds.
+	// run proceeds. The connections are checked without the .env, and
+	// custom code is read through the catalog and parsed, never run.
 	sess.emitStep(StepValidation, statusRunning)
-	findings := predeploy.Check(runCtx, predeploy.Input{JSON: found.document.JSON})
+	documentLocation := found.document.Location
+	findings := predeploy.Check(runCtx, predeploy.Input{
+		JSON:               found.document.JSON,
+		ConnectionProblems: s.environment.Check(found.plan),
+		ReadSource: func(path string) ([]byte, error) {
+			file, err := s.catalog.ReadSource(documentLocation, path)
+			if err != nil {
+				return nil, err
+			}
+			return file.Text, nil
+		},
+		Parsers: s.parsers,
+	})
 	if findings == nil {
 		findings = make([]Finding, 0)
 	}
@@ -591,8 +642,18 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 
 	// The environment, before generation: a refused mapping writes no
 	// generated files, and both steps precede any docker invocation
-	// beyond the prerequisites probes.
+	// beyond the prerequisites probes. A run canceled by now (during
+	// validation, whose unchecked files are only warnings) stops here
+	// without the write, reported as a cancel inside Apply is.
 	sess.emitStep(StepEnvironment, statusRunning)
+	if runCtx.Err() != nil {
+		report.set(StepEnvironment, StatusFailed)
+		report.Problem = &Problem{Kind: ProblemEnvironmentRefused}
+		s.logger.Debug("a "+string(operation)+" was canceled before the environment", "kind", string(ProblemEnvironmentRefused))
+		sess.emitStep(StepEnvironment, string(StatusFailed))
+		skipAfter(StepEnvironment)
+		return sess.finish(report), nil
+	}
 	if _, err := s.environment.Apply(runCtx, found.document.Dir, found.plan); err != nil {
 		report.set(StepEnvironment, StatusFailed)
 		report.Problem = environmentProblem(err)

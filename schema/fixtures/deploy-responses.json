@@ -362,14 +362,14 @@
               "level": "warning",
               "kind": "syntaxUnchecked",
               "blockId": "enrich",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             }
           ]
         }
       },
       {
         "name": "a pipeline-level finding without a block id",
-        "why": "a finding about the pipeline itself carries no blockId rather than naming an arbitrary block",
+        "why": "a schema finding about the pipeline itself carries no blockId rather than naming an arbitrary block",
         "body": {
           "steps": [
             {
@@ -410,8 +410,50 @@
         }
       },
       {
+        "name": "a reserved name in the pipeline without a block id",
+        "why": "a KPV_ name the pipeline lists is about its runtime configuration, not a block, so the connection finding carries no blockId",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [
+            {
+              "level": "error",
+              "kind": "connection",
+              "message": "the pipeline lists KPV_SOURCE_BOOTSTRAP_SERVERS, which is reserved for its connections, as an environment variable"
+            }
+          ],
+          "problem": {
+            "kind": "validationFailed"
+          }
+        }
+      },
+      {
         "name": "a blocked report carrying every finding kind",
-        "why": "slice 1 emits schema and requiredConfig only; connection, syntax, syntaxUnchecked and source are the kinds slice 2 emits, here held to the schema and level pairings already",
+        "why": "every kind the validation emits, each with a real sentence and the block it belongs to, held to the schema and level pairings: syntaxUnchecked is the one warning",
         "body": {
           "steps": [
             {
@@ -455,25 +497,25 @@
               "level": "error",
               "kind": "connection",
               "blockId": "source",
-              "message": "this block names a connection that does not resolve"
+              "message": "this block names a connection the agent does not have"
             },
             {
               "level": "error",
               "kind": "syntax",
               "blockId": "enrich",
-              "message": "this custom-code step's code does not parse"
+              "message": "this step's custom code does not parse"
             },
             {
               "level": "warning",
               "kind": "syntaxUnchecked",
               "blockId": "enrich",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             },
             {
               "level": "error",
               "kind": "source",
               "blockId": "enrich",
-              "message": "this custom-code step's code file could not be read"
+              "message": "the custom code file this step names does not exist"
             }
           ],
           "problem": {
@@ -994,7 +1036,7 @@
       },
       {
         "name": "a finding with an empty block id",
-        "why": "a blockId is absent on a pipeline-level finding or the non-empty id of a block",
+        "why": "a blockId is absent on a pipeline-level finding or is the non-empty id of a block",
         "body": {
           "steps": [
             {
@@ -1027,7 +1069,7 @@
               "level": "warning",
               "kind": "syntaxUnchecked",
               "blockId": "",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             }
           ]
         }
@@ -2151,7 +2193,7 @@
               "level": "warning",
               "kind": "syntaxUnchecked",
               "blockId": "enrich",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             }
           ],
           "problem": {
@@ -2230,7 +2272,7 @@
               "level": "error",
               "kind": "syntaxUnchecked",
               "blockId": "enrich",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             }
           ]
         }
@@ -2275,8 +2317,92 @@
         }
       },
       {
+        "name": "a connection finding with another sentence and no block id",
+        "why": "only the reserved-name connection finding is pipeline-level; an unresolved connection belongs to the block that names it",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [
+            {
+              "level": "error",
+              "kind": "connection",
+              "message": "this block names a connection the agent does not have"
+            }
+          ],
+          "problem": {
+            "kind": "validationFailed"
+          }
+        }
+      },
+      {
+        "name": "a source finding with no block id",
+        "why": "a custom-code file belongs to the step that names it",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [
+            {
+              "level": "error",
+              "kind": "source",
+              "message": "the custom code file this step names does not exist"
+            }
+          ],
+          "problem": {
+            "kind": "validationFailed"
+          }
+        }
+      },
+      {
         "name": "a non-schema finding with no block id",
-        "why": "only a schema finding can be pipeline-level; a requiredConfig finding belongs to the step it names",
+        "why": "only a schema finding and the reserved-name connection finding can be pipeline-level; a requiredConfig finding belongs to the step it names",
         "body": {
           "steps": [
             {
@@ -2418,7 +2544,7 @@
               "level": "warning",
               "kind": "syntaxUnchecked",
               "blockId": "enrich",
-              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+              "message": "this step's custom code was not checked, because its syntax check could not run"
             }
           ]
         }

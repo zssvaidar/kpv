@@ -23,8 +23,10 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/pythonparser"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
 	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
@@ -56,6 +58,7 @@ type deployTree struct {
 	deploy     *deploy.Store
 	callsFile  string
 	modeFile   string
+	bin        string
 }
 
 func fixtureRuntimeGenerator() codegen.Generator {
@@ -108,6 +111,8 @@ func newDeployTree(t *testing.T) *deployTree {
 	mapping := connectionenv.New(store, secrets.New(guard, discardLogger()))
 	deployer, err := deploy.New(pipelines, guard, []deploy.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: fixtureRuntimeGenerator()},
+	}, []deploy.LanguageParser{
+		{Language: pipeline.LanguagePython, Parser: pythonparser.New(parser.Options{})},
 	}, func(location catalog.Location) []codegen.Generator {
 		return []codegen.Generator{fixtureImageGenerator(), composepkg.NewFor(location.Root, location.Directory)}
 	}, composepkg.ProjectName, mapping, discardLogger())
@@ -117,6 +122,7 @@ func newDeployTree(t *testing.T) *deployTree {
 	tree.deploy = deployer
 	tree.server = startServer(t, Options{Browser: browser, Roots: roots, Pipelines: pipelines, Deploy: deployer})
 	tree.putFakeDocker(t, base)
+	tree.bin = filepath.Join(base, "bin")
 	return tree
 }
 
@@ -328,16 +334,25 @@ func TestDeployRouteEndToEnd(t *testing.T) {
 func TestDeployEnvRefusalAndConflictsThroughTheRoute(t *testing.T) {
 	tree := newDeployTree(t)
 	tree.plantOrders(t)
-	// A second pipeline naming a connection the store does not have.
-	tree.writePipeline(t, "refused", strings.Replace(deployPipelineYAML, "src-conn", "no-such-connection", 1))
+	// A second pipeline whose .env holds a line of the user's own on a
+	// name the kpv block owns: that needs the .env, so validation passes
+	// and the environment step refuses.
+	refusedDir := tree.writePipeline(t, "refused", deployPipelineYAML)
+	if err := os.WriteFile(filepath.Join(refusedDir, ".env"), []byte("KPV_SOURCE_BOOTSTRAP_SERVERS=mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	refused := deployReportAnswer(t, tree.post(t, tree.deployBody("refused"), "application/json"))
+	if got := deployStepOf(t, refused, DeployStepNameValidation); got.Status != DeployStepStatusOk || len(refused.Findings) != 0 {
+		t.Errorf("validation is %s with %+v, want ok with no finding", got.Status, refused.Findings)
+	}
 	if got := deployStepOf(t, refused, DeployStepNameEnvironment); got.Status != DeployStepStatusFailed {
 		t.Errorf("environment is %s, want failed", got.Status)
 	}
 	if refused.Problem == nil || refused.Problem.Kind != DeployProblemKindEnvironmentRefused ||
+		refused.Problem.Variable == nil || *refused.Problem.Variable != "KPV_SOURCE_BOOTSTRAP_SERVERS" ||
 		refused.Problem.BlockID == nil || *refused.Problem.BlockID != "source" ||
-		refused.Problem.Connection == nil || *refused.Problem.Connection != "no-such-connection" {
+		refused.Problem.Connection == nil || *refused.Problem.Connection != "src-conn" {
 		t.Errorf("problem is %+v", refused.Problem)
 	}
 
@@ -599,5 +614,258 @@ func TestEveryDeployErrorTheRouteSendsIsValidAndFixed(t *testing.T) {
 	writeDeployError(recorded, os.ErrPermission)
 	if recorded.Code != http.StatusInternalServerError || strings.Contains(recorded.Body.String(), "permission") {
 		t.Errorf("a foreign error answered %d %s", recorded.Code, recorded.Body.String())
+	}
+}
+
+// writeSource writes one custom-code file into a pipeline directory.
+func writeSource(t *testing.T, pipe, path, text string) {
+	t.Helper()
+	full := filepath.Join(pipe, filepath.FromSlash(path))
+	mustMkdir(t, filepath.Dir(full))
+	if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// customCodeStep is a processingSteps list of one custom-code step,
+// enrich, naming path.
+func customCodeStep(path string) string {
+	return "processingSteps:\n  - id: enrich\n    type: customCode\n    configuration:\n      entrypoint: run\n" +
+		"    customCode:\n      path: " + path + "\n"
+}
+
+func (tree *deployTree) calls(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(tree.callsFile)
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
+}
+
+// lineFeedPassword is a SASL password with a line feed in it: the store
+// keeps it, and it cannot be written as one .env variable.
+const lineFeedPassword = "canary-before\ncanary-after"
+
+// Each pipeline below is refused by one finding of validation, through
+// the route: nothing is written, compose never runs, and the slot is
+// free for the next post.
+func TestDeployValidationFindingsThroughTheRoute(t *testing.T) {
+	strPtr := func(s string) *string { return &s }
+	cases := []struct {
+		name    string
+		plant   func(t *testing.T, tree *deployTree)
+		kind    DeployFindingKind
+		block   *string
+		message string
+		secrets []string
+	}{
+		{
+			name: "an unknown source connection",
+			plant: func(t *testing.T, tree *deployTree) {
+				tree.writePipeline(t, "orders", strings.Replace(deployPipelineYAML, "src-conn", "no-such-connection", 1))
+			},
+			kind: DeployFindingKindConnection, block: strPtr("source"),
+			message: "this block names a connection the agent does not have",
+		},
+		{
+			name: "a password with a line feed",
+			plant: func(t *testing.T, tree *deployTree) {
+				secret, problems := connections.Credential("saslPassword", lineFeedPassword)
+				if len(problems) != 0 {
+					t.Fatalf("the password was refused: %v", problems)
+				}
+				draft := connections.Draft{
+					Document: map[string]any{
+						"name": "sasl-conn", "bootstrapServers": []any{"src-broker:9092"},
+						"securityProtocol": "SASL_PLAINTEXT", "saslMechanism": "PLAIN", "saslUsername": "orders-writer",
+					},
+					Credentials: map[string]secrets.Secret{"saslPassword": secret},
+				}
+				if _, err := tree.store.Create(draft); err != nil {
+					t.Fatal(err)
+				}
+				tree.writePipeline(t, "orders", strings.Replace(deployPipelineYAML, "src-conn", "sasl-conn", 1))
+			},
+			kind: DeployFindingKindConnection, block: strPtr("source"),
+			message: "the connection this block names holds a value that cannot be used for KPV_SOURCE_SASL_PASSWORD",
+			secrets: []string{"canary-before", "canary-after"},
+		},
+		{
+			name: "a reserved name in the pipeline",
+			plant: func(t *testing.T, tree *deployTree) {
+				tree.writePipeline(t, "orders", deployPipelineYAML+"  environmentVariableNames:\n    - KPV_SOURCE_BOOTSTRAP_SERVERS\n")
+			},
+			kind:    DeployFindingKindConnection,
+			message: "the pipeline lists KPV_SOURCE_BOOTSTRAP_SERVERS, which is reserved for its connections, as an environment variable",
+		},
+		{
+			name: "a Python syntax error",
+			plant: func(t *testing.T, tree *deployTree) {
+				pipe := tree.writePipeline(t, "orders", deployPipelineYAML+customCodeStep("src/enrich.py"))
+				writeSource(t, pipe, "src/enrich.py", "def run(message:\n    return message\n")
+			},
+			kind: DeployFindingKindSyntax, block: strPtr("enrich"),
+			message: "this step's custom code does not parse",
+		},
+		{
+			name: "a custom-code file that does not exist",
+			plant: func(t *testing.T, tree *deployTree) {
+				tree.writePipeline(t, "orders", deployPipelineYAML+customCodeStep("src/missing.py"))
+			},
+			kind: DeployFindingKindSource, block: strPtr("enrich"),
+			message: "the custom code file this step names does not exist",
+		},
+		{
+			name: "a filter expression that does not parse",
+			plant: func(t *testing.T, tree *deployTree) {
+				tree.writePipeline(t, "orders", deployPipelineYAML+"processingSteps:\n  - id: keep\n    type: filter\n    configuration:\n      expression: \"amount >\"\n")
+			},
+			kind: DeployFindingKindRequiredConfig, block: strPtr("keep"),
+			message: "an expression in this step does not parse",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			tree := newDeployTree(t)
+			tree.createConnection(t, "src-conn", "src-broker:9092")
+			tree.createConnection(t, "dst-conn", "dst-broker:9092")
+			c.plant(t, tree)
+			before := sourcetest.Snapshot(t, tree.root)
+
+			answer := tree.post(t, tree.deployBody("orders"), "application/json")
+			report := deployReportAnswer(t, answer)
+			for i, want := range []DeployStepStatus{
+				DeployStepStatusOk, DeployStepStatusFailed, DeployStepStatusSkipped,
+				DeployStepStatusSkipped, DeployStepStatusSkipped, DeployStepStatusSkipped,
+			} {
+				if report.Steps[i].Status != want {
+					t.Errorf("step %s is %s, want %s", report.Steps[i].Step, report.Steps[i].Status, want)
+				}
+			}
+			if report.Problem == nil || report.Problem.Kind != DeployProblemKindValidationFailed {
+				t.Errorf("problem is %+v, want validationFailed", report.Problem)
+			}
+			if len(report.Findings) != 1 {
+				t.Fatalf("findings are %+v, want exactly one", report.Findings)
+			}
+			finding := report.Findings[0]
+			if finding.Level != DeployFindingLevelError || finding.Kind != c.kind || finding.Message != c.message ||
+				(finding.BlockID == nil) != (c.block == nil) || (c.block != nil && *finding.BlockID != *c.block) {
+				t.Errorf("finding is %+v (block %v), want %s on %v: %q", finding, finding.BlockID, c.kind, c.block, c.message)
+			}
+			if c.block == nil && strings.Contains(answer.Body, `"blockId"`) {
+				t.Errorf("the answer carries a blockId for a pipeline-level finding:\n%s", answer.Body)
+			}
+			for _, secret := range c.secrets {
+				if strings.Contains(answer.Body, secret) {
+					t.Errorf("the answer carries %q of the password:\n%s", secret, answer.Body)
+				}
+			}
+			sameTreeText(t, c.name, before, sourcetest.Snapshot(t, tree.root))
+			for _, path := range []string{".env", "generated"} {
+				if _, err := os.Lstat(filepath.Join(tree.root, "orders", path)); !os.IsNotExist(err) {
+					t.Errorf("a validation failure left %s behind", path)
+				}
+			}
+			if calls := tree.calls(t); strings.Contains(calls, "compose -f") {
+				t.Errorf("a validation failure ran compose:\n%s", calls)
+			}
+			again := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+			if again.Problem == nil || again.Problem.Kind != DeployProblemKindValidationFailed {
+				t.Errorf("a second post answered %+v, want validationFailed not busy", again)
+			}
+		})
+	}
+}
+
+// Valid Python custom code is parsed, never run: its top-level code
+// would create a file beside the tree, and that file is not there after a
+// deploy that ran every step.
+func TestDeployWithValidCustomCodeParsesItAndNeverRunsIt(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.createConnection(t, "src-conn", "src-broker:9092")
+	tree.createConnection(t, "dst-conn", "dst-broker:9092")
+	witness := filepath.Join(tree.base, "custom-code-ran")
+	pipe := tree.writePipeline(t, "orders", deployPipelineYAML+customCodeStep("src/enrich.py"))
+	writeSource(t, pipe, "src/enrich.py", "open("+strconv.Quote(witness)+", \"w\").write(\"ran\")\n\ndef run(message):\n    return message\n")
+
+	report := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	if len(report.Findings) != 0 || report.Problem != nil {
+		t.Errorf("findings %+v and problem %+v, want neither", report.Findings, report.Problem)
+	}
+	for _, step := range report.Steps {
+		want := DeployStepStatusOk
+		if step.Step == DeployStepNameCleanup {
+			want = DeployStepStatusSkipped
+		}
+		if step.Status != want {
+			t.Errorf("%s is %s, want %s", step.Step, step.Status, want)
+		}
+	}
+	if !strings.Contains(tree.calls(t), " up -d --build") {
+		t.Errorf("up did not run:\n%s", tree.calls(t))
+	}
+	if _, err := os.Lstat(witness); !os.IsNotExist(err) {
+		t.Errorf("the custom code ran: %s exists (%v)", witness, err)
+	}
+}
+
+// With no python3 on PATH the syntax check cannot run: one warning on the
+// step, and the deploy goes on through its up.
+func TestDeployWithNoPythonWarnsAndProceeds(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.createConnection(t, "src-conn", "src-broker:9092")
+	tree.createConnection(t, "dst-conn", "dst-broker:9092")
+	pipe := tree.writePipeline(t, "orders", deployPipelineYAML+customCodeStep("src/enrich.py"))
+	writeSource(t, pipe, "src/enrich.py", "def run(message):\n    return message\n")
+	t.Setenv("PATH", tree.bin)
+
+	report := deployReportAnswer(t, tree.post(t, tree.deployBody("orders"), "application/json"))
+	if len(report.Findings) != 1 {
+		t.Fatalf("findings are %+v, want one warning", report.Findings)
+	}
+	finding := report.Findings[0]
+	if finding.Level != DeployFindingLevelWarning || finding.Kind != DeployFindingKindSyntaxUnchecked ||
+		finding.BlockID == nil || *finding.BlockID != "enrich" ||
+		finding.Message != "this step's custom code was not checked, because its syntax check could not run" {
+		t.Errorf("finding is %+v, want the syntaxUnchecked warning on enrich", finding)
+	}
+	if got := deployStepOf(t, report, DeployStepNameValidation); got.Status != DeployStepStatusOk {
+		t.Errorf("validation is %s, want ok", got.Status)
+	}
+	if got := deployStepOf(t, report, DeployStepNameUp); got.Status != DeployStepStatusOk {
+		t.Errorf("up is %s, want ok", got.Status)
+	}
+	if report.Problem != nil {
+		t.Errorf("problem is %+v, want none", report.Problem)
+	}
+}
+
+// A recreate validates too: an unknown connection stops it before its
+// down, so neither down nor up runs.
+func TestRecreateValidationBlocksBeforeTheDownThroughTheRoute(t *testing.T) {
+	tree := newDeployTree(t)
+	tree.createConnection(t, "src-conn", "src-broker:9092")
+	tree.createConnection(t, "dst-conn", "dst-broker:9092")
+	tree.writePipeline(t, "orders", strings.Replace(deployPipelineYAML, "src-conn", "no-such-connection", 1))
+
+	report := deployReportAnswer(t, tree.postTo(t, "/api/pipelines/recreate", tree.deployBody("orders"), "application/json"))
+	if got := deployStepOf(t, report, DeployStepNameValidation); got.Status != DeployStepStatusFailed {
+		t.Errorf("validation is %s, want failed", got.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != DeployProblemKindValidationFailed {
+		t.Errorf("problem is %+v, want validationFailed", report.Problem)
+	}
+	for _, name := range []DeployStepName{DeployStepNameDown, DeployStepNameUp} {
+		if got := deployStepOf(t, report, name); got.Status != DeployStepStatusSkipped {
+			t.Errorf("%s is %s, want skipped", name, got.Status)
+		}
+	}
+	if calls := tree.calls(t); strings.Contains(calls, " down") || strings.Contains(calls, " up -d") {
+		t.Errorf("a blocked recreate ran a down or an up:\n%s", calls)
 	}
 }

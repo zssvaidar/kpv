@@ -51,7 +51,7 @@ const (
 	messageSourceNotRegularFile = "the custom code file this step names is not a regular file"
 	messageSourceTooLarge       = "the custom code file this step names is larger than 1 MiB"
 	messageSourceNotText        = "the custom code file this step names is not UTF-8 text without a NUL"
-	messageSourceReserved       = "the custom code file this step names is the pipeline's own pipeline.yaml"
+	messageSourceReserved       = "the custom code file this step names is one of the pipeline's own files, pipeline.yaml or kpv-messages.json"
 	messageSourceUnreadable     = "the custom code file this step names could not be read"
 	messageSyntax               = "this step's custom code does not parse"
 	messageSyntaxUnchecked      = "this step's custom code was not checked, because its syntax check could not run"
