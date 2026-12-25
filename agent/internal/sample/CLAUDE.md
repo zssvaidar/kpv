@@ -147,6 +147,7 @@ until docker exec kpv-test-kafka /opt/kafka/bin/kafka-topics.sh \
 export KPV_TEST_DOCKER=1 KPV_TEST_KAFKA=localhost:9092
 (cd agent && go test ./internal/sample/ -run Live -count=1)
 (cd agent && go test ./internal/httpapi/ -run TestLiveSampleEndpointOverHTTP -count=1)
+(cd agent && go test ./internal/httpapi/ -run TestLiveReplayLeavesThePipelinesGroupAndTopicsAlone -count=1)
 docker stop kpv-test-kafka
 ```
 
