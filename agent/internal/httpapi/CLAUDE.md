@@ -13,6 +13,7 @@ Adding a route
   `/api/pipelines/source`, `/api/pipelines/messages`,
   `/api/pipelines/messages/set`, `/api/pipelines/files`,
   `/api/pipelines/generated`, `/api/pipelines/deploy`,
+  `/api/pipelines/down`, `/api/pipelines/recreate`,
   `/api/pipelines/logs`, `/api/imports`,
   `/api/connections` and `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
@@ -239,39 +240,46 @@ The generated-files endpoints (`generated.go`, #70, slice 2)
   `generated_test.go` has the rejection matrix and the end-to-end route
   tests; `generated_fixtures_test.go` holds the shared fixtures
 
-The deploy endpoints (`deploy.go`, #32)
+The deploy endpoints (`deploy.go`, #32, #33)
 
 - `POST /api/pipelines/deploy` takes `{root, directory?}` (the strict
   reader, at most 8192 bytes) and answers a `DeployReport` at 200
   whenever the operation ran, or a `DeployError` for one that never ran
-  — `busy` (409) when a deploy is already running for the pipeline. It
+  — `busy` (409) when a deploy, stop or recreate is already running for
+  the pipeline. It
   goes through the `*deploy.Store` in `Options.Deploy`
   (`internal/deploy`); this package imports only that service, never
   `internal/codegen`, `internal/pipeline` or `internal/process`
   (`source_test.go` bans all three), and the report's streamed tail
   arrives already redacted by the service. A nil service is the uniform
   rejection, like every other
+- `POST /api/pipelines/down` and `POST /api/pipelines/recreate` (#33)
+  stop and recreate one pipeline through the same store: the same body,
+  the same `DeployReport` (a stop's has the one step down, a recreate's
+  seven) or `DeployError`, the same write deadline. The three handlers
+  are one body, `deployOperation`, given the service's method. A stop
+  never answers `unavailable` or `prerequisites`. `deploy_down_test.go`
+  has their rejection matrix, bodies, location kinds, end-to-end run and
+  busy/cancel
 - slice 2 adds `GET /api/pipelines/deploy?root=&directory=` (the open
-  route's query reader) answering `DeployStatus` — the running deploy,
-  the last finished report, or idle, plus #35 slice 1's derived
-  runtime fields `state`, `reason?`, `exitCode?`, `derivedAt` from the
-  service's on-demand derivation — and `POST
-/api/pipelines/deploy/cancel` (the deploy body reader) cancelling
-  the running deploy's context and answering its status as it stood;
-  with nothing running it answers `notFound`. Both pass the request's
-  context (`r.Context()`) to `Status` and `Cancel`: a status request
-  whose client has gone away answers `io` and nothing is recorded or
-  published, and a cancel still cancels the running deploy, the
-  context bounding only the derivation after it. Both are answered with
-  the same `DeployError` kinds and sentences; the status a late
-  subscriber reconciles from goes through the one `deployReportOf`
-  conversion, so it is the finished event's report by construction;
-  the conversion copies the pre-deploy validation findings (block id
-  included) with an empty list rendered as `[]` and never `null`, and
-  `deployStatusOf` maps the derived runtime status with `unknown`
-  as the empty-value fallback, and sends `derivedAt` as the
-  derivation's own time: it never makes one up, because every
-  `Status` and `Cancel` answer carries one
+  route's query reader) answering `DeployStatus` — the running operation,
+  the last finished report, or idle, plus #35 slice 1's derived runtime
+  fields `state`, `reason?`, `exitCode?`, `derivedAt` from the service's
+  on-demand derivation — and `POST /api/pipelines/deploy/cancel` (the deploy
+  body reader) cancelling the running operation's context and answering its
+  status as it stood; with nothing running it answers `notFound`. Both pass
+  the request's context (`r.Context()`) to `Status` and `Cancel`: a status
+  request whose client has gone away answers `io` and nothing is recorded or
+  published, and a cancel still cancels the running operation, the context
+  bounding only the derivation after it. Both are answered with the same
+  `DeployError` kinds and sentences; the status a late subscriber reconciles
+  from goes through the one `deployReportOf` conversion, so it is the
+  finished event's report by construction; the conversion copies the
+  pre-deploy validation findings (block id included) with an empty list
+  rendered as `[]` and never `null`, and `deployStatusOf` maps the derived
+  runtime status with `unknown` as the empty-value fallback, and sends
+  `derivedAt` as the derivation's own time: it never makes one up, because
+  every `Status` and `Cancel` answer carries one
 - #34 slice 1 adds `GET /api/pipelines/logs?root=&directory=`
   (`logs.go`, the open route's query reader) answering `DeployLogs` —
   the pipeline's current or last container log follower's bounded ring
@@ -304,20 +312,25 @@ generation, lines}` or `{event: "ended", generation, seq, reason}`
   wired, and `Shutdown` and `Close` call `Deploy.Close`, which stops
   the tick and the log followers and waits for them, before closing
   the hub. A nil `Deploy` wires nothing, as it serves no deploy route
-- a build takes minutes, so the handler extends the connection's write
-  deadline for this route alone (`deployWriteTimeout`, 15 minutes: the
-  process up bound plus its cleanup bound plus margin); the server's
-  30-second write timeout would otherwise expire under a healthy build
-  and drop the report. Setting it fails quietly where the writer cannot
+- a build takes minutes, so the deploy, down and recreate handlers extend
+  the connection's write deadline (`deployWriteTimeout`, 20 minutes: a
+  recreate may use 2 for its down, 10 for its up and 3 for its cleanup,
+  plus what comes before); the server's
+  30-second write timeout would otherwise expire under a healthy
+  build and drop the report. Setting it fails quietly where the writer
+  cannot
 - failures answer `DeployError` kinds with fixed sentences from
   `deployFailures`, `reason` exactly when `rootUnavailable`, and the
   failing prerequisites' sentences exactly when `prerequisites`; no
-  path or underlying text, and refusals are logged by kind only.
+  path or underlying text, and refusals are logged by kind only. Two
+  sentences serve all three operations: `busy` is "a deploy, stop or
+  recreate is already running for this pipeline" and `io` is "this could
+  not be done for the pipeline".
   `deploy_test.go` has the rejection matrix, the location kinds and the
   end-to-end route over a fake docker, `deploy_streaming_test.go` the
   status/cancel routes and the adapter over the real channel;
-  `deploy_fixtures_test.go` holds the shared fixtures, including the six
-  step order and the finding level/kind/block-id pairings
+  `deploy_fixtures_test.go` holds the shared fixtures, including the
+  step order of each operation and the finding level/kind/block-id pairings
 
 The import endpoints (`importer.go`, #96, slice B)
 

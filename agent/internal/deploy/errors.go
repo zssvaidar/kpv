@@ -6,10 +6,12 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 )
 
-// ErrorKind says why a deploy never ran. The values are
-// schema/deploy.schema.json's DeployErrorKind. A deploy that ran —
-// including one stopped by an environment refusal, a generation conflict
-// or a failed build — is not an error here: it answers the report.
+// ErrorKind says why a deploy, a stop or a recreate never ran. The
+// values are schema/deploy.schema.json's DeployErrorKind. An operation
+// that ran — including one stopped by an environment refusal, a
+// generation conflict, a failed down or a failed build — is not an error
+// here: it answers the report. A stop never answers KindUnavailable or
+// KindPrerequisites.
 type ErrorKind string
 
 const (
@@ -33,17 +35,17 @@ const (
 	// prereq.Check finding); Sentences carries each failing entry's
 	// fixed sentence. Nothing is generated or written, .env included.
 	KindPrerequisites ErrorKind = "prerequisites"
-	// KindBusy is a deploy already running for this pipeline (#32,
-	// slice 2): one deploy per location at a time, and the running one
-	// is unaffected. Nothing is generated or written.
+	// KindBusy is a deploy, a stop or a recreate already running for
+	// this pipeline (#32, slice 2; #33): one operation per location at a
+	// time, and the running one is unaffected. Nothing is generated or written.
 	KindBusy ErrorKind = "busy"
 	// KindIO is a guard refusal resolving the opened directory, a wired
 	// generator that is nil, or anything else before a report exists.
 	KindIO ErrorKind = "io"
 )
 
-// Error is the one failure this package reports for a deploy that never
-// ran. It carries a kind, the root's reason for a rootUnavailable and the
+// Error is the one failure this package reports for an operation that
+// never ran. It carries a kind, the root's reason for a rootUnavailable and the
 // failing prereq entries' sentences for prerequisites — never a path
 // beyond the location asked for, never a value and never an underlying
 // error's text, so httpapi can answer it as it is.

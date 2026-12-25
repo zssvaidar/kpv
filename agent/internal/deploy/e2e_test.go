@@ -5,7 +5,9 @@
 // selection alike) — deployed by the real deploy operation, moving one
 // keyed, headered message from a
 // source connection's broker to a destination connection's, a different
-// broker, through a filter, a transform and custom code. Gated on
+// broker, through a filter, a transform and custom code; then a recreate
+// (#33), after which the new container continues in the same consumer
+// group, and a stop. Gated on
 // KPV_TEST_DOCKER and KPV_TEST_KAFKA, the #89 broker (see
 // internal/runtimecontract/CLAUDE.md for starting it); the destination
 // broker is a second container this test starts itself. The exact
@@ -426,9 +428,47 @@ sys.exit(4)
 	// group: log-end before producing, plus the one produced record.
 	waitOffset(t, sourceBroker, "kpv-orders", "orders.in", "1", strconv.FormatInt(before+1, 10))
 
-	// SIGTERM/down clean: compose's down stops the container (the
-	// runtime's 10s SIGTERM rule) and removes it.
-	runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down")
+	// Recreate: a new container, which must read on in the same group.
+	report, err = tree.deploy.Recreate(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Fatalf("the recreate did not complete cleanly: problem kind %s, steps %+v", report.Problem.Kind, report.Steps)
+	}
+	ids = composePs(t, tree)
+	if len(ids) != 1 {
+		t.Fatalf("the project has %d containers after the recreate, want 1", len(ids))
+	}
+	if ids[0] == container {
+		t.Fatal("the recreate kept the old container, want a new one")
+	}
+	// The first sidecar lived in the old container's network namespace.
+	startLoopbackSidecar(t, ids[0], sourceGateway, sourceBroker)
+
+	// One more record with the same key, so on the same partition. The
+	// group already holds a committed offset there, so there is no reset
+	// to wait out. What is asserted is that the group's offset passes the
+	// new record, not that nothing was processed twice: a restart may
+	// repeat a message.
+	partOut, err = runInImage(t, image, producer, sourceBroker, "orders.in", "order-1")
+	if err != nil {
+		t.Fatal("the producer failed after the recreate")
+	}
+	if strings.TrimSpace(partOut) != "1" {
+		t.Errorf("the producer put order-1 on partition %s after the recreate, want 1", strings.TrimSpace(partOut))
+	}
+	waitOffset(t, sourceBroker, "kpv-orders", "orders.in", "1", strconv.FormatInt(before+2, 10))
+
+	// The stop: compose's down stops the container (the runtime's 10s
+	// SIGTERM rule) and removes it.
+	report, err = tree.deploy.Down(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.Problem != nil {
+		t.Errorf("the stop did not complete cleanly: problem kind %s, steps %+v", report.Problem.Kind, report.Steps)
+	}
 	if ids := composePs(t, tree); len(ids) != 0 {
 		t.Errorf("%d containers remain after down, want none", len(ids))
 	}

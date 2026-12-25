@@ -122,7 +122,8 @@ func newDeployTree(t *testing.T) *deployTree {
 
 // putFakeDocker writes the stand-in docker beside the tree and puts its
 // directory first on PATH. The stand-in records argv to callsFile and
-// behaves by modeFile (ok, fail; for #35's compose ps: running, exit7,
+// behaves by modeFile (ok, fail; faildown and sleepdown for a compose down
+// that fails or takes 30 s; for #35's compose ps: running, exit7,
 // daemon, and any other mode prints an empty ps).
 func (tree *deployTree) putFakeDocker(t *testing.T, base string) {
 	t.Helper()
@@ -146,6 +147,8 @@ func (tree *deployTree) putFakeDocker(t *testing.T, base string) {
 		"esac\n" +
 		"case \"$mode:$*\" in\n" +
 		"  fail:*' up -d --build'*) echo 'build failed: planted-boom' >&2; exit 1;;\n" +
+		"  faildown:*' down'*) echo 'down failed: planted-down-boom' >&2; exit 1;;\n" +
+		"  sleepdown:*' down'*) sleep 30;;\n" +
 		"  *:*' ps -a --format json'*)\n" +
 		"    case \"$mode\" in\n" +
 		"      running) echo '{\"Name\":\"orders-up-1\",\"State\":\"running\",\"ExitCode\":0}';;\n" +
@@ -200,7 +203,12 @@ func (tree *deployTree) plantOrders(t *testing.T) string {
 
 func (tree *deployTree) post(t *testing.T, body, contentType string) response {
 	t.Helper()
-	want := tree.server.allowed("/api/pipelines/deploy")
+	return tree.postTo(t, "/api/pipelines/deploy", body, contentType)
+}
+
+func (tree *deployTree) postTo(t *testing.T, path, body, contentType string) response {
+	t.Helper()
+	want := tree.server.allowed(path)
 	want.method = http.MethodPost
 	want.body = body
 	want.headers = http.Header{"Content-Type": {contentType}}
@@ -383,6 +391,14 @@ func TestTheDeployRouteIsBehindTheChecks(t *testing.T) {
 func TestDeployBodiesItWillNotReasonAboutAreInvalid(t *testing.T) {
 	tree := newDeployTree(t)
 	tree.plantOrders(t)
+	bodiesAreReadStrictly(t, tree, "/api/pipelines/deploy")
+}
+
+// bodiesAreReadStrictly holds one route to the deploy request's strict
+// body, for the pipeline orders of tree. The deploy, down and recreate
+// routes share it (deploy_down_test.go).
+func bodiesAreReadStrictly(t *testing.T, tree *deployTree, path string) {
+	t.Helper()
 	valid := tree.deployBody("orders")
 
 	for name, body := range map[string]string{
@@ -400,19 +416,19 @@ func TestDeployBodiesItWillNotReasonAboutAreInvalid(t *testing.T) {
 		"malformed json":                   `{"root":`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			deployFailureOf(t, tree.post(t, body, "application/json"), DeployErrorKindInvalid)
+			deployFailureOf(t, tree.postTo(t, path, body, "application/json"), DeployErrorKindInvalid)
 		})
 	}
-	deployFailureOf(t, tree.post(t, valid, "text/plain"), DeployErrorKindInvalid)
-	deployFailureOf(t, tree.post(t, valid, "application/json; charset=latin1"), DeployErrorKindInvalid)
+	deployFailureOf(t, tree.postTo(t, path, valid, "text/plain"), DeployErrorKindInvalid)
+	deployFailureOf(t, tree.postTo(t, path, valid, "application/json; charset=latin1"), DeployErrorKindInvalid)
 
 	// Over the cap is invalid without being read further; exactly at it
 	// still reads cleanly (spaces after the object are JSON whitespace),
-	// and the deploy runs.
+	// and the operation runs.
 	padded := valid + strings.Repeat(" ", maxDeployRequestBytes+1-len(valid))
-	deployFailureOf(t, tree.post(t, padded, "application/json"), DeployErrorKindInvalid)
+	deployFailureOf(t, tree.postTo(t, path, padded, "application/json"), DeployErrorKindInvalid)
 	exact := valid + strings.Repeat(" ", maxDeployRequestBytes-len(valid))
-	deployReportAnswer(t, tree.post(t, exact, "application/json"))
+	deployReportAnswer(t, tree.postTo(t, path, exact, "application/json"))
 }
 
 func TestDeployValidationBlocksBeforeWritingThroughTheRoute(t *testing.T) {

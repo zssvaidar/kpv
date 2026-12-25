@@ -1,14 +1,17 @@
-// Package deploy is the deploy operation (#32): prerequisites, the
-// pipeline's connection environment, generation, and one
-// `docker compose up -d --build` — with a best-effort compose down
-// cleanup when the up fails — answered as one final report. Since
-// slice 2 the run also streams: each step's progress and the compose
+// Package deploy is the deploy operation (#32) and, since #33, the stop
+// and the recreate beside it. Deploy is prerequisites, the pipeline's
+// connection environment, generation, and one `docker compose up -d
+// --build` — with a best-effort compose down cleanup when the up fails.
+// Recreate is the same with one `docker compose down` before the up.
+// Down is that compose down alone. Each is answered as one final report.
+// Since slice 2 a run also streams: each step's progress and the compose
 // runs' redacted, coalesced output lines are published through the
 // Publisher httpapi backs with the channel hub as they happen
-// (stream.go), one deploy per location at a time, with a status query
-// and a cancel route over the same in-memory state. The POST still
-// answers the final report synchronously, its steps' output now the
-// bounded redacted tail of each run.
+// (stream.go), one operation per location at a time whichever of the
+// three it is, with a status query and a cancel route over the same
+// in-memory state. The POST still answers the final report
+// synchronously, its steps' output the bounded redacted tail of each
+// run.
 //
 // It is modelled on internal/generated's Store: it opens the pipeline
 // through the catalog, resolves its directory through the guard, selects
@@ -26,10 +29,12 @@
 // is reported as problem validationFailed with the findings),
 // environment (connectionenv.Apply, whose refusal stops before anything
 // is generated or built), generate (codegen.Run; a conflict or a
-// generator failure stops before anything is built or started), up (the
-// one compose call, which builds through the compose file's build
-// section then starts), and cleanup (compose down, only after a failed
-// up, under a fresh bounded context).
+// generator failure stops before anything is built or started), down (a
+// recreate only: compose down of the running container, whose failure
+// stops before the up), up (the one compose call, which builds through
+// the compose file's build section then starts), and cleanup (compose
+// down, only after a failed up, under a fresh bounded context). A stop's
+// report has the down step and no other.
 package deploy
 
 import (
@@ -66,17 +71,31 @@ type GeneratorFactory func(location catalog.Location) []codegen.Generator
 // deploy consumes it and never re-derives or sanitizes a name itself.
 type ProjectNamer func(root, directory, pipelineID string) string
 
-// StepName names one step of a deploy, in the order they run.
+// StepName names one step of a deploy, a stop or a recreate.
 type StepName string
 
-// The step names, in running order.
+// The step names, in a recreate's running order. A deploy has every one
+// but down; a stop has down alone.
 const (
 	StepPrerequisites StepName = "prerequisites"
 	StepValidation    StepName = "validation"
 	StepEnvironment   StepName = "environment"
 	StepGenerate      StepName = "generate"
+	StepDown          StepName = "down"
 	StepUp            StepName = "up"
 	StepCleanup       StepName = "cleanup"
+)
+
+// The steps of each operation, in running order: what its report lists.
+// A recreate is a deploy with a down before its up.
+var (
+	deploySteps = []StepName{
+		StepPrerequisites, StepValidation, StepEnvironment, StepGenerate, StepUp, StepCleanup,
+	}
+	recreateSteps = []StepName{
+		StepPrerequisites, StepValidation, StepEnvironment, StepGenerate, StepDown, StepUp, StepCleanup,
+	}
+	downSteps = []StepName{StepDown}
 )
 
 // StepStatus is what happened to one step.
@@ -89,9 +108,9 @@ const (
 	StatusSkipped StepStatus = "skipped"
 )
 
-// Step is one step's outcome. Output is present only on the up step
-// (and, when a cleanup down wrote anything, the cleanup step): that
-// run's bounded redacted tail (stream.go's tailBound), its lines
+// Step is one step's outcome. Output is present only on the steps that
+// run compose — down, up and cleanup — and only when that run wrote
+// anything: its bounded redacted tail (stream.go's tailBound), its lines
 // joined, with every resolved credential value replaced by
 // [redacted]. It is never logged.
 type Step struct {
@@ -100,7 +119,7 @@ type Step struct {
 	Output string
 }
 
-// ProblemKind says why a deploy that ran did not complete cleanly. The
+// ProblemKind says why an operation that ran did not complete cleanly. The
 // values are schema/deploy.schema.json's DeployProblemKind.
 type ProblemKind string
 
@@ -129,12 +148,17 @@ const (
 	// how in process's own kind words (exited, canceled, timedOut,
 	// outputTooLarge, ...). The cleanup down ran before this answers.
 	ProblemUpFailed ProblemKind = "upFailed"
+	// ProblemDownFailed is the compose down run of a stop or a recreate
+	// failing, ProcessKind saying how as for upFailed. The container may
+	// still run. A recreate stopped there: nothing was built or started.
+	ProblemDownFailed ProblemKind = "downFailed"
 )
 
-// Problem is why a deploy did not complete cleanly. Each optional field
+// Problem is why an operation did not complete cleanly. Each optional field
 // rides with exactly one kind (see the schema): Paths with conflicts and
 // generateFailed, Generator with generatorFailed, Variable/BlockID/
-// Connection with environmentRefused, ProcessKind with upFailed.
+// Connection with environmentRefused, ProcessKind with upFailed and
+// downFailed.
 type Problem struct {
 	Kind        ProblemKind
 	Paths       []string
@@ -149,13 +173,36 @@ type Problem struct {
 // internal/predeploy reports it.
 type Finding = predeploy.Finding
 
-// Report is a deploy's answer whenever the operation ran: every step in
-// order, the pre-deploy validation's findings (always present, empty
-// when clean), and its problem when it did not complete cleanly.
+// Report is an operation's answer whenever it ran: every step of that
+// operation in order, the pre-deploy validation's findings (always
+// present, empty when clean and for a stop, which validates nothing),
+// and its problem when it did not complete cleanly.
 type Report struct {
 	Steps    []Step
 	Findings []Finding
 	Problem  *Problem
+}
+
+// newReport is the report an operation starts from: its steps in order,
+// each skipped until it runs, and no findings.
+func newReport(steps []StepName) *Report {
+	report := &Report{Steps: make([]Step, 0, len(steps)), Findings: []Finding{}}
+	for _, step := range steps {
+		report.Steps = append(report.Steps, Step{Step: step, Status: StatusSkipped})
+	}
+	return report
+}
+
+// set records what happened to step and answers its row, nil when the
+// operation has no such step.
+func (r *Report) set(step StepName, status StepStatus) *Step {
+	for i := range r.Steps {
+		if r.Steps[i].Step == step {
+			r.Steps[i].Status = status
+			return &r.Steps[i]
+		}
+	}
+	return nil
 }
 
 // cleanupTimeout bounds the fresh context a cleanup down runs under. The
@@ -164,10 +211,10 @@ type Report struct {
 // process timeout, not this context, is what ends a hung down.
 const cleanupTimeout = 3 * time.Minute
 
-// Store deploys pipelines. It is safe for concurrent use; codegen's
-// per-directory lock serializes generation for one pipeline directory,
-// and compose itself serializes a project's up. One deploy per location
-// runs at a time (stream.go's single flight): a concurrent Deploy for
+// Store deploys, stops and recreates pipelines. It is safe for
+// concurrent use; codegen's per-directory lock serializes generation for
+// one pipeline directory. One operation per location runs at a time
+// (stream.go's single flight): a concurrent Deploy, Down or Recreate for
 // the same location is KindBusy before anything is looked at.
 type Store struct {
 	catalog     *catalog.Catalog
@@ -289,9 +336,9 @@ func (s *Store) Close() {
 	}
 }
 
-// located is one opened pipeline ready to deploy: its document, the
-// pipeline directory resolved through the guard, the selected
-// generators, its environment plan, and its Compose project name.
+// located is one opened pipeline: its document, the pipeline directory
+// resolved through the guard, its environment plan, its Compose project
+// name, and — from locate only — the generators selected for it.
 type located struct {
 	document   *catalog.Document
 	dir        projectfs.Path
@@ -300,44 +347,57 @@ type located struct {
 	project    string
 }
 
-// locate opens the pipeline at location, resolves its directory through
-// the guard, and selects its generators, plan and project name. A
-// language with no wired runtime generator is kind unavailable, before
-// the factory is called or anything is written. A factory answering a
-// nil generator, or a namer answering no name, is kind io, likewise.
-func (s *Store) locate(location catalog.Location) (*located, error) {
+// open opens the pipeline at location, resolves its directory through
+// the guard, and names its project and plan: all a stop needs, so a
+// pipeline that could not be deployed as it stands can still be stopped.
+// It selects no generator, looks at no language and writes nothing. A
+// namer answering no name is kind io.
+func (s *Store) open(location catalog.Location, operation Operation) (*located, error) {
 	document, err := s.catalog.Open(location)
 	if err != nil {
 		fault := fromCatalog(err)
-		s.logger.Debug("a pipeline was not opened for deploy", "kind", string(fault.Kind))
+		s.logger.Debug("a pipeline was not opened for "+string(operation), "kind", string(fault.Kind))
 		return nil, fault
 	}
 	dir, err := s.guard.Resolve(document.Dir)
 	if err != nil {
 		fault := fromGuard(err)
-		s.logger.Debug("a pipeline directory was not resolved for deploy", "kind", string(fault.Kind))
+		s.logger.Debug("a pipeline directory was not resolved for "+string(operation), "kind", string(fault.Kind))
 		return nil, fault
-	}
-	runtime, wired := s.generators[document.Pipeline.Language]
-	if !wired {
-		s.logger.Debug("no generator is wired for a pipeline's language", "kind", string(KindUnavailable))
-		return nil, &Error{Kind: KindUnavailable}
-	}
-	generators := make([]codegen.Generator, 0, 1)
-	generators = append(generators, runtime)
-	generators = append(generators, s.alwaysOn(document.Location)...)
-	for _, generator := range generators {
-		if generator == nil {
-			s.logger.Debug("a wired generator is nil", "kind", string(KindIO))
-			return nil, &Error{Kind: KindIO}
-		}
 	}
 	project := s.projectName(document.Root, document.Directory, string(document.Pipeline.ID))
 	if project == "" {
 		s.logger.Debug("the project namer answered no name", "kind", string(KindIO))
 		return nil, &Error{Kind: KindIO}
 	}
-	return &located{document: document, dir: dir, generators: generators, plan: planOf(document.Pipeline), project: project}, nil
+	return &located{document: document, dir: dir, plan: planOf(document.Pipeline), project: project}, nil
+}
+
+// locate is open plus the generators a deploy or a recreate runs. A
+// language with no wired runtime generator is kind unavailable, before
+// the factory is called or anything is written. A factory answering a
+// nil generator is kind io, likewise.
+func (s *Store) locate(location catalog.Location, operation Operation) (*located, error) {
+	found, err := s.open(location, operation)
+	if err != nil {
+		return nil, err
+	}
+	runtime, wired := s.generators[found.document.Pipeline.Language]
+	if !wired {
+		s.logger.Debug("no generator is wired for a pipeline's language", "kind", string(KindUnavailable))
+		return nil, &Error{Kind: KindUnavailable}
+	}
+	generators := make([]codegen.Generator, 0, 1)
+	generators = append(generators, runtime)
+	generators = append(generators, s.alwaysOn(found.document.Location)...)
+	for _, generator := range generators {
+		if generator == nil {
+			s.logger.Debug("a wired generator is nil", "kind", string(KindIO))
+			return nil, &Error{Kind: KindIO}
+		}
+	}
+	found.generators = generators
+	return found, nil
 }
 
 // planOf is the model as connectionenv's Plan needs it: each Kafka
@@ -367,28 +427,119 @@ func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 // refusal, a generation conflict or failure, and a failed up (with its
 // cleanup attempted) are its steps and problem, never an error.
 func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report, error) {
-	runCtx, state, err := s.acquire(ctx, location)
+	return s.run(ctx, location, OperationDeploy, deploySteps)
+}
+
+// Recreate is Deploy with one compose down between generation and the
+// up, so the pipeline always comes back in a new container. Its errors
+// are Deploy's. Everything that can refuse it before the down —
+// validation, the environment, generation — leaves the old container
+// running and its log followed. A failed down stops it there: the old
+// container may still run and nothing is built. After a good down a
+// failed up is cleaned up as a deploy's is and leaves the pipeline
+// stopped, which is why this is a down then an up and never compose's
+// --force-recreate.
+func (s *Store) Recreate(ctx context.Context, location catalog.Location) (*Report, error) {
+	return s.run(ctx, location, OperationRecreate, recreateSteps)
+}
+
+// Down stops the pipeline at location: one compose down of its project,
+// reported as one step. It opens the pipeline only for its project name
+// and plan, so it validates, writes and generates nothing, needs no
+// wired generator, and never answers unavailable or prerequisites — a
+// Docker that is missing is the failed down's process kind. The other
+// location failures are *Errors, as Deploy's. When there is certainly
+// nothing to stop (nothingToStop) the step is ok with no output and no
+// docker is run.
+func (s *Store) Down(ctx context.Context, location catalog.Location) (*Report, error) {
+	runCtx, state, err := s.acquire(ctx, location, StepDown)
 	if err != nil {
-		s.logger.Debug("a deploy was refused before it ran", "kind", string(KindOf(err)))
+		s.logger.Debug("a down was refused before it ran", "kind", string(KindOf(err)))
+		return nil, err
+	}
+	defer s.release(location, state)
+
+	found, err := s.open(location, OperationDown)
+	if err != nil {
+		return nil, err
+	}
+	sess := s.begin(location, state, found)
+	defer sess.close()
+
+	report := newReport(downSteps)
+	sess.emitStep(StepDown, statusRunning)
+	if s.nothingToStop(location, found.dir) {
+		// Nothing is recorded: a pipeline that was never deployed still
+		// reads neverDeployed after a stop of it.
+		report.set(StepDown, StatusOK)
+		sess.emitStep(StepDown, string(StatusOK))
+		s.logger.Debug("a down had nothing to stop", "step", string(StepDown))
+		return sess.finish(report), nil
+	}
+	s.stopFollower(location, logReasonStopped)
+	if s.composeDown(runCtx, found, report, sess, OperationDown) {
+		s.logger.Debug("a pipeline was stopped", "step", string(StepDown))
+	}
+	return sess.finish(report), nil
+}
+
+// nothingToStop reports whether a stop may answer ok without running
+// compose: only when generated/compose.yaml is certainly absent, and
+// this agent has recorded no operation here or a successful down last.
+// Compose cannot read a project whose file is missing, so running it
+// then would fail a stop that has nothing to do. With any other record
+// this agent may have started a container whose compose file was deleted
+// afterwards: the down runs, fails, and the report says so, rather than
+// calling a container that may still run stopped.
+func (s *Store) nothingToStop(location catalog.Location, dir projectfs.Path) bool {
+	present, determined := composeGenerated(dir)
+	if present || !determined {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[location]
+	if !ok || !record.hasOperation {
+		return true
+	}
+	return record.operation == OperationDown && record.succeeded
+}
+
+// begin starts streaming for a run that will answer a report: it names
+// the pipeline in the run's state, records the location with its
+// pipeline id now, so the status tick can derive it while the pipeline
+// has a subscriber, during the run and afterwards, and publishes the
+// started event. The caller closes the session.
+func (s *Store) begin(location catalog.Location, state *runState, found *located) *session {
+	pipelineID := string(found.document.Pipeline.ID)
+	s.mu.Lock()
+	state.pipelineID = pipelineID
+	s.mu.Unlock()
+	s.watch(location, pipelineID)
+	sess := newSession(s, location, state)
+	sess.emitStarted()
+	return sess
+}
+
+// run is Deploy and Recreate: operation is which of the two, and steps
+// its step list. They differ only in the down before the up and in what
+// the up's outcome is recorded as.
+func (s *Store) run(ctx context.Context, location catalog.Location, operation Operation, steps []StepName) (*Report, error) {
+	runCtx, state, err := s.acquire(ctx, location, steps[0])
+	if err != nil {
+		s.logger.Debug("a "+string(operation)+" was refused before it ran", "kind", string(KindOf(err)))
 		return nil, err
 	}
 	defer s.release(location, state)
 
 	if sentences := unavailablePrerequisites(prereq.Check(runCtx)); len(sentences) > 0 {
-		s.logger.Debug("a deploy was refused before it ran", "kind", string(KindPrerequisites))
+		s.logger.Debug("a "+string(operation)+" was refused before it ran", "kind", string(KindPrerequisites))
 		return nil, &Error{Kind: KindPrerequisites, Sentences: sentences}
 	}
-	found, err := s.locate(location)
+	found, err := s.locate(location, operation)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	state.pipelineID = string(found.document.Pipeline.ID)
-	s.mu.Unlock()
-	// The deploy outcome records this location; the Service also records
-	// its pipeline id now, so the tick can derive it while the pipeline
-	// has a subscriber, during the run and afterwards.
-	s.watch(location, string(found.document.Pipeline.ID))
 
 	// Streaming starts once the run will produce a report: prerequisites
 	// and the location are settled (slice 1's order, unchanged), so the
@@ -396,53 +547,31 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	// event follows the check it reports. Pre-report failures answer
 	// the POST as errors and publish nothing; a subscriber reconciles
 	// them from the status query, which reads this same state.
-	sess := newSession(s, location, state)
+	sess := s.begin(location, state, found)
 	defer sess.close()
-	sess.emitStarted()
 
-	report := &Report{Steps: []Step{
-		{Step: StepPrerequisites, Status: StatusOK},
-		{Step: StepValidation, Status: StatusSkipped},
-		{Step: StepEnvironment, Status: StatusSkipped},
-		{Step: StepGenerate, Status: StatusSkipped},
-		{Step: StepUp, Status: StatusSkipped},
-		{Step: StepCleanup, Status: StatusSkipped},
-	}, Findings: []Finding{}}
-	setStatus := func(step StepName, status StepStatus) *Step {
-		for i := range report.Steps {
-			if report.Steps[i].Step == step {
-				report.Steps[i].Status = status
-				return &report.Steps[i]
+	report := newReport(steps)
+	// skipAfter publishes every step after the one that ended the run as
+	// skipped, which is what the report already says of them.
+	skipAfter := func(step StepName) {
+		after := false
+		for _, later := range report.Steps {
+			if after {
+				sess.emitStep(later.Step, string(StatusSkipped))
 			}
-		}
-		return nil
-	}
-	// finish publishes the finished event with the report exactly as
-	// the POST will answer it, and stores it for the status query.
-	finish := func() (*Report, error) {
-		sess.finish(report)
-		return report, nil
-	}
-	skipFrom := func(step StepName) {
-		order := []StepName{StepPrerequisites, StepValidation, StepEnvironment, StepGenerate, StepUp, StepCleanup}
-		for i, later := range order {
-			if later == step {
-				for _, skipped := range order[i:] {
-					sess.emitStep(skipped, string(StatusSkipped))
-				}
-				return
-			}
+			after = after || later.Step == step
 		}
 	}
 
+	report.set(StepPrerequisites, StatusOK)
 	sess.emitStep(StepPrerequisites, statusRunning)
 	sess.emitStep(StepPrerequisites, string(StatusOK))
 
 	// Validation precedes the environment write and generation (#36):
-	// an error finding stops the deploy here, writing nothing (no .env,
+	// an error finding stops the run here, writing nothing (no .env,
 	// no generated files) and starting no compose run beyond the
 	// prerequisite probes. Warnings ride along in the report and the
-	// deploy proceeds.
+	// run proceeds.
 	sess.emitStep(StepValidation, statusRunning)
 	findings := predeploy.Check(runCtx, predeploy.Input{JSON: found.document.JSON})
 	if findings == nil {
@@ -450,14 +579,14 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	}
 	report.Findings = findings
 	if hasErrorFinding(findings) {
-		setStatus(StepValidation, StatusFailed)
+		report.set(StepValidation, StatusFailed)
 		report.Problem = &Problem{Kind: ProblemValidationFailed}
-		s.logger.Debug("a deploy stopped at validation", "kind", string(ProblemValidationFailed))
+		s.logger.Debug("a "+string(operation)+" stopped at validation", "kind", string(ProblemValidationFailed))
 		sess.emitStep(StepValidation, string(StatusFailed))
-		skipFrom(StepEnvironment)
-		return finish()
+		skipAfter(StepValidation)
+		return sess.finish(report), nil
 	}
-	setStatus(StepValidation, StatusOK)
+	report.set(StepValidation, StatusOK)
 	sess.emitStep(StepValidation, string(StatusOK))
 
 	// The environment, before generation: a refused mapping writes no
@@ -465,53 +594,88 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	// beyond the prerequisites probes.
 	sess.emitStep(StepEnvironment, statusRunning)
 	if _, err := s.environment.Apply(runCtx, found.document.Dir, found.plan); err != nil {
-		setStatus(StepEnvironment, StatusFailed)
+		report.set(StepEnvironment, StatusFailed)
 		report.Problem = environmentProblem(err)
-		s.logger.Debug("a deploy stopped at the environment", "kind", string(report.Problem.Kind))
+		s.logger.Debug("a "+string(operation)+" stopped at the environment", "kind", string(report.Problem.Kind))
 		sess.emitStep(StepEnvironment, string(StatusFailed))
-		skipFrom(StepGenerate)
-		return finish()
+		skipAfter(StepEnvironment)
+		return sess.finish(report), nil
 	}
-	setStatus(StepEnvironment, StatusOK)
+	report.set(StepEnvironment, StatusOK)
 	sess.emitStep(StepEnvironment, string(StatusOK))
 
 	sess.emitStep(StepGenerate, statusRunning)
 	generated, err := codegen.Run(runCtx, found.dir, found.document.Pipeline, found.generators...)
 	if err != nil {
-		setStatus(StepGenerate, StatusFailed)
+		report.set(StepGenerate, StatusFailed)
 		report.Problem = generateProblem(err, generated)
-		s.logger.Debug("a deploy stopped at generation", "kind", string(report.Problem.Kind))
+		s.logger.Debug("a "+string(operation)+" stopped at generation", "kind", string(report.Problem.Kind))
 		sess.emitStep(StepGenerate, string(StatusFailed))
-		skipFrom(StepUp)
-		return finish()
+		skipAfter(StepGenerate)
+		return sess.finish(report), nil
 	}
-	setStatus(StepGenerate, StatusOK)
+	report.set(StepGenerate, StatusOK)
 	sess.emitStep(StepGenerate, string(StatusOK))
 
-	// A follower from an earlier up must stop before this up: its
-	// container being replaced is not a natural stop, and the old ring
+	// A follower from an earlier up must stop before this run takes its
+	// container away: that is not a natural stop, and the old ring
 	// stays queryable with ended replaced until the new up succeeds and
 	// starts a new generation with a fresh ring.
 	s.stopFollower(location, logReasonReplaced)
+	if operation == OperationRecreate {
+		sess.emitStep(StepDown, statusRunning)
+		if !s.composeDown(runCtx, found, report, sess, operation) {
+			skipAfter(StepDown)
+			return sess.finish(report), nil
+		}
+	}
 	sess.emitStep(StepUp, statusRunning)
 	_, err = process.RunComposeStreaming(runCtx, process.DockerComposeUp, found.project, found.document.Dir, sess.sinkFor(StepUp, found.plan))
-	up := setStatus(StepUp, StatusOK)
+	up := report.set(StepUp, StatusOK)
 	up.Output = sess.stepOutput(StepUp)
 	if err != nil {
-		s.RecordOperation(location, OperationDeploy, false)
+		s.RecordOperation(location, operation, false)
 		up.Status = StatusFailed
 		report.Problem = &Problem{Kind: ProblemUpFailed, ProcessKind: string(process.KindOf(err))}
-		s.logger.Debug("a deploy's up failed", "step", string(StepUp), "kind", string(process.KindOf(err)))
+		s.logger.Debug("a "+string(operation)+"'s up failed", "step", string(StepUp), "kind", string(process.KindOf(err)))
 		sess.emitStep(StepUp, string(StatusFailed))
-		s.cleanup(found, setStatus, sess)
-		return finish()
+		s.cleanup(found, report, sess, operation)
+		return sess.finish(report), nil
 	}
-	s.RecordOperation(location, OperationDeploy, true)
+	s.RecordOperation(location, operation, true)
 	sess.emitStep(StepUp, string(StatusOK))
 	s.startFollower(location, found)
 	sess.emitStep(StepCleanup, string(StatusSkipped))
-	s.logger.Debug("a pipeline was deployed", "step", string(StepUp))
-	return finish()
+	if operation == OperationRecreate {
+		s.logger.Debug("a pipeline was recreated", "step", string(StepUp))
+	} else {
+		s.logger.Debug("a pipeline was deployed", "step", string(StepUp))
+	}
+	return sess.finish(report), nil
+}
+
+// composeDown runs the down step of a stop or a recreate under the run's
+// own context, so a cancel ends it, and reports whether it succeeded.
+// The caller has published the step as running. A failure is the step's
+// failed status and the report's problem, recorded as operation failing;
+// a success is recorded as a down whichever operation ran it, because
+// that is what is true of the location until an up follows.
+func (s *Store) composeDown(ctx context.Context, found *located, report *Report, sess *session, operation Operation) bool {
+	location := found.document.Location
+	_, err := process.RunComposeStreaming(ctx, process.DockerComposeDown, found.project, found.document.Dir, sess.sinkFor(StepDown, found.plan))
+	down := report.set(StepDown, StatusOK)
+	down.Output = sess.stepOutput(StepDown)
+	if err != nil {
+		s.RecordOperation(location, operation, false)
+		down.Status = StatusFailed
+		report.Problem = &Problem{Kind: ProblemDownFailed, ProcessKind: string(process.KindOf(err))}
+		s.logger.Debug("a compose down failed", "operation", string(operation), "step", string(StepDown), "kind", string(process.KindOf(err)))
+		sess.emitStep(StepDown, string(StatusFailed))
+		return false
+	}
+	s.RecordOperation(location, OperationDown, true)
+	sess.emitStep(StepDown, string(StatusOK))
+	return true
 }
 
 // cleanup runs the best-effort compose down after a failed up, under a
@@ -521,9 +685,9 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 // cleanup failure is the step's failed status only: the up's problem is
 // already the answer's reason, and a down that cannot run is logged by
 // kind, never by its output.
-func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *Step, sess *session) {
+func (s *Store) cleanup(found *located, report *Report, sess *session, operation Operation) {
 	s.stopFollower(found.document.Location, logReasonStopped)
-	cleanup := setStatus(StepCleanup, StatusOK)
+	cleanup := report.set(StepCleanup, StatusOK)
 	sess.emitStep(StepCleanup, statusRunning)
 	ctx, stop := context.WithTimeout(context.Background(), cleanupTimeout)
 	defer stop()
@@ -532,7 +696,7 @@ func (s *Store) cleanup(found *located, setStatus func(StepName, StepStatus) *St
 	if err != nil {
 		s.RecordOperation(found.document.Location, OperationDown, false)
 		cleanup.Status = StatusFailed
-		s.logger.Debug("a deploy's cleanup down failed", "step", string(StepCleanup), "kind", string(process.KindOf(err)))
+		s.logger.Debug("a "+string(operation)+"'s cleanup down failed", "step", string(StepCleanup), "kind", string(process.KindOf(err)))
 		sess.emitStep(StepCleanup, string(StatusFailed))
 		return
 	}

@@ -1,23 +1,21 @@
 # internal/deploy
 
-The deploy operation (#32): prerequisites, the pre-deploy validation
-(#36), the connection environment, generation, and one
-`docker compose up -d --build`, with
-a best-effort compose down cleanup when the up fails, answered as one
-final report. Since slice 2 the run also streams: step events and the
-compose runs' redacted, coalesced output are published as they happen
-through the `Publisher` seam `httpapi` backs with the channel hub, one
-deploy per location at a time answers `busy` to a concurrent POST, and
-the status query and cancel route below read and steer the same
-in-memory state. Since #35 slice 1 this package also derives each
-pipeline's runtime status (running, stopped, failed, unknown, …) from
-compose ps and this service's operation records, pushes changes over
+The deploy operation (#32), and the stop and the recreate beside it (#33,
+their own section below). A deploy is prerequisites, the pre-deploy
+validation (#36), the connection environment, generation, and one `docker
+compose up -d --build`, with a best-effort compose down cleanup when the up
+fails, answered as one final report. Since slice 2 the run also streams:
+step events and the compose runs' redacted, coalesced output are published
+as they happen through the `Publisher` seam `httpapi` backs with the channel
+hub, one operation per location at a time answers `busy` to a concurrent
+POST of any of the three, and the status query and cancel route below read
+and steer the same in-memory state. Since #35 slice 1 this package also
+derives each pipeline's runtime status (running, stopped, failed, unknown,
+…) from compose ps and this service's operation records, pushes changes over
 the channel `status` kind and carries the derived fields on the status
-query. Container log streaming (#34, slice 1) adds one follower per
-pipeline location, owned here, feeding a bounded redacted in-memory
-ring and channel log events; its snapshot route is below.
-Stop/recreate as a user operation is #33; this package's internal
-cleanup down is not it.
+query. Container log streaming (#34, slice 1) adds one follower per pipeline
+location, owned here, feeding a bounded redacted in-memory ring and channel
+log events; its snapshot route is below.
 
 What it may import is in `agent/CLAUDE.md` (`source_test.go`):
 `internal/catalog`, `internal/codegen` (framework only),
@@ -69,7 +67,8 @@ asserts the committed offset lands under it.
 
 ## The steps, in order
 
-Each is named in the report, in this order, always all six:
+A deploy's, each named in its report, in this order, always all six (a
+stop and a recreate have their own lists, under "Stop and recreate"):
 
 1. **prerequisites** — `prereq.Check`: the Docker and Compose entries
    must be `available` (python3 and node are the image's to carry, not
@@ -143,18 +142,115 @@ deploy leaves no container or network from its partial up, asserted in
 the docker tests). Log lines carry step names and kinds only, never
 output and never a value.
 
+## Stop and recreate (#33)
+
+`Down(ctx, location)` and `Recreate(ctx, location)` stand beside `Deploy`
+and answer the same `*Report`. Their steps, always all of them, in order:
+
+- **stop**: down
+- **recreate**: prerequisites, validation, environment, generate, down,
+  up, cleanup
+
+`Deploy` and `Recreate` are one unexported `run` over a step list; the
+list is data (`deploySteps`, `recreateSteps`), and a deploy's events,
+report and log text are what they were before #33. Both downs are
+`docker compose -f generated/compose.yaml -p <project> down`, which
+removes this project's container and network and nothing else; the
+generated files, `.env` and the image stay.
+
+**A stop needs only the project name.** `open` is the catalog, the guard,
+the plan and the namer; `locate` is `open` plus the language and the
+generators, for the other two. So a stop validates, writes and generates
+nothing, never answers `unavailable` or `prerequisites`, and works on a
+pipeline that could not be deployed as it stands. A missing Docker is the
+failed down's process kind.
+
+**Nothing to stop.** A stop answers ok with no output, starts no docker
+and records nothing when `generated/compose.yaml` is certainly absent
+**and** this agent has recorded no operation for the location or its last
+record is a successful down. A never-deployed pipeline therefore still
+reads `neverDeployed` afterwards. In every other case the down runs and
+the report says what it said. The reason is a compose file deleted while
+its container runs: Compose cannot read the project, the down fails, and
+the answer must be that the container may still run, not that it is
+stopped. Compose itself exits 0 when the file is there and nothing runs,
+so a second stop is ok without a rule.
+
+**What each failure leaves running:**
+
+| Failure                                            | Report                                         | What is left                                            |
+| -------------------------------------------------- | ---------------------------------------------- | ------------------------------------------------------- |
+| a stop's down                                      | `downFailed`                                   | the container may still run                             |
+| a recreate's validation, environment or generation | that step's problem, down to cleanup `skipped` | the old container, running, its log still followed      |
+| a recreate's down                                  | `downFailed`, up and cleanup `skipped`         | the old container may still run; nothing was built      |
+| a recreate's up                                    | `upFailed`, then its cleanup                   | nothing: the pipeline is stopped                        |
+| a recreate's up and then its cleanup               | `upFailed`, cleanup `failed`                   | the old container is gone; part of the new one may stay |
+
+The order down, then up is what leaves a failed build stopped.
+`--force-recreate` is never used.
+
+**One claim.** The three operations share the one claim, the one status
+and the one cancel route. The claim starts at the operation's first step,
+so a status during a stop is at `down` from its first moment; a status
+names the step and never the operation. A cancel, and a request whose
+client goes away, ends the run's down or up as `canceled`; only the
+cleanup after a failed up has its own context.
+
+**The log.** A stop ends the follower as `stopped` before its down. A
+recreate ends it as `replaced` before its down, and its good up starts a
+new generation.
+
+**Records.** A down is recorded as `down` when it succeeds, whichever
+operation ran it. A failed one is recorded as the operation that failed,
+and a recreate's up as `recreate`.
+
+Limits:
+
+- a `pipeline.yaml` that cannot be read, or whose `id` was changed since
+  the deploy, cannot be used to stop the old container from here: the
+  project name comes from it
+- a container whose compose file was deleted before the agent restarted
+  reads as nothing to stop, because the record is in memory only
+- after a failed down the log is no longer followed, although the
+  container may still run, until the next good deploy or recreate
+- a closed page cancels its own request, and so its own stop or recreate
+
+## What a restart means for messages
+
+A recreate and a stop end the running container; a recreate then starts a
+new one. The rules a runtime stops by are in
+`internal/runtimecontract/CLAUDE.md`, "Failure and stopping".
+
+- **Downtime** runs from the down until the new container has joined its
+  consumer group. It includes the image build, because the down comes
+  first.
+- **The message in flight** either finishes and is committed, or is left
+  uncommitted and read again. The contract gives it up to 5 seconds and
+  the whole stop 10. The Python runtime does not abandon a message at 5
+  seconds: it finishes, or its step's `timeoutMs` ends it. Docker kills a
+  container that has not stopped after 10 seconds.
+- **A message can be processed twice.** One that was already produced to
+  the destination but not yet committed when the container ended is read
+  again by the new one.
+- **Reading resumes at the committed offset**, because the consumer group
+  stays the same. A group with no committed offset starts where
+  `autoOffsetReset` says, so with `latest` the messages of the downtime
+  can be skipped.
+
+This is not exactly-once.
+
 ## Streaming, single flight, status and cancel (slice 2)
 
-One deploy per location (root + directory) at a time: `Deploy` claims
-the flight before the prerequisites check and derives the run's
-context from the caller's; a concurrent POST answers kind `busy`
-(409) and touches nothing. The claim is released when the deploy
-returns, whatever path it took.
+One operation per location (root + directory) at a time: `Deploy`, `Down`
+and `Recreate` make the same claim (`acquire`) before anything else and
+derive the run's context from the caller's; a concurrent POST of any of
+the three answers kind `busy` (409) and touches nothing. The claim is
+released when the operation returns, whatever path it took.
 
-Events, in seq order per deploy (monotonic from 1, gaps only where a
+Events, in seq order per run (monotonic from 1, gaps only where a
 publisher is absent): `started`, then per step `step` events
 (`running`, then `ok`/`failed`, or `skipped` for steps never reached),
-`output` events during the up and cleanup runs, and `finished`
+`output` events during the down, up and cleanup runs, and `finished`
 carrying the final report — the same report the POST answers.
 Streaming begins once prerequisites and the location are settled
 (slice 1's order, unchanged): a pre-report failure publishes nothing
@@ -166,9 +262,9 @@ Builder-pinned bounds (`stream.go`, held by the burst/tail tests):
   **100 ms** or per **20 lines**, so a fast build log cannot fill the
   hub's 64-message client queue and disconnect a reading page.
   Consecutive lines from one step and stream ride in one event.
-- **Tail bound 200 lines**: the status query's tail and each step's
-  report `output` keep the last 200 lines of a run (the deploy-wide
-  tail across up + cleanup; each step's output its own run's last 200).
+- **Tail bound 200 lines**: the status query's tail and each step's report
+  `output` keep the last 200 lines of a run (the run-wide tail across down,
+  up and cleanup; each step's output its own run's last 200).
 - **Line cap 1024 bytes**, truncated after redaction with a
   `…[truncated]` marker.
 - The **sink never blocks**: redact, truncate, append under a mutex,
@@ -177,21 +273,20 @@ Builder-pinned bounds (`stream.go`, held by the burst/tail tests):
   disconnected by the hub, never waited for.
 
 `Status(ctx, location)` opens the pipeline (so wrong/unauthorized/
-unavailable roots map as a deploy's do), derives runtime status on
-demand under the caller's `ctx` and notes it, and answers from memory:
-running with deploy id, current step and tail; else the last finished
-report with its tail; else idle with an empty tail. `Runtime` carries
-the derived fields below on every answer. The channel has no replay —
-this query is the late subscriber's reconcile. `Cancel(ctx, location)`
-cancels the running deploy's context through the stored cancel func
-first, whatever `ctx` says (`ctx` only bounds the runtime derivation
-that follows, which is not noted or published), and answers that
-status as it stood; the run's own cleanup path then downs the partial
-project and its `finished` event carries the cancelled report — cancel
-itself claims nothing. With nothing running it is kind `notFound` (a
-wrong root still answers its own kind first) and does nothing. No
-channel command starts or cancels anything; commands stay
-subscribe/unsubscribe.
+unavailable roots map as a deploy's do), derives runtime status on demand
+under the caller's `ctx` and notes it, and answers from memory: running with
+deploy id, current step and tail; else the last finished report with its
+tail; else idle with an empty tail. `Runtime` carries the derived fields
+below on every answer. The channel has no replay — this query is the late
+subscriber's reconcile. `Cancel(ctx, location)` cancels the running
+operation's context through the stored cancel func first, whatever `ctx`
+says (`ctx` only bounds the runtime derivation that follows, which is not
+noted or published), and answers that status as it stood; after a cancelled
+up the run's own cleanup path then downs the partial project, and its
+`finished` event carries the cancelled report — cancel itself claims
+nothing. With nothing running it is kind `notFound` (a wrong root still
+answers its own kind first) and does nothing. No channel command starts or
+cancels anything; commands stay subscribe/unsubscribe.
 
 ## Runtime status (#35)
 
@@ -212,34 +307,30 @@ non-zero code, which is already `failed`); that is the stated limit of
 the real-daemon path.
 
 **Precedence**, in order: (1) container truth from
-`process.RunCompose(DockerComposePs, project, dir)` —
-`docker compose -f generated/compose.yaml -p <project> ps -a --format
-json` (NDJSON one object per line as Compose emits, or a JSON array;
-the deploy code parses stdout and maps entries); (2) the service's
-last-operation record for the location
-(`RecordOperation(location, operation, succeeded)`), written by
-`Deploy` for its up outcome and its cleanup down outcome — `#33`'s
-user-facing Down and Recreate must call the same seam when they land
-(#33 has not landed on this branch; the seam is exported and
-documented there); any recorded operation, including a failed
-recreate, makes a no-container location `stopped`; (3) the presence of
-`generated/compose.yaml` in the guard-rooted pipeline directory, the
-cross-restart witness that a deploy once generated files. When
-`compose ps` with Docker reachable fails only because
-`generated/compose.yaml` is absent (real Compose exits before listing
-when the `-f` file does not exist), the derivation treats that as no
-containers and falls through to the record and compose-presence
-precedence; a ps failure while Docker is reachable and the compose
-file is present is `unknown` without a reason. Docker unreachable maps
-to `unknown` **with** `reason`, never `stopped`: ps `notFound` is
-`notInstalled`; a daemon or permission stderr is `daemonUnreachable`
-or `permissionDenied` (`prereq.DockerFailure` shares the probe's
-classifier); a timed-out/canceled ps is `timedOut`; a generic ps
-failure consults `prereq.Check`, taking Docker's kind when it is not
-`available` (`daemonUnreachable`, `failed`, …) and otherwise staying
-`unknown` without a reason. The `statusReason` values mirror prereq's
-Docker kinds: `notInstalled`, `daemonUnreachable`, `permissionDenied`,
-`failed`, `timedOut`, `unsupported`.
+`process.RunCompose(DockerComposePs, project, dir)` — `docker compose -f
+generated/compose.yaml -p <project> ps -a --format json` (NDJSON one object
+per line as Compose emits, or a JSON array; the deploy code parses stdout
+and maps entries); (2) the service's last-operation record for the location
+(`RecordOperation(location, operation, succeeded)`), written by `Deploy` and
+`Recreate` for their up outcome and their cleanup down outcome, and by
+`Down` and `Recreate` for their down outcome; any recorded operation,
+including a failed recreate, makes a no-container location `stopped`; (3)
+the presence of `generated/compose.yaml` in the guard-rooted pipeline
+directory, the cross-restart witness that a deploy once generated files.
+When `compose ps` with Docker reachable fails only because
+`generated/compose.yaml` is absent (real Compose exits before listing when
+the `-f` file does not exist), the derivation treats that as no containers
+and falls through to the record and compose-presence precedence; a ps
+failure while Docker is reachable and the compose file is present is
+`unknown` without a reason. Docker unreachable maps to `unknown` **with**
+`reason`, never `stopped`: ps `notFound` is `notInstalled`; a daemon or
+permission stderr is `daemonUnreachable` or `permissionDenied`
+(`prereq.DockerFailure` shares the probe's classifier); a timed-out/canceled
+ps is `timedOut`; a generic ps failure consults `prereq.Check`, taking
+Docker's kind when it is not `available` (`daemonUnreachable`, `failed`, …)
+and otherwise staying `unknown` without a reason. The `statusReason` values
+mirror prereq's Docker kinds: `notInstalled`, `daemonUnreachable`,
+`permissionDenied`, `failed`, `timedOut`, `unsupported`.
 
 A limit follows from that: if `generated/compose.yaml` is deleted by
 hand while its container still runs, Compose cannot list the project,
@@ -249,7 +340,7 @@ again writes the file and corrects it.
 
 **Cadence and transport.** A derivation loop ticks every
 **statusInterval = 2 s** over the locations the service has a record
-for (a deploy or status query adds one) whose pipeline has a
+for (a deploy, stop, recreate or status query adds one) whose pipeline has a
 subscriber: right before each derivation the tick asks
 `Publisher.Subscribed(pipelineID)` and skips the location when nobody
 receives that pipeline, or when its pipeline id is not known yet; with
@@ -304,9 +395,10 @@ with no viewers:
   new follower starts and the old ring stays queryable with `ended:
 replaced`. A deploy blocked earlier (by validation, an environment
   refusal or a generation failure) never reaches that stop, so the
-  running follower keeps its generation and keeps following.
-  Cleanup-down stops the follower as `stopped` before down
-  (`stopFollower`, the one-method seam #33's Down/Recreate will call).
+  running follower keeps its generation and keeps following. A
+  recreate stops it as `replaced` just before its down, a stop as
+  `stopped` just before its own, and cleanup-down as `stopped` before
+  down.
   The follower's own process exit is `stopped` on exit 0 and `failed`
   on an error (non-zero exit, signal, timeout); each follower ends
   once, publishing one `ended` event and retaining its ring. One
@@ -357,7 +449,7 @@ firstSeq?, droppedBefore, lines}`). Before any follower has run it
   answers `{following: false, lastSeq: 0, droppedBefore: 0, lines:
 []}` with no generation. A viewer subscribes first and then reads
   the snapshot, deduplicating by `(generation, seq)`. `following` is
-  false after cleanup-down and `ended` keeps the reason.
+  false after a stop or a cleanup-down and `ended` keeps the reason.
 
 Probe verdicts (Docker 29.1.3 client/server, Docker Compose v5.5.0):
 
@@ -415,16 +507,16 @@ this path.
   200 redacted lines (the bound above). The full live stream exists
   only for subscribers at the time; a failure whose text scrolled out
   of the tail is in the channel stream, not the report.
-- **Bounds.** Stdout is still capped at 8 MiB counted inside
-  `process` before any redaction: one byte more kills the run as
-  `outputTooLarge`, mapped to problem `upFailed` with
-  `processKind: outputTooLarge`. Lines already streamed stay streamed
-  (the tail holds them); the non-streaming capture that slice 1
-  discarded on overflow is gone with the capture itself. Stderr is no
-  longer first-64-KiB retention for these entries: streaming delivers
-  every stderr line to the sink (which tail-bounds it), and `process`
-  still retains its first `MaxStderr` bytes in the returned `Output`,
-  which deploy ignores on the streaming path.
+- **Bounds.** Stdout is still capped at 8 MiB counted inside `process`
+  before any redaction: one byte more kills the run as `outputTooLarge`,
+  mapped to problem `upFailed` (`downFailed` for the down step) with
+  `processKind: outputTooLarge`. Lines already streamed stay streamed (the
+  tail holds them); the non-streaming capture that slice 1 discarded on
+  overflow is gone with the capture itself. Stderr is no longer first-64-KiB
+  retention for these entries: streaming delivers every stderr line to the
+  sink (which tail-bounds it), and `process` still retains its first
+  `MaxStderr` bytes in the returned `Output`, which deploy ignores on the
+  streaming path.
 - **Redaction, at the sink.** The sink redacts each line through
   `connectionenv.Mapping.Redact(plan, …)` — every resolved credential
   value (SASL username and password, each TLS variable's base64 value,
@@ -446,8 +538,8 @@ this path.
   hand-set user value is not one the mapping resolved and is not
   redacted. Deploy never runs `docker compose config`, which would
   expand the environment into output.
-- **The HTTP write deadline.** The handler extends the connection's
-  write deadline to 15 minutes for this route alone
+- **The HTTP write deadline.** The deploy, down and recreate handlers
+  extend the connection's write deadline to 20 minutes
   (`internal/httpapi/CLAUDE.md`); the bounds above are what fit inside
   it.
 
@@ -455,30 +547,31 @@ this path.
 
 `POST /api/pipelines/deploy` (strict `{root, directory?}` body, 8192-byte
 cap) is in `internal/httpapi` (`deploy.go` there): a nil service is the
-uniform rejection, failures are `DeployError` kinds with fixed
-sentences (`prerequisites` also carries the entries' sentences, a
-second concurrent deploy `busy` at 409), and a ran deploy answers
-`DeployReport` at 200. Beside it, slice 2's `GET
-/api/pipelines/deploy?root=&directory=` answers `DeployStatus`, and
-`POST /api/pipelines/deploy/cancel` (the same strict body) cancels the
-running deploy and answers its status as it stood. #34 slice 1 adds
-`GET /api/pipelines/logs?root=&directory=` answering `DeployLogs` from
-the follower's ring, with the same location `DeployError` kinds as the
-status query and a nil service answering the uniform rejection. The
-schema is `schema/deploy.schema.json`; error kinds, pairings (six steps
-in order, output only on up/cleanup, findings always present and empty
-when clean, `blockId` absent exactly on a pipeline-level finding,
-`syntaxUnchecked` only as a warning and the other five kinds only as
-errors, the validation step failed exactly when an error-level finding
-is reported, problem exactly when a step failed with `validationFailed`
-only on the failed validation step, each other problem field with
-exactly its kind; a status's step exactly while running, no report
-while running, and #35's derived state/reason/exitCode/derivedAt
+uniform rejection, failures are `DeployError` kinds with fixed sentences
+(`prerequisites` also carries the entries' sentences, a second concurrent
+operation `busy` at 409), and a ran deploy answers `DeployReport` at 200.
+`POST /api/pipelines/down` and `POST /api/pipelines/recreate` (#33) take the
+same body and answer the same report or errors. Beside them, slice 2's `GET
+/api/pipelines/deploy?root=&directory=` answers `DeployStatus`, and `POST
+/api/pipelines/deploy/cancel` (the same strict body) cancels the running
+operation and answers its status as it stood. #34 slice 1 adds `GET
+/api/pipelines/logs?root=&directory=` answering `DeployLogs` from the
+follower's ring, with the same location `DeployError` kinds as the status
+query and a nil service answering the uniform rejection. The schema is
+`schema/deploy.schema.json`; error kinds, pairings (one operation's steps in
+order, output only on down/up/cleanup, `downFailed` exactly when the down
+step failed, findings always present and empty when clean, `blockId` absent
+exactly on a pipeline-level finding, `syntaxUnchecked` only as a warning and
+the other five kinds only as errors, the validation step failed exactly when
+an error-level finding is reported, problem exactly when a step failed with
+`validationFailed` only on the failed validation step, each other problem
+field with exactly its kind; a status's step exactly while running, no
+report while running, and #35's derived state/reason/exitCode/derivedAt
 pairings; a logs snapshot's generation/following/ended, firstSeq/lines,
-contiguous seqs, lastSeq and droppedBefore) are held by the shared
-fixtures in both toolchains. The status route carries the derived
-runtime fields on every answer; changed runtime status is pushed as a
-channel `status` message by `httpapi`'s publisher adapter.
+contiguous seqs, lastSeq and droppedBefore) are held by the shared fixtures
+in both toolchains. The status route carries the derived runtime fields on
+every answer; changed runtime status is pushed as a channel `status` message
+by `httpapi`'s publisher adapter.
 
 ## Tests
 
@@ -540,6 +633,23 @@ Feature first, through the real surfaces:
   the empty-entrypoint required-config case is schema-invalid too and
   `Check`-only; no Docker daemon or broker is needed for these tests
   (the fake docker on PATH covers probes and absence of compose calls).
+- `stop_test.go` (#33) — the same fake docker, with the modes
+  `sleepdown` and `echoenvdown` beside the older ones: a stop's exact
+  one docker call, report, events, unchanged files and log end reason;
+  the nothing-to-stop rule from both sides (second stop, never deployed,
+  no docker on PATH, a deleted compose file with and without a
+  successful down on record); a stop of a pipeline that could not be
+  deployed; a failed down; a recreate's order, events and log
+  generations, on a deployed and a never-deployed pipeline; a recreate
+  that fails before, in and after its down; `busy` for every pair of
+  operations; cancel in a stop's down and in a recreate's down and up,
+  with the claim free afterwards; the status step during a stop; and a
+  credential echoed by the down absent from every surface.
+  `internal/httpapi/deploy_down_test.go` holds the two routes. Harness
+  limits: the fake docker says what a down did, so that Compose really
+  removes one project and not its sibling is the gated tests' to hold,
+  and that a real down fails without its compose file and succeeds with
+  nothing running was checked by hand on Compose v5.5.0.
 - `runtime_status_test.go` (#35) — the same fake docker with canned
   compose ps JSON through the real derivation surface: the state
   matrix (running, restarting, exited-0 → stopped+exitCode 0,
@@ -595,22 +705,26 @@ Feature first, through the real surfaces:
   `stream_test.go` hold the follower entry and follow mode; shared
   schema fixtures add the `logs` shape and its pairing violations.
   `docker_test.go` also has a real-follower case (below).
-- `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it
-  unset): real build+up of a fixture service (no Kafka), a deliberate
-  build failure (`RUN echo planted-build-boom && exit 1`) reporting
-  the marker in its retained output with no container or network
-  left, double-deploy asserting exactly one running container,
-  `TestDeployDockerLogFollowerCapturesRestartsAndEndsOnDown` (real
-  compose logs capture the container's post-attach lines as `out`,
-  survive `docker restart`, and end `stopped` with the ring retained on
-  compose down), a
-  cancel mid-build (`RUN sleep 45`, canceled at 3 s) leaving no
-  container or network, cleanup down included, and the runtime-status
-  transition running→down→stopped (neverDeployed before deploy, running
-  after up, stopped after real compose down + operation record, and
-  stopped on a fresh store from the generated compose file alone).
-  Checked 2026-12-13: Docker 29.1.3 (client and server), Docker Compose
-  v5.5.0, BuildKit v0.26.2 (buildx v0.23.0). Run them with:
+- `docker_test.go` (**gated `KPV_TEST_DOCKER`**, skips naming it unset):
+  real build+up of a fixture service (no Kafka), a deliberate build failure
+  (`RUN echo planted-build-boom && exit 1`) reporting the marker in its
+  retained output with no container or network left, double-deploy asserting
+  exactly one running container,
+  `TestDeployDockerLogFollowerCapturesRestartsAndEndsOnDown` (real compose
+  logs capture the container's post-attach lines as `out`, survive `docker
+restart`, and end `stopped` with the ring retained on compose down), a
+  cancel mid-build (`RUN sleep 45`, canceled at 3 s) leaving no container or
+  network, cleanup down included, the runtime-status transition
+  running→down→stopped (neverDeployed before deploy, running after up,
+  stopped after a real `Down`, and stopped on a fresh store from the
+  generated compose file alone), and #33's three:
+  `TestDeployDockerStopLeavesASiblingPipelineRunning` (the container and
+  network of one are gone, its sibling in the same root still runs, a second
+  stop and a stop of a never-deployed one are ok),
+  `TestDeployDockerRecreateGivesANewContainer` and
+  `TestDeployDockerRecreateWithAFailingBuildEndsStopped`. The ones before
+  #33 were checked 2026-12-13: Docker 29.1.3 (client and server), Docker
+  Compose v5.5.0, BuildKit v0.26.2 (buildx v0.23.0). Run them with:
 
   ```sh
   cd agent && KPV_TEST_DOCKER=1 go test ./internal/deploy/ -count=1 -v -run '^TestDeployDocker'
@@ -632,7 +746,11 @@ Feature first, through the real surfaces:
   whose topic and group already hold an earlier run's record. A
   hand-set `.env` line holding a value with `$`, `#`, `=`, quotes and
   spaces is asserted byte-for-byte from inside the deployed container
-  (compared, never printed). Then compose down, clean. Checked
+  (compared, never printed). Then a `Recreate` gives a new container,
+  one more record with the same key is produced, and the group's offset
+  reaches before+2 in the same `kpv-orders`; that nothing is processed
+  twice is not asserted, because it is not promised. Then `Down`, clean.
+  The deploy part was checked
   2026-12-13 with the versions above and
   `apache/kafka:4.4.0@sha256:833b867a…` brokers:
 

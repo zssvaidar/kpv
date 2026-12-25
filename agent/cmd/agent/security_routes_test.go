@@ -327,6 +327,7 @@ var (
 	probeKinds        = []string{"invalid", "notFound", "prerequisites", "io"}
 	generatedKinds    = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "changed", "generator", "io"}
 	deployKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "unavailable", "prerequisites", "busy", "io"}
+	downKinds         = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "busy", "io"}
 	deployStatusKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "io"}
 	importKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "alreadyPipeline", "noCandidate", "noSupportedLanguage", "notCandidate", "tooLarge", "notText", "unavailable", "parseFailed", "io"}
 	sampleKinds       = []string{"invalid", "notFound", "topicMissing", "dns", "tls", "auth", "advertisedListener", "timeout", "busy", "io"}
@@ -482,6 +483,21 @@ var routeTable = map[string]routeRow{
 	// no connection and its .env holds no bootstrap variable, so the
 	// answer is a 200 report and nothing is generated or written.
 	"POST /api/pipelines/deploy": {
+		body: []string{"root", "directory"}, cap: deployCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployKinds, text: "directory",
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The stop (#33). Its valid request stops the fixture pipeline, which
+	// was never deployed: a 200 report whose down step is ok, and no
+	// docker is started.
+	"POST /api/pipelines/down": {
+		body: []string{"root", "directory"}, cap: deployCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: downKinds, text: "directory",
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The recreate (#33). Its valid request stops at the environment
+	// step as the deploy's does, before its down.
+	"POST /api/pipelines/recreate": {
 		body: []string{"root", "directory"}, cap: deployCap,
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: deployKinds, text: "directory",
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
