@@ -1806,6 +1806,118 @@ func TestConflictsAFileThatDoesNotParseBlocksTheSaveAndNotTheRepair(t *testing.T
 	})
 }
 
+// TestConflictsAnUnreadableTrackedFileDoesNotOpenTheSaveGate: the save's
+// pre-check visits every tracked file, so a file it cannot read, which
+// answers a fault, never hides another that does not parse, whichever sorts
+// first. A file that cannot be read blocks nothing by itself, and a file that
+// did not parse and is now a link no longer blocks either, because what the
+// parser refused is not what is on disk. The apply gate still answers the
+// file it cannot read.
+func TestConflictsAnUnreadableTrackedFileDoesNotOpenTheSaveGate(t *testing.T) {
+	const otherPath = "src/a.go"
+	broken := "\nfunc broken( {\n"
+	// track answers a tree with src/a.go and src/main.go tracked through the
+	// query route while both are good, and a good src/target.go, tracked by
+	// nothing, for a link to point at.
+	track := func(t *testing.T) *conflictTree {
+		t.Helper()
+		tree := newConflictTree(t, nil)
+		tree.write(t, otherPath, conflictConsumers("a.in"))
+		tree.write(t, "src/target.go", conflictConsumers("target.in"))
+		reportOfAnswer(t, tree.query(t, otherPath))
+		reportOfAnswer(t, tree.query(t, conflictSourcePath))
+		return tree
+	}
+	link := func(t *testing.T, tree *conflictTree, path string) {
+		t.Helper()
+		at := filepath.Join(tree.dir, filepath.FromSlash(path))
+		if err := os.Remove(at); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(tree.dir, "src", "target.go"), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// refused asserts the save answers conflict with the report naming path
+	// as parseFailed, and that pipeline.yaml keeps its bytes.
+	refused := func(t *testing.T, tree *conflictTree, path string) {
+		t.Helper()
+		yaml := filepath.Join(tree.dir, "pipeline.yaml")
+		before, err := os.ReadFile(yaml)
+		if err != nil {
+			t.Fatal(err)
+		}
+		failure := conflictFailureOf(t, tree.savePipeline(t), ConflictErrorKindConflict)
+		if failure.Report == nil {
+			t.Fatal("the refused save carries no report")
+		}
+		found := false
+		for _, file := range failure.Report.Files {
+			if string(file.Path) == path && file.State == ConflictFileStateParseFailed {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("want %s as parseFailed in the report, got %+v", path, failure.Report.Files)
+		}
+		if after, err := os.ReadFile(yaml); err != nil || string(after) != string(before) {
+			t.Fatalf("a refused save wrote pipeline.yaml: %v", err)
+		}
+	}
+
+	t.Run("the unreadable file sorts last", func(t *testing.T) {
+		tree := track(t)
+		tree.write(t, otherPath, conflictConsumers("a.in")+broken)
+		link(t, tree, conflictSourcePath)
+		refused(t, tree, otherPath)
+	})
+
+	t.Run("the unreadable file sorts first", func(t *testing.T) {
+		tree := track(t)
+		link(t, tree, otherPath)
+		tree.editSource(t, conflictSourceWith("orders.in")+broken)
+		refused(t, tree, conflictSourcePath)
+	})
+
+	t.Run("the repair opens the save", func(t *testing.T) {
+		tree := track(t)
+		link(t, tree, otherPath)
+		tree.editSource(t, conflictSourceWith("orders.in")+broken)
+		refused(t, tree, conflictSourcePath)
+
+		if answer := tree.writeSourceRoute(t, conflictSourceWith("orders.in")); answer.Status != http.StatusOK {
+			t.Fatalf("the repair through the source route answered %s", answer)
+		}
+		savedFrom(t, tree.savePipeline(t))
+	})
+
+	t.Run("an unreadable file alone", func(t *testing.T) {
+		tree := track(t)
+		link(t, tree, otherPath)
+		savedFrom(t, tree.savePipeline(t))
+	})
+
+	t.Run("a file that did not parse becomes a link", func(t *testing.T) {
+		tree := track(t)
+		tree.write(t, otherPath, conflictConsumers("a.in")+broken)
+		refused(t, tree, otherPath)
+
+		link(t, tree, otherPath)
+		savedFrom(t, tree.savePipeline(t))
+	})
+
+	t.Run("the apply still answers the unreadable file", func(t *testing.T) {
+		tree := track(t)
+		revision := tree.stage(t, workcopy.Change{Path: "src/extra.go", Text: []byte("package main\n")})
+		tree.write(t, otherPath, conflictConsumers("a.in")+broken)
+		link(t, tree, conflictSourcePath)
+
+		before := sourcetest.Snapshot(t, tree.root)
+		conflictFailureOf(t, tree.apply(t, revision), ConflictErrorKindLink)
+		sameTree(t, tree.root, before)
+	})
+}
+
 // TestConflictsAnOpaqueStageThatBecomesTypedIsNeverAutoUpdated is the other
 // direction of TestAStageThatBecomesOpaqueIsAConflictWithBothVersions: a stage
 // the graph only holds as opaque code becomes a typed block, which takes a new

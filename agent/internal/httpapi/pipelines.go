@@ -182,9 +182,12 @@ func (g *guard) pipelinesSaveRoute() http.HandlerFunc {
 // save of the graph is refused with the report, as an apply is; the source
 // write stays open, because it is how the file is repaired. A standing
 // conflict, a missing file, a warning or a parser that could not run blocks
-// nothing here. The check runs Precheck, so it takes no update. A Precheck
-// error lets the save go on to Save, which gives its own answer for the
-// location; a nil service gates nothing.
+// nothing here. The check runs Precheck, so it takes no update. Precheck
+// visits every tracked file and answers its report beside the first file it
+// could not read, so the save is refused when any file it read does not parse,
+// error or not. A Precheck error with no report (the pipeline did not open, or
+// its language has no parser) lets the save go on to Save, which gives its own
+// answer for the location; a nil service gates nothing.
 func (g *guard) unparseableSource(r *http.Request, location catalog.Location) *conflicts.Report {
 	if g.conflicts == nil {
 		return nil
@@ -192,6 +195,8 @@ func (g *guard) unparseableSource(r *http.Request, location catalog.Location) *c
 	report, err := g.conflicts.Precheck(r.Context(), location, g.stagedPaths(location))
 	if err != nil {
 		g.logger.Debug("a save's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
+	}
+	if report == nil {
 		return nil
 	}
 	for _, file := range report.Files {

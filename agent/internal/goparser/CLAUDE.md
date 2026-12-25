@@ -148,11 +148,13 @@ Every warning it writes is one of these sentences (`document.go`):
 - a syntax error: Go's own first message with its line, "<message>
   (line <n>)", without the text Go copied from the file into it
   (`withoutSource`): an identifier or literal after "found", and the rest of
-  an invalid `//line` directive. The status is `unparseable`. The partial tree
-  `go/parser` returns is never read: a stage recognized in half a file would
-  be a stage the deployed program does not hold. An empty or whitespace-only
-  file is `unparseable` too, because Go needs a package clause ("expected
-  'package', found 'EOF'"), and has no region
+  an invalid `//line` directive. A scanner error can still name the one
+  character it stopped at ("illegal character U+000C"). The status is
+  `unparseable`. The partial tree `go/parser` returns is never read: a stage
+  recognized in half a file would be a stage the deployed program does not
+  hold. An empty or whitespace-only file is `unparseable` too, because Go
+  needs a package clause ("expected 'package', found 'EOF'"), and has no
+  region
 - anything else that goes wrong, a recovered panic included: "Go could not
   parse this file (<value>)."
 

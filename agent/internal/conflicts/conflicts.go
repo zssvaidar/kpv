@@ -206,7 +206,9 @@ type File struct {
 	// it, which is what blocks a pipeline save in internal/httpapi. A parser
 	// that could not run (no python3, a timeout, a crash) leaves it false,
 	// because that says nothing about the file, and so never blocks a save.
-	// It is internal and not in the schema.
+	// A trigger that could not read the file, or map its reparse, clears it
+	// and keeps the rest of the file as it was. It is internal and not in
+	// the schema.
 	Unparseable bool
 }
 
@@ -261,8 +263,10 @@ type snapshot struct {
 	messages []string
 	stages   []*stage
 	findings []Finding
-	// unparseable is File.Unparseable: the last trigger's parser read the
-	// file and refused it.
+	// unparseable is File.Unparseable: the last trigger that read the file
+	// handed it to the parser, which refused it. A trigger that cannot read
+	// or map the file clears it, because the bytes the parser refused are no
+	// longer what it found.
 	unparseable bool
 	// established is whether the file has held a good parse at least once.
 	// A parse failure or a missing file never sets it, and nothing resets it.
@@ -386,11 +390,23 @@ func (s *Store) Check(ctx context.Context, location catalog.Location, staged fun
 // finds is reported, and taken, by the next Derive or Check. The apply gate
 // and the pipeline-save gate in internal/httpapi run it on every apply and
 // every save, because a request that goes through shows nobody the report.
-// Its errors are Check's.
+//
+// Unlike Check it does not stop at a file it cannot read: it visits every
+// tracked file and answers the report as it then stands together with the
+// first fault in path order, so the save gate still sees a file that does not
+// parse when another one is a link. The apply gate reads the fault first and
+// answers it. A pipeline that does not open, or a language with no parser,
+// fails before any file is visited and answers a nil report with its fault,
+// as Check does. Its errors are Check's.
 func (s *Store) Precheck(ctx context.Context, location catalog.Location, staged func(path string) bool) (*Report, error) {
 	return s.check(ctx, location, staged, false)
 }
 
+// check is Check when advance is set and Precheck when it is not. Every
+// tracked file is visited in path order. Check stops at the first fault and
+// answers a nil report, so it takes no update; Precheck visits the rest and
+// answers the report beside the first fault, and takes no update either way.
+// With no fault the error is a plain nil, never a nil *Error.
 func (s *Store) check(ctx context.Context, location catalog.Location, staged func(path string) bool, advance bool) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -402,12 +418,23 @@ func (s *Store) check(ctx context.Context, location catalog.Location, staged fun
 	if len(files) == 0 {
 		return s.reportLocked(location), nil
 	}
+	var first *Error
 	for _, path := range sortedPaths(files) {
-		if fault := s.visit(ctx, location, language, path, true, isStaged(staged, path)); fault != nil {
+		fault := s.visit(ctx, location, language, path, true, isStaged(staged, path))
+		if fault == nil {
+			continue
+		}
+		if advance {
 			return nil, fault
+		}
+		if first == nil {
+			first = fault
 		}
 	}
 	report := s.reportLocked(location)
+	if first != nil {
+		return report, first
+	}
 	if advance {
 		s.advancePending(location)
 	}
@@ -630,6 +657,11 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 // first derivation, which derived nothing, and the missing state for one that
 // was tracked, whose last good state stands. staged is whether the file has a
 // staged change, which compare reads.
+//
+// A tracked file that cannot be read, or whose reparse cannot be mapped,
+// answers the fault with its unparseable flag cleared and the rest of its
+// snapshot as it was: what the parser refused before is not what is on disk
+// now, so it no longer blocks a save. An untracked file gets no snapshot.
 func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked, staged bool) *Error {
 	file, err := s.catalog.ReadSource(location, path)
 	if err != nil {
@@ -638,6 +670,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 			s.markMissing(location, path)
 			return nil
 		}
+		s.clearUnparseable(location, path)
 		s.logger.Debug("a source file was not read for a conflict check", "kind", string(fault.Kind))
 		return fault
 	}
@@ -649,6 +682,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 	}
 	mapped, mapErr := mapping.Map(result, source, language)
 	if mapErr != nil {
+		s.clearUnparseable(location, path)
 		s.logger.Debug("a reparse could not be mapped", "kind", string(KindIO))
 		return &Error{Kind: KindIO}
 	}
@@ -764,6 +798,14 @@ func (s *Store) markParseFailed(location catalog.Location, path, sha string, mes
 	file.messages = append([]string{}, messages...)
 	file.findings = []Finding{{Outcome: ParseFailed, Reason: ReasonParseFailed, Reliability: Unreliable, Message: Messages[ReasonParseFailed]}}
 	s.logger.Debug("a tracked source file no longer parses", "state", string(ParseFailure), "warnings", len(messages))
+}
+
+// clearUnparseable clears the unparseable flag of a tracked file and changes
+// nothing else; a file with no snapshot gets none. The caller holds the mutex.
+func (s *Store) clearUnparseable(location catalog.Location, path string) {
+	if file := s.sessions[key(location)][path]; file != nil {
+		file.unparseable = false
+	}
 }
 
 // snapshotFor is the snapshot of one file, created empty when the pipeline or

@@ -129,7 +129,11 @@ The pipeline endpoints (`pipelines.go`, #48, #78)
   its parser and refused, the save answers the `ConflictError` kind
   `conflict` (409) with the report (`writeConflictBlocked`) and writes
   nothing. Conflicts, missing files, warnings and a parser that could not run
-  do not block it, and a `Precheck` error lets `catalog.Save` answer
+  do not block it. `Precheck` visits every tracked file and answers its report
+  beside the first file it could not read, so the save is refused when any
+  file it read does not parse, error or not; a file it cannot read blocks
+  nothing by itself, and a `Precheck` error with no report (a pipeline that
+  does not open, no parser) lets `catalog.Save` answer
 
 The source file endpoints (`sources.go`, #87)
 
