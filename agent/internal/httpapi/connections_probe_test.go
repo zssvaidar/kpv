@@ -21,10 +21,15 @@ type fakeProber struct {
 	result probe.Result
 	err    error
 	calls  []struct{ name, topic string }
+	// onProbe, when set, runs as the engine is called.
+	onProbe func()
 }
 
 func (f *fakeProber) Probe(_ context.Context, name, topic string) (probe.Result, error) {
 	f.calls = append(f.calls, struct{ name, topic string }{name, topic})
+	if f.onProbe != nil {
+		f.onProbe()
+	}
 	return f.result, f.err
 }
 
@@ -196,8 +201,8 @@ func (w *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 
 func (w *deadlineRecorder) Unwrap() http.ResponseWriter { return w.ResponseWriter }
 
-// A first check builds the probe image, which legitimately takes minutes,
-// so the route extends the write deadline past the server's 30 seconds
+// A first check may wait for another check's image build and then build
+// itself, 5 minutes each, so the route extends the write deadline past both
 // before the engine runs; an invalid body is refused first and sets none.
 func TestTheProbeRouteExtendsTheWriteDeadlinePastTheServers(t *testing.T) {
 	prober := &fakeProber{result: probe.Result{Reachable: true, Authenticated: true, CheckedWith: probe.CheckedWith}}
@@ -206,20 +211,19 @@ func TestTheProbeRouteExtendsTheWriteDeadlinePastTheServers(t *testing.T) {
 	before := time.Now()
 	recorder := httptest.NewRecorder()
 	writer := &deadlineRecorder{ResponseWriter: recorder}
+	setWhenCalled := false
+	prober.onProbe = func() { setWhenCalled = writer.set }
 	request := httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{"name":"orders-kafka"}`))
 	request.Header.Set("Content-Type", jsonType)
 	handler(writer, request)
 	if recorder.Code != http.StatusOK {
 		t.Fatalf("want 200, got %d: %s", recorder.Code, recorder.Body)
 	}
-	if !writer.set {
-		t.Fatal("the route set no write deadline")
+	if !setWhenCalled {
+		t.Fatal("the write deadline was not set when the engine was called")
 	}
-	if until := writer.deadline.Sub(before); until < probeWriteTimeout-time.Second || until > probeWriteTimeout+time.Second {
-		t.Fatalf("write deadline is %s away, want about %s", until, probeWriteTimeout)
-	}
-	if probeWriteTimeout <= writeTimeout {
-		t.Fatalf("probeWriteTimeout %s does not extend the server's %s", probeWriteTimeout, writeTimeout)
+	if until := writer.deadline.Sub(before); until <= 12*time.Minute {
+		t.Fatalf("write deadline is %s away, want more than the 12 minutes a check may take", until)
 	}
 
 	recorder = httptest.NewRecorder()
@@ -227,7 +231,7 @@ func TestTheProbeRouteExtendsTheWriteDeadlinePastTheServers(t *testing.T) {
 	request = httptest.NewRequest(http.MethodPost, "/api/connections/probe", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", jsonType)
 	handler(writer, request)
-	if recorder.Code != http.StatusBadRequest || writer.set {
+	if recorder.Code != http.StatusBadRequest || writer.set || len(prober.calls) != 1 {
 		t.Fatalf("an invalid body got %d with a deadline set %v", recorder.Code, writer.set)
 	}
 }

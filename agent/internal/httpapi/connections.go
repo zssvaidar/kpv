@@ -46,16 +46,15 @@ const maxConnectionRequestBytes = 256 << 10
 const maxProbeRequestBytes = 8 << 10
 
 // probeWriteTimeout extends the connection's write deadline for the probe
-// route alone, as deployWriteTimeout does for deploy: a check builds the
-// probe image on its first run (the process table's own bound is 5 minutes)
-// and the server's 30-second write timeout would expire under a healthy
-// first check and drop the answer. The sequential worst case — the two
-// prerequisite probes (5 seconds each), the image inspect (30 seconds), the
-// build (5 minutes), the run's 45-second backstop behind the engine's 30,
-// and the forced removal (30 seconds) — stays under seven minutes; ten
-// covers it with margin. Setting it fails quietly where the writer cannot
-// (a test recorder), which changes nothing there.
-const probeWriteTimeout = 10 * time.Minute
+// route alone, as deployWriteTimeout does for deploy: the server's 30-second
+// write timeout would otherwise expire under a healthy first check and drop
+// its answer. The engine builds one image at a time, so a first check may
+// wait for another check's build (5 minutes in internal/process's table) and
+// then build itself (5 minutes more); the prerequisite probes, the inspects,
+// the run and the forced removal are bounded at under 2 minutes together. 15
+// minutes covers all of it with margin. Setting it fails quietly where the
+// writer cannot (a test recorder), which changes nothing there.
+const probeWriteTimeout = 15 * time.Minute
 
 // connectionNameShape and connectionTopicShape are the two schema rules a
 // probe body is checked against before anything looks a connection up. They
