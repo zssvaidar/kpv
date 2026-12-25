@@ -184,7 +184,8 @@ Rules a change can break
   (`unsavedEdits`, `samePipeline` in `graph/edit.ts`), so an edit put back as
   it was counts as nothing to save; the baseline is the pipeline that was
   sent, not the one on screen when the answer arrives. Going back to the list
-  with unsaved edits, unsaved code, or both asks one question first
+  with unsaved edits, unsaved code, an unsaved message set (#28), or any of
+  them together asks one question first
   (`leaveQuestion` in `shell/App.tsx`, `confirm`); the control stays while
   disconnected, disabled with the connection state as the reason, as the code
   editor's Save is. There is no `beforeunload` guard, as there is none for
@@ -308,6 +309,32 @@ Rules a change can break
   sample has no timestamp type; never guess one. Words are exhaustive records
   over the sample enums (`words.ts`). A Save of the pipeline replaces the
   opened entry, so the section starts again: closed, with no result
+- the message editor (`src/messages/`, #28): an opened pipeline shows a
+  "Test messages" button (`messages-summary`) beside the sampled messages
+  one, which opens `MessagesPanel` in the footer after that section; a
+  fixture pipeline has neither. It lists, opens, saves and deletes the named
+  sets in the pipeline's `kpv-messages.json` through `client.ts`'s
+  `listMessageSets`, `readMessageSet`, `saveMessageSet` and
+  `deleteMessageSet`, and "Use in a message set" below a selected sample
+  pastes it into the open set, or into a new one. `model.ts` is pure: a
+  payload's type is what the person chose, never inferred, so text that looks
+  like JSON stays text, a sample pastes as text, changing the type leaves the
+  text alone, and invalid JSON blocks Save until it is fixed or made plain
+  text. A null header value in a sample pastes as empty, with a note.
+  `controller.ts` runs one request at a time. The agent's hash guards the
+  whole file, not one set: a save sends `base`, the hash the draft was read
+  or checked at, and never another. `stale` is derived (the list's hash is
+  not `base`), never stored; a refused save only reads the list again.
+  `check()` ("Check again") reads the list and the set, moves `base`, and
+  says whether this set changed, only others did or it is gone; it never
+  drops or changes what was typed. Renaming an open set saves a second one
+  and the first stays; a name another set has is refused by the page, because
+  the agent replaces a set of the same name without saying so. The controller
+  is kept per location (`messagesKey` in `shell/App.tsx`), not per opened
+  entry like the sections above: a Save of the pipeline replaces the entry,
+  and what was typed here must outlive it. Going back to the list drops it,
+  after asking. `kpv-messages.json` at the top of a pipeline directory is
+  reserved as `pipeline.yaml` is, ignoring case, and opens no code tab
 - the import flow (`src/import/`, #96, slice C): the pipeline list offers an
   `Import` for each directory the agent lists as importable — an authorized
   root (#63) or a directory directly inside one that holds no `pipeline.yaml`
@@ -370,6 +397,10 @@ Development (`pnpm dev`, `dev/`)
   client's `fetch` is wrapped only to add the `Origin` header a browser adds,
   which the agent requires. Because the dev project now type-checks the page
   client, `tsconfig.node.json` carries the DOM libs as well as the Node types
+- `dev/messages.test.ts` (#28) starts the agent the same way, creates a
+  pipeline through the client and drives the messages controller against it:
+  what `kpv-messages.json` holds after a save, the same draft opened again,
+  two editors of one file, and `pipeline.yaml` keeping its bytes throughout
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out
