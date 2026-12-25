@@ -11,6 +11,7 @@ import (
 	"go/token"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 // checkEvery is how many AST nodes the walk visits between two looks at the
@@ -67,9 +68,32 @@ func syntaxMessage(err error) string {
 	var list scanner.ErrorList
 	if errors.As(err, &list) && len(list) > 0 {
 		list.Sort()
-		return fmt.Sprintf("%s (line %d)", list[0].Msg, list[0].Pos.Line)
+		return fmt.Sprintf("%s (line %d)", withoutSource(list[0].Msg), list[0].Pos.Line)
 	}
 	return fmt.Sprintf(failureSentence, err)
+}
+
+// withoutSource is one of Go's messages with the file's own text cut off. Go
+// ends two kinds of message with text it copied from the file: an identifier
+// or a whole literal, raw strings of any length included, after ", found ",
+// and the rest of a comment after an invalid //line directive. A warning is
+// shown and served, so it names what Go expected and the line, never the text.
+func withoutSource(message string) string {
+	for _, directive := range []string{"invalid line number", "invalid column number"} {
+		if strings.HasPrefix(message, directive+": ") {
+			return directive
+		}
+	}
+	expected, found, cut := strings.Cut(message, ", found ")
+	if !cut || found == "newline" {
+		return message
+	}
+	for kind := token.ILLEGAL; kind <= token.TILDE; kind++ {
+		if found == "'"+kind.String()+"'" {
+			return message
+		}
+	}
+	return expected
 }
 
 // buildConstraint is the first //go:build or // +build line above the

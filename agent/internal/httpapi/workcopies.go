@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 	"github.com/zssvaidar/kpv/agent/internal/workcopy"
 )
 
@@ -176,6 +177,41 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 			writeWorkcopyError(w, &workcopy.Error{Kind: workcopy.KindInvalid})
 			return
 		}
+		// The conflict gate (#44): the third detection trigger. Every file
+		// tracked for this pipeline is reparsed, remapped and compared
+		// (conflicts.Precheck, which takes no update: an apply that goes
+		// through shows nobody the report, so the next query reports and
+		// takes it) before workcopy.Apply is called at all, so the race
+		// window between a staged edit and an external one is closed with a
+		// stage-level snapshot compare, as #43's own file-level drift check
+		// closes it at file level. An unresolved conflict is the ConflictError kind
+		// conflict (409) with the report, and nothing is written; the gate
+		// is pipeline-scoped because an apply is atomic per working copy.
+		// #43's own KindDrift remains its own outcome when no stage report
+		// explains it. A nil service gates nothing.
+		//
+		// The check opens the pipeline before anything else, so it is the
+		// first to refuse a location; such a refusal is answered as this
+		// route's own (gateLocationRefusal), so a location answers one
+		// shape and one sentence per kind on this route whichever check
+		// saw it first.
+		if g.conflicts != nil {
+			blocking, err := g.conflicts.Precheck(r.Context(), location, g.stagedPaths(location))
+			if err != nil {
+				g.logger.Debug("an apply's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
+				if refusal := gateLocationRefusal(err); refusal != nil {
+					writeWorkcopyError(w, refusal)
+					return
+				}
+				writeConflictError(w, err)
+				return
+			}
+			if blocking.Blocked {
+				g.logger.Debug("an apply was blocked by an unresolved conflict", "kind", string(conflicts.KindConflict))
+				writeConflictBlocked(w, blocking)
+				return
+			}
+		}
 		report, err := g.workcopies.Apply(location, revision)
 		if err != nil {
 			writeWorkcopyError(w, err)
@@ -302,6 +338,32 @@ func workcopyKindOf(kind workcopy.ErrorKind) WorkcopyErrorKind {
 		return WorkcopyErrorKind(kind)
 	}
 	return WorkcopyErrorKindIo
+}
+
+// gateLocationRefusal is the conflict check's refusal of the location
+// itself as the working-copy error of the same kind, or nil for anything
+// else. invalid, notAuthorized, rootUnavailable and notFound are only ever
+// the catalog's answer to the location in a Precheck (a tracked file that is
+// gone is a finding, not an error), and they are the refusals
+// workcopy.Apply would have answered for the same location, so the apply
+// route keeps its own words for them. Every other kind the check answers is
+// about the source it reads or the parser, and stays a ConflictError.
+func gateLocationRefusal(err error) *workcopy.Error {
+	var fault *conflicts.Error
+	if !errors.As(err, &fault) || fault == nil {
+		return nil
+	}
+	switch fault.Kind {
+	case conflicts.KindInvalid:
+		return &workcopy.Error{Kind: workcopy.KindInvalid}
+	case conflicts.KindNotAuthorized:
+		return &workcopy.Error{Kind: workcopy.KindNotAuthorized}
+	case conflicts.KindNotFound:
+		return &workcopy.Error{Kind: workcopy.KindNotFound}
+	case conflicts.KindRootUnavailable:
+		return &workcopy.Error{Kind: workcopy.KindRootUnavailable, Reason: fault.Reason}
+	}
+	return nil
 }
 
 // writeWorkcopyError answers a failed working-copy request from the

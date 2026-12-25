@@ -112,6 +112,12 @@ export { importJsonSchema } from './generated/import-json-schema.js';
 export type * from './generated/replay-types.js';
 export * from './generated/replay-zod.js';
 export { replayJsonSchema } from './generated/replay-json-schema.js';
+// The conflict query and resolve endpoints (#44): the report of what the last
+// detection made of a pipeline's graph and its source, a resolve request and
+// what it answers, or an error.
+export type * from './generated/conflicts-types.js';
+export * from './generated/conflicts-zod.js';
+export { conflictsJsonSchema } from './generated/conflicts-json-schema.js';
 
 // The connection combination rules the schema states in prose, which the Go
 // agent implements again in internal/connections/rules.go.

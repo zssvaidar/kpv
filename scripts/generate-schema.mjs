@@ -46,6 +46,10 @@
 //   - schema/import.schema.json     what the import endpoints take and
 //                                   answer (#96): a request, the importable
 //                                   list, a detection, an answer, or an error
+//   - schema/conflicts.schema.json  what the conflict query and resolve
+//                                   endpoints take and answer (#44): the
+//                                   report, a resolve request and what it
+//                                   answers, or an error
 // Each one generates the same four artifacts: TypeScript types, Zod schemas,
 // the raw schema as a module, and Go structs plus a copy of the schema the Go
 // module can embed.
@@ -260,6 +264,20 @@ const schemas = [
     // The result, its message entries, stages, payloads, divergences and
     // the error are definitions the request does not refer to, and a
     // client needs every one of them.
+    unreachableDefinitions: true,
+  },
+  {
+    file: 'conflicts.schema.json',
+    prefix: 'conflicts',
+    rootName: 'ConflictResolveRequest',
+    rootConst: 'conflictResolveRequestSchema',
+    rawConst: 'conflictsJsonSchema',
+    goPackage: 'httpapi',
+    goDir: join('agent', 'internal', 'httpapi'),
+    goFile: 'conflicts_models_gen.go',
+    // The report, its files and findings, what a resolve answers and the
+    // error are definitions the request does not refer to, and a client
+    // needs every one of them.
     unreachableDefinitions: true,
   },
 ];
@@ -867,6 +885,73 @@ const assertTheReplayCopiesMatch = (byFile) => {
 };
 
 /**
+ * The conflict endpoints (#44) say why a root is unavailable in the open
+ * route's words, name a source file by the source endpoints' path rule and a
+ * block by the pipeline model's identifier rule, and the files cannot share a
+ * `$ref`; this keeps the three copies the same.
+ */
+const assertTheConflictCopiesMatch = (byFile) => {
+  const opened =
+    byFile['pipelines.schema.json']?.$defs?.pipelineRootReason?.enum;
+  const copied =
+    byFile['conflicts.schema.json']?.$defs?.conflictRootReason?.enum;
+  const rule = (node) =>
+    node === undefined
+      ? undefined
+      : JSON.stringify({
+          type: node.type,
+          minLength: node.minLength,
+          maxLength: node.maxLength,
+          pattern: node.pattern,
+        });
+  const sourcePath = rule(byFile['source.schema.json']?.$defs?.sourcePath);
+  const ownPath = rule(byFile['conflicts.schema.json']?.$defs?.conflictPath);
+  const identifier = rule(byFile['pipeline.schema.json']?.$defs?.identifier);
+  const ownBlockId = rule(
+    byFile['conflicts.schema.json']?.$defs?.conflictBlockId,
+  );
+  if (
+    !Array.isArray(opened) ||
+    !Array.isArray(copied) ||
+    sourcePath === undefined ||
+    ownPath === undefined ||
+    identifier === undefined ||
+    ownBlockId === undefined
+  ) {
+    throw new Error(
+      'one of the pipelines pipelineRootReason, the conflicts conflictRootReason, the source sourcePath, the conflicts conflictPath, the pipeline identifier or the conflicts conflictBlockId is gone, so nothing is holding the copies to the same rules',
+    );
+  }
+  if (JSON.stringify(opened) !== JSON.stringify(copied)) {
+    throw new Error(
+      [
+        'the conflict endpoints and the open route disagree about why a root is unavailable:',
+        `  schema/pipelines.schema.json $defs/pipelineRootReason/enum  ${JSON.stringify(opened)}`,
+        `  schema/conflicts.schema.json  $defs/conflictRootReason/enum  ${JSON.stringify(copied)}`,
+      ].join('\n'),
+    );
+  }
+  if (sourcePath !== ownPath) {
+    throw new Error(
+      [
+        'the conflict endpoints and the source endpoints disagree about what a source path is:',
+        `  schema/source.schema.json    $defs/sourcePath    ${sourcePath}`,
+        `  schema/conflicts.schema.json $defs/conflictPath  ${ownPath}`,
+      ].join('\n'),
+    );
+  }
+  if (identifier !== ownBlockId) {
+    throw new Error(
+      [
+        'the conflict endpoints and the pipeline model disagree about what a block id is:',
+        `  schema/pipeline.schema.json  $defs/identifier       ${identifier}`,
+        `  schema/conflicts.schema.json $defs/conflictBlockId  ${ownBlockId}`,
+      ].join('\n'),
+    );
+  }
+};
+
+/**
  * A parser stage is a pipeline step, so the contract's stage types copy the
  * step type discriminators of the pipeline schema: every definition there
  * whose required `type` is pinned to one value. The files cannot share a
@@ -1098,6 +1183,7 @@ const main = async () => {
   assertTheStatusCopiesMatch(byFile);
   assertTheImportCopiesMatch(byFile);
   assertTheReplayCopiesMatch(byFile);
+  assertTheConflictCopiesMatch(byFile);
   const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {

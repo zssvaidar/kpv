@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 )
 
 // The pipeline endpoints (#48, #78): list every pipeline under the
@@ -158,6 +159,11 @@ func (g *guard) pipelinesSaveRoute() http.HandlerFunc {
 			writePipelinesError(w, &catalog.Error{Kind: catalog.KindInvalid})
 			return
 		}
+		if report := g.unparseableSource(r, request.Location); report != nil {
+			g.logger.Debug("a pipeline save was blocked by a source that does not parse", "kind", string(conflicts.KindConflict))
+			writeConflictBlocked(w, report)
+			return
+		}
 		sum, err := g.pipelines.Save(request)
 		if err != nil {
 			g.logger.Debug("a pipeline was not saved", "kind", string(catalog.KindOf(err)))
@@ -168,6 +174,37 @@ func (g *guard) pipelinesSaveRoute() http.HandlerFunc {
 			Root: request.Root, Directory: directoryOf(request.Directory), Sha256: sum,
 		})
 	}
+}
+
+// unparseableSource is the save gate (#44): the conflicts report when a
+// tracked source of the pipeline was read by its parser and refused, else
+// nil. While a file does not parse the graph is its last good state, so a
+// save of the graph is refused with the report, as an apply is; the source
+// write stays open, because it is how the file is repaired. A standing
+// conflict, a missing file, a warning or a parser that could not run blocks
+// nothing here. The check runs Precheck, so it takes no update. Precheck
+// visits every tracked file and answers its report beside the first file it
+// could not read, so the save is refused when any file it read does not parse,
+// error or not. A Precheck error with no report (the pipeline did not open, or
+// its language has no parser) lets the save go on to Save, which gives its own
+// answer for the location; a nil service gates nothing.
+func (g *guard) unparseableSource(r *http.Request, location catalog.Location) *conflicts.Report {
+	if g.conflicts == nil {
+		return nil
+	}
+	report, err := g.conflicts.Precheck(r.Context(), location, g.stagedPaths(location))
+	if err != nil {
+		g.logger.Debug("a save's conflict pre-check did not run", "kind", string(conflicts.KindOf(err)))
+	}
+	if report == nil {
+		return nil
+	}
+	for _, file := range report.Files {
+		if file.Unparseable {
+			return report
+		}
+	}
+	return nil
 }
 
 // readOpenQuery reads the open route's query: root once, directory at most

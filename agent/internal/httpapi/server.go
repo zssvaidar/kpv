@@ -30,6 +30,7 @@ import (
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/channel"
+	"github.com/zssvaidar/kpv/agent/internal/conflicts"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
@@ -179,6 +180,12 @@ type Options struct {
 	// The caller owns it. A nil Probe serves no probe route, and it answers
 	// the uniform rejection.
 	Probe Prober
+	// Conflicts is what the conflict query and resolve endpoints (#44) run
+	// through, built over the same catalog with the wired language parsers,
+	// and what the apply route pre-checks with. The caller owns it. A nil
+	// Conflicts serves none of those routes, which answer the uniform
+	// rejection, and gates no apply.
+	Conflicts *conflicts.Store
 }
 
 // Server is the agent's local HTTP API, bound and ready to serve.
@@ -240,7 +247,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay, prober: options.Probe}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay, prober: options.Probe, conflicts: options.Conflicts}
 	// Deploy progress publishes on this same hub (#32, slice 2): the
 	// instance serving channel subscriptions is the one a deploy emits
 	// on, wired here because the hub is built here. A nil Deploy wires

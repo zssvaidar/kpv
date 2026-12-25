@@ -333,6 +333,14 @@ var (
 	replayKinds       = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "unreadable", "busy", "io"}
 	workcopyKinds     = []string{"invalid", "unavailable", "notAuthorized", "rootUnavailable", "notFound", "link", "changed", "unreadable",
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
+	conflictKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed",
+		"notRegularFile", "tooLarge", "notText", "unreadable", "unavailable", "conflict", "io"}
+	// The apply route answers either shape: the working-copy kinds for its
+	// own refusals, and the conflict gate's (#44), which runs before
+	// workcopy.Apply is called: conflict when an unresolved conflict stops
+	// it, and the catalog's location kinds, every one also a working-copy
+	// kind, when the gate's check refuses the location first.
+	workcopyApplyKinds = append(append([]string{}, workcopyKinds...), "conflict")
 )
 
 // The body caps, from the issue and each handler's comment.
@@ -350,8 +358,9 @@ const (
 	// The replay body carries the messages themselves: at most 100 of at
 	// most 128 KiB each, plus 65536 bytes for the location and JSON's
 	// punctuation (maxReplayRequestBytes in internal/httpapi/replay.go).
-	replayCap   = 100*(128<<10) + 65536
-	workcopyCap = 8192
+	replayCap    = 100*(128<<10) + 65536
+	workcopyCap  = 8192
+	conflictsCap = 262144
 )
 
 // A revision and a snapshot id of the shapes the working-copy routes take,
@@ -371,6 +380,14 @@ func workcopyRow(field, value string) routeRow {
 			return map[string]any{"root": f.root, "directory": f.directory, field: value}
 		},
 	}
+}
+
+// applyRow is the apply route, which is workcopyRow's shape with the conflict
+// gate's kind added (#44).
+func applyRow() routeRow {
+	row := workcopyRow("revision", noRevision)
+	row.kinds = workcopyApplyKinds
+	return row
 }
 
 func noInputs(*fixture) map[string]any { return map[string]any{} }
@@ -516,6 +533,32 @@ var routeTable = map[string]routeRow{
 			return map[string]any{"root": f.root, "entryPoint": "src/main.go"}
 		},
 	},
+	// The conflict query (#44, slice 1). The fixture pipeline is Python, a
+	// wired language, so a valid query over it derives nothing (no path
+	// named, nothing tracked yet) and answers an empty report. The check
+	// still opens the pipeline through the catalog first, so a root outside
+	// the roots is the same notAuthorized as on every other pipeline route
+	// and no answer echoes a location the catalog refuses.
+	"GET /api/pipelines/conflicts": {
+		query: []string{"root", "directory", "path"}, paths: []string{"root", "directory", "path"},
+		strs: []string{"root", "directory", "path"}, kinds: conflictKinds,
+		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
+	},
+	// The conflict resolve (#44, slice 1). The suite has no per-row setup,
+	// so nothing is ever tracked for the fixture pipeline: a valid resolve
+	// is well formed and names a stage no standing report holds a conflict
+	// for, which is notFound (404, "there is no such pipeline, source file
+	// or conflict"), not invalid, with nothing resolved and nothing
+	// written. So the valid body padded to the cap answers notFound and
+	// never the text/plain baseline's invalid.
+	"POST /api/pipelines/conflicts/resolve": {
+		body: []string{"root", "directory", "resolutions"}, cap: conflictsCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: conflictKinds, text: "directory",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "directory": f.directory,
+				"resolutions": []any{map[string]any{"path": f.sourcePath, "blockId": "kafkaSource-1", "choice": "keepGraph"}}}
+		},
+	},
 	"PUT /api/pipelines/source": {
 		body: []string{"root", "directory", "path", "text", "expectedAbsent", "expectedSha256"}, cap: sourceCap,
 		paths: []string{"root", "directory", "path"}, strs: []string{"root", "directory", "path", "text"}, kinds: sourceKinds, text: "path",
@@ -568,7 +611,7 @@ var routeTable = map[string]routeRow{
 		query: []string{"root", "directory"}, paths: []string{"root", "directory"}, strs: []string{"root", "directory"}, kinds: workcopyKinds,
 		valid: func(f *fixture) map[string]any { return map[string]any{"root": f.root, "directory": f.directory} },
 	},
-	"POST /api/workcopies/apply":      workcopyRow("revision", noRevision),
+	"POST /api/workcopies/apply":      applyRow(),
 	"POST /api/workcopies/restore":    workcopyRow("snapshot", noSnapshot),
 	"POST /api/workcopies/discard":    workcopyRow("revision", noRevision),
 	"DELETE /api/workcopies/snapshot": workcopyRow("snapshot", noSnapshot),

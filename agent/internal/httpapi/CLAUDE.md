@@ -125,6 +125,16 @@ The pipeline endpoints (`pipelines.go`, #48, #78)
   `invalid` rather than a document the agent reads differently from the page.
   `changed` carries the current hash, never the file's bytes, and a rendering
   over 1 MiB is `tooLarge` (`413`)
+- with `Options.Conflicts` wired, the save first runs `conflicts.Precheck`
+  (`unparseableSource`): while a tracked source of the pipeline was read by
+  its parser and refused, the save answers the `ConflictError` kind
+  `conflict` (409) with the report (`writeConflictBlocked`) and writes
+  nothing. Conflicts, missing files, warnings and a parser that could not run
+  do not block it. `Precheck` visits every tracked file and answers its report
+  beside the first file it could not read, so the save is refused when any
+  file it read does not parse, error or not; a file it cannot read blocks
+  nothing by itself, and a `Precheck` error with no report (a pipeline that
+  does not open, no parser) lets `catalog.Save` answer
 
 The source file endpoints (`sources.go`, #87)
 
@@ -289,6 +299,33 @@ The import endpoints (`importer.go`, #96, slice B)
   the rejection matrices and the end-to-end route tests over a real
   tree, whole root unchanged; `import_fixtures_test.go` holds the
   shared fixtures
+
+The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
+
+- `GET /api/pipelines/conflicts?root=&directory=&path=` with a `path` derives
+  that file: the first time establishes its snapshot, later times reparse and
+  compare. Without one it rechecks every tracked file. It watches nothing
+- the query route, the apply gate and the save gate read the working copy's
+  review first (`stagedPaths`, before the conflicts store takes its lock) and
+  pass the staged paths to `Derive`, `Check` or `Precheck`: an edit under a
+  staged change is a `stagedChange` conflict, never an auto-update. With no
+  `Workcopies`, or one answering `unavailable`, nothing is staged; any other
+  refusal counts every path as staged
+- `POST /api/pipelines/conflicts/resolve` takes `{root, directory?,
+resolutions}`, each resolution exactly `path`, `blockId` and `choice`
+  (`keepGraph` or `keepSource`), read token by token, at most 262144 bytes.
+  It applies all of them or none
+- `POST /api/workcopies/apply` runs `conflicts.Precheck` first
+  (`workcopies.go`), which compares and takes no update: the next query
+  reports and takes it. A blocked report answers the `ConflictError` kind
+  `conflict` (409) with the report, and nothing is applied. A refused location
+  keeps #43's `WorkcopyError` shape (`gateLocationRefusal`); any other failed
+  check answers in the `ConflictError` shape, so a pipeline that does not
+  open is `unreadable` (422) and never waved through. File-level drift stays
+  #43's own `drift` kind
+- failures answer `ConflictError` kinds with fixed sentences from
+  `conflictFailures`. An opaque block's version is the hash of its text and
+  never the text (`conflicts_test.go`, `conflicts_fixtures_test.go`)
 
 The working-copy endpoints (`workcopies.go`, #43)
 

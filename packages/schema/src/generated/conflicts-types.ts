@@ -1,0 +1,228 @@
+// Code generated from schema/conflicts.schema.json by scripts/generate-schema.mjs.
+// DO NOT EDIT. Run `pnpm run generate` instead; CI fails when packages/schema/src/generated/conflicts-types.ts is stale.
+/**
+ * A source file of the pipeline, relative to the pipeline directory with / separators. The same rule as source.schema.json's sourcePath.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictPath".
+ */
+export type ConflictPath = string;
+/**
+ * A mapped block's id, the mapping's <type>-<n>: the n-th block of that type in source order (kafkaSource-1, filter-2, unsupportedCode-1). The same rule as pipeline.schema.json's identifier.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictBlockId".
+ */
+export type ConflictBlockId = string;
+/**
+ * keepGraph: the graph version stands. The stage's snapshot advances to the source as it now reads, with the graph version recorded as the standing version, so the same divergence does not report again; a later change to that stage in the source is a fresh conflict. keepGraph needs a graph version: on a stage only the source has (an added stage) it is invalid, because there is nothing to keep. keepSource: the graph block takes the source configuration and any staged change for that stage is dropped.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictChoice".
+ */
+export type ConflictChoice = 'keepGraph' | 'keepSource';
+/**
+ * parsed: the file was read and parsed at the last trigger, and the stage compare ran. parseFailed: the file was read and the parser could not read it, so no stage compare was attempted; the graph keeps its last good state, which is still drawn, and stage, save and apply are blocked for this pipeline until a clean reparse. missing: the file is no longer there, so nothing could be compared and the last good state stands. A pipeline whose language has no parser available here is refused with the unavailable error before anything is tracked, so it is no state here.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictFileState".
+ */
+export type ConflictFileState = 'parsed' | 'parseFailed' | 'missing';
+/**
+ * autoUpdated: both sides were reliable and matched and the source had changed, so the graph block took the source configuration and the snapshot advanced. This is an update, not a conflict, and it does not block the apply. conflict: the stage is not safely synchronizable and both versions are kept for the user to choose between; it blocks the apply until it is resolved. warning: something the user should know that blocks nothing, today only an edit next to an opaque block. parseFailed: the file no longer parses, which is pipeline-level and blocks the apply.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictOutcome".
+ */
+export type ConflictOutcome =
+  'autoUpdated' | 'conflict' | 'warning' | 'parseFailed';
+/**
+ * Whether the mapping (#42) made the stage its typed block with a valid configuration (reliable) or an opaque block — an invalid configuration, a region no parser recognized, or a gap between ranges that holds code (unreliable). It is read from the mapping's outcome and never judged again here. Synchronization is limited to the reliable: anything else surfaces as a conflict.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictReliability".
+ */
+export type ConflictReliability = 'reliable' | 'unreliable';
+/**
+ * Why the finding is what it is, one reason per outcome kind. updated: both sides reliable, matched and differing, so the graph took the source (outcome autoUpdated). unreliableSource: the stage is opaque in the source as it now reads. unreliableGraph: the version the graph holds for it is opaque. unmatched: no stage of that block id is on the other side, because an insertion or a deletion shifted the ordinals or the stage was added or removed, which fails closed rather than guessing a match. keptGraph: the graph version is one the user chose to keep and the source has changed again since, so it is not overwritten silently. stagedChange: the stage would auto-update, but its file also has a staged change in the working copy (#43), so the source's version is not taken and both sides are kept. opaqueAdjacent: the changed stage's range abuts an opaque block's, with only whitespace between, so the change may affect code the tool cannot read (outcome warning). parseFailed: the file no longer parses (outcome parseFailed). missing: the file is no longer there (outcome parseFailed, pipeline-level). The five conflict reasons are unreliableSource, unreliableGraph, unmatched, keptGraph and stagedChange.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictReason".
+ */
+export type ConflictReason =
+  | 'updated'
+  | 'unreliableSource'
+  | 'unreliableGraph'
+  | 'unmatched'
+  | 'keptGraph'
+  | 'stagedChange'
+  | 'opaqueAdjacent'
+  | 'parseFailed'
+  | 'missing';
+/**
+ * Why a conflicts request never ran; a client branches on this, not on the message. invalid: the request is not well formed, or a resolve chose keepGraph for a stage the graph holds no version of. notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline there, or no such source file, or a resolve names a stage the report holds no conflict for. reserved: pipeline.yaml is the pipeline itself and is not a graph source. generated: files under generated/ belong to the tool and are never a graph source. link: a symbolic link on the way to the file, or the file itself, is never followed. changed: a directory on the way was swapped while it was pinned. notRegularFile: the path names a directory, FIFO, socket or device. tooLarge: the source file is over 1 MiB. notText: the source file is not UTF-8 text without a NUL. unreadable: the pipeline's pipeline.yaml does not load, or the agent may not read the source file or a directory on its path. unavailable: the pipeline's language has no parser available here, so nothing could be parsed. conflict: an unresolved conflict blocks this pipeline's apply; the report rides with it. io: anything else.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictErrorKind".
+ */
+export type ConflictErrorKind =
+  | 'invalid'
+  | 'notAuthorized'
+  | 'rootUnavailable'
+  | 'notFound'
+  | 'reserved'
+  | 'generated'
+  | 'link'
+  | 'changed'
+  | 'notRegularFile'
+  | 'tooLarge'
+  | 'notText'
+  | 'unreadable'
+  | 'unavailable'
+  | 'conflict'
+  | 'io';
+/**
+ * Why a root is unavailable, present exactly when error is rootUnavailable. The same values, with the same meaning, as pipelines.schema.json's PipelineRootReason.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictRootReason".
+ */
+export type ConflictRootReason =
+  | 'notFound'
+  | 'notDirectory'
+  | 'unreadable'
+  | 'forbidden'
+  | 'tooBroad'
+  | 'changed'
+  | 'overlaps'
+  | 'io';
+
+/**
+ * Conflicts between a pipeline's graph state and its source (#44, slice 1): GET /api/pipelines/conflicts answers a ConflictReport for one pipeline — the source files whose graph blocks are tracked, what the last reparse made of each stage, and which findings still block the #43 apply — and POST /api/pipelines/conflicts/resolve takes a ConflictResolveRequest, one choice per stage, and answers a ConflictResolved with the report as it now stands. A request that could not be served is answered with a ConflictError instead, which is also what POST /api/workcopies/apply answers with error conflict when an unresolved conflict blocks it. Detection is never live: it runs at the triggers the agent has — a (re)open derivation through the query route, a staged graph edit, and the apply pre-check — never from a file watcher, so an external edit is observed at the next trigger and not before. This file is the single source of truth for those routes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
+ */
+export interface ConflictResolveRequest {
+  /**
+   * The root the pipeline is in, as listed.
+   */
+  root: string;
+  /**
+   * The pipeline's directory inside the root. Absent when the root itself is the pipeline.
+   */
+  directory?: string;
+  /**
+   * One choice per stage to resolve, each naming the file and the block id the report gave it. A resolution naming a stage the standing report holds no conflict for is refused as notFound, and nothing is resolved.
+   *
+   * @minItems 1
+   */
+  resolutions: [ConflictResolution, ...ConflictResolution[]];
+}
+/**
+ * One stage's resolution. There are two choices and no field-level merge: two edits to the same stage are never merged by the tool. keepGraph needs a graph version of the stage to keep, so keepGraph on a stage only the source has is invalid.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictResolution".
+ */
+export interface ConflictResolution {
+  path: ConflictPath;
+  blockId: ConflictBlockId;
+  choice: ConflictChoice;
+}
+/**
+ * What a resolve did: how many stages it resolved, and the report as it stands after it. resolved equals the number of resolutions the request sent, because a resolve either applies every one of them or is refused and applies none.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictResolved".
+ */
+export interface ConflictResolved {
+  /**
+   * How many stages were resolved.
+   */
+  resolved: number;
+  report: ConflictReport;
+}
+/**
+ * What the last detection made of one pipeline: every source file whose blocks are tracked in this agent session, and the findings per stage. blocked is true exactly when at least one file carries a finding whose outcome is conflict or parseFailed, or whose state is not parsed — that is what stops the #43 apply, pipeline-wide, because an apply is atomic per working copy. A report with no files is a pipeline nothing has been derived for in this session: snapshots are session state and are rebuilt by the next derivation, never persisted.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictReport".
+ */
+export interface ConflictReport {
+  /**
+   * The root the pipeline is in, as listed.
+   */
+  root: string;
+  /**
+   * The pipeline's directory inside the root. Absent when the root itself is the pipeline.
+   */
+  directory?: string;
+  /**
+   * Every tracked source file, sorted by path in byte order.
+   */
+  files: ConflictFile[];
+  /**
+   * Whether an unresolved finding blocks this pipeline's apply.
+   */
+  blocked: boolean;
+}
+/**
+ * One tracked source file. sha256 is the hash of the exact bytes the last trigger read and is present exactly when state is parsed or parseFailed — a file that is gone was not read. messages carries the parser's own warnings for a parseFailed file and is empty otherwise; it can name a token or a character the parser stopped at, and never carries a line of the file.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictFile".
+ */
+export interface ConflictFile {
+  path: ConflictPath;
+  state: ConflictFileState;
+  /**
+   * The SHA-256 of the exact bytes the last trigger read.
+   */
+  sha256?: string;
+  /**
+   * What the last compare found, in source order with the pipeline-level findings first. A stage both sides agree on produces no finding.
+   */
+  findings: ConflictFinding[];
+  /**
+   * The parser's warnings for a file that no longer parses, so the reason is shown rather than the graph emptied.
+   */
+  messages: string[];
+}
+/**
+ * One thing the compare found. blockId is present exactly when the finding is about one stage, so a pipeline-level finding (a parse failure, a file that is gone) carries none. graph is present exactly when the graph side holds a version of that stage and source exactly when the current source does, so an inserted or deleted stage carries exactly one of them and a pipeline-level finding or an adjacency warning carries neither. Both versions are plain stage-configuration objects — the block's own properties as the mapping made them, without type and id, which the blockId already says. For an unreliable (opaque) stage the version is the two-field object {sha256, reason?}: the SHA-256 of the block's source text and the reason the mapping or the parser gave, never the text itself, so no file bytes ride this report. opaqueBlockId is present exactly when reason is opaqueAdjacent.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictFinding".
+ */
+export interface ConflictFinding {
+  outcome: ConflictOutcome;
+  reliability: ConflictReliability;
+  reason: ConflictReason;
+  /**
+   * A sentence for a person, fixed per reason, naming no path and no file bytes.
+   */
+  message: string;
+  blockId?: ConflictBlockId;
+  opaqueBlockId?: ConflictBlockId;
+  /**
+   * The stage configuration the graph holds.
+   */
+  graph?: {};
+  /**
+   * The stage configuration the source now holds.
+   */
+  source?: {};
+}
+/**
+ * The answer to a conflicts request that never ran, and to an apply the conflict gate stopped. A kind and a fixed sentence for that kind, nothing from the underlying error and no path beyond the root, directory and file path the request named. reason is present exactly when error is rootUnavailable; report is present exactly when error is conflict, which is the apply gate's answer and carries the report the apply was refused on.
+ *
+ * This interface was referenced by `ConflictResolveRequest`'s JSON-Schema
+ * via the `definition` "conflictError".
+ */
+export interface ConflictError {
+  error: ConflictErrorKind;
+  /**
+   * A sentence for a person, the same for every request with this kind.
+   */
+  message: string;
+  reason?: ConflictRootReason;
+  report?: ConflictReport;
+}
