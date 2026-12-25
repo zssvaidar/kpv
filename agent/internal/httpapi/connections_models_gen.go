@@ -9,6 +9,29 @@ import "regexp"
 import "time"
 import "unicode/utf8"
 
+// One address a broker advertised in its metadata, as host:port. The host is a
+// name, an IPv4 address, or an IPv6 address in brackets; the port is 1 to 65535
+// with no leading zero. Unlike bootstrapServer it allows an underscore, because
+// Docker Compose service names, which brokers often advertise, may hold one.
+type AdvertisedAddress string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *AdvertisedAddress) UnmarshalJSON(value []byte) error {
+	type Plain AdvertisedAddress
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_])?):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$`, string(plain)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "", `^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_])?):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$`)
+	}
+	if utf8.RuneCountInString(string(plain)) > 261 {
+		return fmt.Errorf("field %s length: must be <= %d", "", 261)
+	}
+	*j = AdvertisedAddress(plain)
+	return nil
+}
+
 // One broker to connect to first, as host:port. The host is a DNS name, an IPv4
 // address, or an IPv6 address in brackets ([::1]:9092); the port is 1 to 65535
 // with no leading zero.
@@ -787,8 +810,19 @@ func (j *ProbeRequest) UnmarshalJSON(value []byte) error {
 // fully succeed; a reachable and authenticated check with a missing requested
 // topic carries topicMissing as its failure and topic missing. checkedWith names
 // the client that made the check, because a Python and TypeScript deploy share
-// librdkafka while a Go deploy uses franz-go.
+// librdkafka while a Go deploy uses franz-go. advertised is present only with the
+// kind advertisedListener, when the addresses the broker advertised could be read:
+// the ones the container could not reach. reachableFromHost is present only with
+// dns and timeout: whether a bootstrap address that no broker answered inside the
+// container accepted a TCP connection from the computer the agent runs on. The
+// failure sentence stays fixed and never holds an address; these two fields carry
+// the facts beside it.
 type ProbeResult struct {
+	// Only with the kind advertisedListener: the addresses the broker told the client
+	// to use and the container could not reach, in broker id order. Absent when they
+	// could not be read.
+	Advertised []AdvertisedAddress `json:"advertised,omitempty,omitzero" yaml:"advertised,omitempty"`
+
 	// Authenticated corresponds to the JSON schema field "authenticated".
 	Authenticated bool `json:"authenticated" yaml:"authenticated"`
 
@@ -802,6 +836,12 @@ type ProbeResult struct {
 
 	// Reachable corresponds to the JSON schema field "reachable".
 	Reachable bool `json:"reachable" yaml:"reachable"`
+
+	// Only with the kinds dns and timeout, when no bootstrap address answered inside
+	// the container: whether one of them accepted a TCP connection from the computer
+	// the agent runs on. true does not prove that a Kafka broker is there, only that
+	// something listens at that address outside Docker's network.
+	ReachableFromHost *bool `json:"reachableFromHost,omitempty,omitzero" yaml:"reachableFromHost,omitempty"`
 
 	// Topic corresponds to the JSON schema field "topic".
 	Topic *ProbeTopicState `json:"topic,omitempty,omitzero" yaml:"topic,omitempty"`
@@ -826,6 +866,12 @@ func (j *ProbeResult) UnmarshalJSON(value []byte) error {
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
+	}
+	if plain.Advertised != nil && len(plain.Advertised) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "advertised", 1)
+	}
+	if len(plain.Advertised) > 8 {
+		return fmt.Errorf("field %s length: must be <= %d", "advertised", 8)
 	}
 	if utf8.RuneCountInString(string(plain.CheckedWith)) < 1 {
 		return fmt.Errorf("field %s length: must be >= %d", "checkedWith", 1)
