@@ -7,6 +7,7 @@ package probe
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -423,5 +424,54 @@ func TestTheScriptAsksForMetadataDebugOnly(t *testing.T) {
 	}
 	if strings.TrimSpace(string(output)) != `"metadata"` {
 		t.Fatalf("debug = %s, want exactly \"metadata\"", output)
+	}
+}
+
+// TestTheScriptPassesPEMValuesAsText: confluent-kafka reads bytes in
+// ssl.ca.pem as no certificate ("not in PEM format?"), so each PEM value
+// must reach the client as the text it was.
+func TestTheScriptPassesPEMValuesAsText(t *testing.T) {
+	t.Parallel()
+	requirePython(t)
+	pem := map[string]string{
+		"ssl.ca.pem":          "-----BEGIN CERTIFICATE-----\nY2E=\n-----END CERTIFICATE-----\n",
+		"ssl.certificate.pem": "-----BEGIN CERTIFICATE-----\nY2VydA==\n-----END CERTIFICATE-----\n",
+		"ssl.key.pem":         "-----BEGIN PRIVATE KEY-----\na2V5\n-----END PRIVATE KEY-----\n",
+	}
+	command := exec.Command("python3", "-c", "import json, probe\n"+
+		"config = probe.client_config()[1]\n"+
+		"keys = ('ssl.ca.pem', 'ssl.certificate.pem', 'ssl.key.pem')\n"+
+		"print(json.dumps({k: [type(config.get(k)).__name__, config.get(k)] for k in keys}))\n")
+	command.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"PYTHONPATH=" + standInKafka(t, standInCodes()),
+		"PYTHONDONTWRITEBYTECODE=1",
+		"KPV_SOURCE_BOOTSTRAP_SERVERS=127.0.0.1:9092",
+		"KPV_SOURCE_SECURITY_PROTOCOL=SSL",
+		"KPV_SOURCE_TLS_CA_CERTIFICATE=" + base64.StdEncoding.EncodeToString([]byte(pem["ssl.ca.pem"])),
+		"KPV_SOURCE_TLS_CLIENT_CERTIFICATE=" + base64.StdEncoding.EncodeToString([]byte(pem["ssl.certificate.pem"])),
+		"KPV_SOURCE_TLS_CLIENT_KEY=" + base64.StdEncoding.EncodeToString([]byte(pem["ssl.key.pem"])),
+	}
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v\n%s", err, output)
+	}
+	var got map[string][2]any
+	if err := json.Unmarshal(output, &got); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+	for key, text := range pem {
+		if got[key][0] != "str" || got[key][1] != text {
+			t.Errorf("%s = %v, want the str %q", key, got[key], text)
+		}
+	}
+}
+
+func TestACertificateThatIsNotUTF8IsAConnectionValue(t *testing.T) {
+	t.Parallel()
+	notText := base64.StdEncoding.EncodeToString([]byte("\xff\xfe-----BEGIN CERTIFICATE-----\n"))
+	run := runScript(t, seedListener(t), scenario{}, "KPV_SOURCE_SECURITY_PROTOCOL=SSL", "KPV_SOURCE_TLS_CA_CERTIFICATE="+notText)
+	if run.exit != 0 || strings.TrimSpace(run.stdout) != `{"outcome":"connectionValues"}` || run.stderr != "probe: connectionValues\n" {
+		t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and connectionValues", run.exit, run.stdout, run.stderr)
 	}
 }

@@ -138,8 +138,16 @@ def reach_all(addresses, socket_timeout, overall):
 
 
 def decoded(name):
+    # The PEM text, as str: confluent-kafka reads bytes in ssl.ca.pem and the
+    # other PEM settings as no certificate at all. A value that is not base64
+    # of UTF-8 text is a bad connection value, not an unexpected failure.
     value = os.environ.get(name)
-    return base64.b64decode(value) if value else None
+    if not value:
+        return None
+    try:
+        return base64.b64decode(value).decode("utf-8")
+    except ValueError:
+        fail("connectionValues")
 
 
 def client_config():
