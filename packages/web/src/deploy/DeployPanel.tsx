@@ -6,7 +6,7 @@
 // documented operation, conflicts stop it in generation, and a cancel
 // claims nothing until the finished event arrives.
 
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 
 import './deploy.css';
 
@@ -27,6 +27,8 @@ export function DeployPanel(props: {
   actions: DeployActions;
   /** The connection state's words while disconnected, else null. */
   offline: string | null;
+  /** Drawn after the actions, e.g. the container log (#34). */
+  children?: ReactNode;
 }) {
   const { state, actions, offline } = props;
   const reasonId = useId();
@@ -105,6 +107,7 @@ export function DeployPanel(props: {
           </span>
         )}
       </div>
+      {props.children ?? null}
     </section>
   );
 }
