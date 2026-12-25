@@ -151,6 +151,12 @@ import {
 import { DeployPanel } from '../deploy/DeployPanel.tsx';
 import { deployWords } from '../deploy/words.ts';
 import {
+  createLogsController,
+  type LogsController,
+} from '../deploy/logs-controller.ts';
+import { LogSection } from '../deploy/LogSection.tsx';
+import { logWords } from '../deploy/log-words.ts';
+import {
   createSampleController,
   type SampleController,
 } from '../metadata/controller.ts';
@@ -283,6 +289,19 @@ export const messagesKey = (
   opened?.location.directory,
 ];
 
+/**
+ * What the log controller belongs to (#34): the opened pipeline's location
+ * and pipeline id, not the opened entry. A Save of the pipeline replaces the
+ * entry and leaves these equal, so the controller, and the log it holds, stay.
+ */
+export const logsKey = (
+  opened: OpenedPipeline | null,
+): readonly [
+  root: string | undefined,
+  directory: string | undefined,
+  id: string | undefined,
+] => [opened?.location.root, opened?.location.directory, opened?.pipeline.id];
+
 /** What the person is asked before typed code is dropped. */
 export const discardQuestion = (paths: readonly string[]): string =>
   `Discard the unsaved code in ${paths.join(', ')}? The file${paths.length === 1 ? '' : 's'} on disk stay${paths.length === 1 ? 's' : ''} as last saved.`;
@@ -352,6 +371,8 @@ export function Shell(props: {
   monitor?: ConnectionMonitor | null;
   /** The deploy view (#32); by default one per opened pipeline. */
   deploy?: DeployController;
+  /** The container log view (#34); by default one per opened pipeline. */
+  logs?: LogsController;
   /** The sampled messages section (#31); by default one per opened pipeline. */
   samples?: SampleController;
   /** The message editor (#28); by default one per opened location. */
@@ -597,6 +618,39 @@ export function Shell(props: {
     deploy?.subscribe ?? noSubscription,
     () => deploy?.current() ?? null,
     () => deploy?.current() ?? null,
+  );
+  // The container log (#34, slice 2): one controller per location and
+  // pipeline id (`logsKey`), not per opened entry, so a Save of the pipeline
+  // keeps the log. Active only while the deploy panel is open, and none
+  // without a monitor.
+  const [logsRoot, logsDirectory, logsId] = logsKey(openedEntry);
+  const logs = useMemo(
+    () =>
+      props.logs !== undefined
+        ? props.logs
+        : monitor === null || logsRoot === undefined || logsId === undefined
+          ? null
+          : createLogsController(
+              client,
+              logsDirectory === undefined
+                ? { root: logsRoot }
+                : { root: logsRoot, directory: logsDirectory },
+              monitor,
+              logsId,
+            ),
+    [props.logs, client, monitor, logsRoot, logsDirectory, logsId],
+  );
+  useEffect(() => {
+    logs?.setOnline(connectedNow);
+  }, [logs, connectedNow]);
+  useEffect(() => {
+    logs?.setShown(deployState?.open ?? false);
+  }, [logs, deployState?.open]);
+  useEffect(() => () => logs?.dispose(), [logs]);
+  const logsState = useSyncExternalStore(
+    logs?.subscribe ?? noSubscription,
+    () => logs?.current() ?? null,
+    () => logs?.current() ?? null,
   );
   // The runtime status (#35): one controller per session over the
   // monitor, holding the channel subscription of each pipeline shown. A
@@ -1056,12 +1110,26 @@ export function Shell(props: {
           >
             {deployWords.deploy}
           </button>
+        )}{' '}
+        {deployState.open ? null : (
+          <button
+            type="button"
+            onClick={() => {
+              deploy.show();
+            }}
+          >
+            {logWords.button}
+          </button>
         )}
       </div>
     );
   const deployPanel =
     deploy === null || deployState === null || !deployState.open ? null : (
-      <DeployPanel state={deployState} actions={deploy} offline={offline} />
+      <DeployPanel state={deployState} actions={deploy} offline={offline}>
+        {logs !== null && logsState !== null ? (
+          <LogSection state={logsState} actions={logs} offline={offline} />
+        ) : null}
+      </DeployPanel>
     );
   // The sampled messages entry (#31): one button that opens the section in
   // the bottom panel; hidden with no controller and while it is open.

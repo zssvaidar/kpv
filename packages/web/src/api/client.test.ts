@@ -258,6 +258,10 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
     'cancelDeploy',
     (api) => api.cancelDeploy({ root: '/home/user/code', directory: 'a' }),
   ],
+  [
+    'deployLogs',
+    (api) => api.deployLogs({ root: '/home/user/code', directory: 'a' }),
+  ],
   ['listImportable', (api) => api.listImportable()],
   [
     'detectImport',
@@ -302,6 +306,7 @@ describe('createAgentClient', () => {
       'createPipeline',
       'deleteConnection',
       'deleteMessageSet',
+      'deployLogs',
       'deployPipeline',
       'deployStatus',
       'detectImport',
@@ -1678,6 +1683,70 @@ describe('the deploy methods (#32)', () => {
         directory: 'orders',
       }),
     ).toEqual({ kind: 'error', status: 409, error: failure });
+  });
+});
+
+describe('the log snapshot method (#34)', () => {
+  const empty = {
+    following: false,
+    lastSeq: 0,
+    droppedBefore: 0,
+    lines: [] as unknown[],
+  };
+  const full = {
+    generation: 'log-0123456789abcdef',
+    following: false,
+    ended: 'replaced',
+    lastSeq: 3,
+    firstSeq: 2,
+    droppedBefore: 1,
+    lines: [
+      { seq: 2, stream: 'out', text: '{"level":"info","msg":"two"}' },
+      { seq: 3, stream: 'err', text: 'three' },
+    ],
+  };
+
+  it('reads with GET on the logs route, the location as the open route takes it', async () => {
+    const { api, sent } = client(() => json(200, empty));
+    await api.deployLogs({ root: '/home/user/code', directory: 'orders' });
+    await api.deployLogs({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/pipelines/logs');
+    expect([...first.searchParams.entries()]).toEqual([
+      ['root', '/home/user/code'],
+      ['directory', 'orders'],
+    ]);
+    expect(sent[0]?.init?.method).toBe('GET');
+    const second = new URL(sent[1]?.url ?? '');
+    expect(second.pathname).toBe('/api/pipelines/logs');
+    expect([...second.searchParams.entries()]).toEqual([
+      ['root', '/home/user/single'],
+    ]);
+  });
+
+  it('reads an empty snapshot with no generation', async () => {
+    const { api } = client(() => json(200, empty));
+    const result = await api.deployLogs({ root: '/home/user/single' });
+    expect(result).toEqual({ kind: 'ok', value: empty });
+    expect(result.kind === 'ok' && 'generation' in result.value).toBe(false);
+  });
+
+  it('reads a full snapshot unchanged', async () => {
+    const { api } = client(() => json(200, full));
+    expect(
+      await api.deployLogs({ root: '/home/user/code', directory: 'orders' }),
+    ).toEqual({ kind: 'ok', value: full });
+  });
+
+  it('carries a typed notFound, not a rejection', async () => {
+    const failure = {
+      error: 'notFound',
+      message: 'no pipeline in this directory',
+    };
+    const { api } = client(() => json(404, failure));
+    expect(
+      await api.deployLogs({ root: '/home/user/code', directory: 'gone' }),
+    ).toEqual({ kind: 'error', status: 404, error: failure });
   });
 });
 
