@@ -250,7 +250,14 @@ Rules a change can break
   replay, starts deploys only when online and idle, and applies `deploy`
   events (`deploy/channel.ts` narrows the open payload and refuses
   malformed ones whole) dropping `seq` at or below the last applied for
-  its deploy, gaps tolerated. Cancel is visible only while running,
+  its deploy, gaps tolerated. The step rows follow the operation (#33):
+  a report's rows are its own steps in their order, and since no event or
+  status names the operation, a live run is told apart by its down step —
+  a down before any other step is a stop's one row, a down after others
+  goes before up as a recreate's, and a plain deploy never shows one. A
+  running status at down is shown as a stop until another step's event
+  shows that it was a recreate. The page cannot start a stop or a
+  recreate yet. Cancel is visible only while running,
   disables once sent, and claims nothing until the `finished` event
   arrives; neither Deploy nor Cancel asks a confirm question. Words are
   exhaustive records over the deploy enums (`words.ts`). The monitor
