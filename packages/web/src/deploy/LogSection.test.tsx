@@ -65,7 +65,7 @@ describe('LogSection', () => {
     expect(
       render({ view: { ...base.view, generation: null, unread: false } }),
     ).toContain(
-      'No container log yet. It starts with the next successful deploy.',
+      'No container log yet. It starts with the next successful deploy or recreate.',
     );
     expect(
       render({ reading: true, view: { ...base.view, unread: true } }),
@@ -199,7 +199,7 @@ describe('LogSection', () => {
     ).toContain('The log ended.');
     expect(
       render({ view: { ...base.view, ended: 'replaced', lines: [] } }),
-    ).toContain('The log ended: a new deploy replaced this run.');
+    ).toContain('The log ended: a deploy or recreate was replacing this run.');
     expect(
       render({ view: { ...base.view, ended: 'failed', lines: [] } }),
     ).toContain(
