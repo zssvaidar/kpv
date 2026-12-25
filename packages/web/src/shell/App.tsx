@@ -192,15 +192,55 @@ const noViews: StatusViews = new Map();
 const checking: StatusView = { kind: 'checking' };
 
 /**
+ * Whether the graph area shows the pipeline list, whatever the connection:
+ * the pipelines screen with no import, no failed open and no fixture.
+ * Nothing opened is checked by `statusTargets` itself.
+ */
+export const showsList = (shown: {
+  screen: 'pipelines' | 'connections';
+  importing: boolean;
+  openFailure: boolean;
+  fixture: boolean;
+}): boolean =>
+  shown.screen !== 'connections' &&
+  !shown.importing &&
+  !shown.openFailure &&
+  !shown.fixture;
+
+/**
  * The pipelines whose runtime status the page shows (#35): the opened
  * entry, with whether its row in the list shares its id with another
- * (false when the list has no row for it); else none.
+ * (false when the list has no row for it). With nothing opened, every
+ * readable entry with an id, in list order, while the list is shown;
+ * else none, which releases them. A reconnect keeps them: nothing here
+ * depends on being connected.
  */
 export function statusTargets(
   opened: OpenedPipeline | null,
   list: PipelineList | null,
+  listShown: boolean,
 ): StatusTarget[] {
-  if (opened === null) return [];
+  if (opened === null) {
+    if (!listShown || list === null) return [];
+    return list.roots.flatMap((root) =>
+      root.pipelines.flatMap((entry): StatusTarget[] =>
+        !entry.readable ||
+        entry.unreadable !== undefined ||
+        entry.id === undefined
+          ? []
+          : [
+              {
+                location:
+                  entry.directory === undefined
+                    ? { root: entry.root }
+                    : { root: entry.root, directory: entry.directory },
+                pipelineId: entry.id,
+                duplicate: entry.duplicateId !== undefined,
+              },
+            ],
+      ),
+    );
+  }
   const { location } = opened;
   const row = list?.roots
     .flatMap((root) => root.pipelines)
@@ -541,9 +581,15 @@ export function Shell(props: {
     () => statuses?.current() ?? noViews,
   );
   const listedList = listed.list;
+  const listShown = showsList({
+    screen,
+    importing: importState.flow !== null || importState.imported !== null,
+    openFailure: listed.openFailure !== null,
+    fixture: props.pipeline != null,
+  });
   const targets = useMemo(
-    () => statusTargets(openedEntry, listedList),
-    [openedEntry, listedList],
+    () => statusTargets(openedEntry, listedList, listShown),
+    [openedEntry, listedList, listShown],
   );
   useEffect(() => {
     statuses?.setTargets(targets);
@@ -1104,6 +1150,7 @@ export function Shell(props: {
             state={listed}
             actions={pipelines}
             imports={{ state: importState, actions: imports }}
+            {...(statuses === null ? {} : { statuses: statusViews })}
           />
         ) : importState.imported !== null ? (
           // A drawn import stays drawn while disconnected, below the words

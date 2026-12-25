@@ -3,7 +3,8 @@
 // readable one and to create one, and says in words why anything else is as
 // it is. Everything comes from the controller (controller.ts); this file only
 // renders its state and hands it the user's actions. Every path and name the
-// agent sends is rendered as React text.
+// agent sends is rendered as React text. When the shell hands in the runtime
+// status views (#35), each readable entry shows its badge after its name.
 
 import { useId } from 'react';
 
@@ -17,6 +18,13 @@ import type {
 import { describeRequestProblem } from '../connection/describe.ts';
 import { ImportOffers } from '../import/ImportFlow.tsx';
 import type { ImportActions, ImportState } from '../import/controller.ts';
+import {
+  statusKey,
+  type StatusView,
+  type StatusViews,
+} from '../status/controller.ts';
+import { StatusBadge } from '../status/StatusBadge.tsx';
+import { statusSentence } from '../status/words.ts';
 import {
   createRequest,
   fieldProblems,
@@ -57,13 +65,27 @@ export interface ImportOffering {
 /** The id of the directory picker's heading, which the empty state links to. */
 export const pickerAnchor = 'directory-picker';
 
+const checking: StatusView = { kind: 'checking' };
+
+/**
+ * Whether an entry says its status's sentence in words beside the badge,
+ * so the reason is readable without a mouse: anything but a known state
+ * or a first check, and a known failed or unknown state.
+ */
+const saysWhy = (view: StatusView): boolean =>
+  view.kind === 'known'
+    ? view.status.state === 'failed' || view.status.state === 'unknown'
+    : view.kind !== 'checking';
+
 /** The list screen, rendered from the controller's state alone. */
 export function PipelinesView(props: {
   state: PipelinesState;
   actions: PipelinesActions;
   imports?: ImportOffering;
+  /** The runtime status of the entries (#35). Left out, no badge. */
+  statuses?: StatusViews;
 }) {
-  const { state, actions, imports } = props;
+  const { state, actions, imports, statuses } = props;
   if (!state.session) {
     return (
       <p className="muted">
@@ -138,6 +160,7 @@ export function PipelinesView(props: {
             state={state}
             actions={actions}
             {...(imports === undefined ? {} : { imports })}
+            {...(statuses === undefined ? {} : { statuses })}
           />
         ))
       )}
@@ -151,8 +174,9 @@ function RootView(props: {
   state: PipelinesState;
   actions: PipelinesActions;
   imports?: ImportOffering;
+  statuses?: StatusViews;
 }) {
-  const { root, creatable, state, actions, imports } = props;
+  const { root, creatable, state, actions, imports, statuses } = props;
   return (
     <section
       className="pipeline-root"
@@ -197,6 +221,7 @@ function RootView(props: {
                   entry={entry}
                   state={state}
                   actions={actions}
+                  {...(statuses === undefined ? {} : { statuses })}
                 />
               ))}
             </ul>
@@ -218,8 +243,9 @@ function EntryView(props: {
   entry: PipelineEntry;
   state: PipelinesState;
   actions: PipelinesActions;
+  statuses?: StatusViews;
 }) {
-  const { entry, state, actions } = props;
+  const { entry, state, actions, statuses } = props;
   const where = entry.directory ?? 'this project directory itself';
   if (!entry.readable || entry.unreadable !== undefined) {
     const unreadable = entry.unreadable ?? {
@@ -244,9 +270,19 @@ function EntryView(props: {
     state.opening !== null &&
     state.opening.root === entry.root &&
     state.opening.directory === entry.directory;
+  // The list is shown only while connected, so no view here is offline.
+  const status =
+    statuses === undefined || entry.id === undefined
+      ? null
+      : (statuses.get(statusKey(location, entry.id)) ?? checking);
   return (
     <li className="pipeline-entry" data-readable="true">
       <span className="entry-name">{entry.name ?? entry.id}</span>{' '}
+      {status === null ? null : (
+        <>
+          <StatusBadge view={status} offline={null} />{' '}
+        </>
+      )}
       <span className="muted">
         {entry.id} · {entry.language} · {where}
         {entry.modified === undefined ? null : ` · modified ${entry.modified}`}
@@ -262,6 +298,9 @@ function EntryView(props: {
       </button>
       {entry.duplicateId === undefined ? null : (
         <p className="entry-duplicate">{duplicateWords(entry.duplicateId)}</p>
+      )}
+      {status === null || !saysWhy(status) ? null : (
+        <p className="muted entry-status">{statusSentence(status, null)}</p>
       )}
     </li>
   );

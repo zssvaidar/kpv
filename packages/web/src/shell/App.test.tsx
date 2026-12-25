@@ -18,6 +18,7 @@ import {
   discardQuestion,
   leaveQuestion,
   Shell,
+  showsList,
   statusTargets,
 } from './App.tsx';
 import { createGeneratedController } from '../generated/controller.ts';
@@ -945,7 +946,7 @@ describe('the runtime status of an opened pipeline (#35)', () => {
     const statuses = createStatusController(agent.client, monitor);
     statuses.setOnline(true);
     const listed = pipelines.current();
-    statuses.setTargets(statusTargets(listed.opened, listed.list));
+    statuses.setTargets(statusTargets(listed.opened, listed.list, true));
     const statusRequests = () =>
       agent.sent.filter((r) => r.path === '/api/pipelines/deploy').length;
     const render = (state: Parameters<typeof Shell>[0]['state']) =>
@@ -992,14 +993,16 @@ describe('the runtime status of an opened pipeline (#35)', () => {
   it('targets the opened entry with its row, and nothing without one', async () => {
     const { pipelines, monitor } = await opened();
     const listed = pipelines.current();
-    expect(statusTargets(listed.opened, listed.list)).toEqual([
+    expect(statusTargets(listed.opened, listed.list, true)).toEqual([
       { location, pipelineId, duplicate: false },
     ]);
     expect(monitor.holds).toEqual([pipelineId]);
-    expect(statusTargets(null, listed.list)).toEqual([]);
+    expect(statusTargets(null, listed.list, false)).toEqual([]);
     if (listed.opened !== null) {
       // No row in the list: not a duplicate.
-      expect(statusTargets(listed.opened, null)[0]?.duplicate).toBe(false);
+      expect(statusTargets(listed.opened, null, true)[0]?.duplicate).toBe(
+        false,
+      );
       // The billing row shares its id with another.
       expect(
         statusTargets(
@@ -1008,6 +1011,7 @@ describe('the runtime status of an opened pipeline (#35)', () => {
             location: { root: '/home/user/code/app', directory: 'billing' },
           },
           listed.list,
+          true,
         )[0]?.duplicate,
       ).toBe(true);
     }
@@ -1076,7 +1080,7 @@ describe('the runtime status of an opened pipeline (#35)', () => {
     if (listed.opened === null) throw new Error('not opened');
     const before = statuses.current();
     const saved = { ...listed.opened, sha256: 'after-save' };
-    statuses.setTargets(statusTargets(saved, listed.list));
+    statuses.setTargets(statusTargets(saved, listed.list, true));
     expect(statusRequests()).toBe(1);
     expect(monitor.holds).toEqual([pipelineId]);
     expect(statuses.current()).toBe(before);
@@ -1095,5 +1099,134 @@ describe('the runtime status of an opened pipeline (#35)', () => {
     );
     expect(html).not.toContain('status-badge');
     expect(html).not.toContain('status-summary');
+  });
+});
+
+describe('the runtime status in the pipeline list (#35)', () => {
+  const list = fixtureList('every-state');
+  const shown = {
+    screen: 'pipelines' as const,
+    importing: false,
+    openFailure: false,
+    fixture: false,
+  };
+
+  it('targets every readable entry in list order, with its duplicate', () => {
+    expect(showsList(shown)).toBe(true);
+    expect(statusTargets(null, list, true)).toEqual([
+      {
+        location: { root: '/home/user/code/app', directory: 'billing' },
+        pipelineId: 'orders-to-billing',
+        duplicate: true,
+      },
+      {
+        location: { root: '/home/user/code/other', directory: 'copy' },
+        pipelineId: 'Orders-To-Billing',
+        duplicate: true,
+      },
+      {
+        location: { root: '/home/user/code/single' },
+        pipelineId: 'single',
+        duplicate: false,
+      },
+    ]);
+  });
+
+  it('targets none on the connections screen, in an import, after a failed open or for a fixture', () => {
+    for (const hidden of [
+      { ...shown, screen: 'connections' as const },
+      { ...shown, importing: true },
+      { ...shown, openFailure: true },
+      { ...shown, fixture: true },
+    ]) {
+      expect(showsList(hidden)).toBe(false);
+      expect(statusTargets(null, list, showsList(hidden))).toEqual([]);
+    }
+  });
+
+  it('keeps the hold and sends no query going from the list to one of its entries', async () => {
+    const agent = fakeAgent();
+    const pipelines = createPipelinesController(agent.client);
+    pipelines.setOnline(true);
+    agent.next('GET', '/api/pipelines').answer(json(200, list));
+    await agent.settle();
+    const holds: string[] = [];
+    const monitor: ConnectionMonitor = {
+      current: () => ({ status: 'connected' }),
+      subscribe: () => () => undefined,
+      start: () => undefined,
+      stop: () => undefined,
+      onMessage: () => () => undefined,
+      watch: (id) => {
+        holds.push(id);
+        return () => {
+          holds.splice(holds.indexOf(id), 1);
+        };
+      },
+    };
+    const statuses = createStatusController(agent.client, monitor);
+    statuses.setOnline(true);
+    statuses.setTargets(statusTargets(null, pipelines.current().list, true));
+    expect(holds).toEqual(['single']);
+    const statusRequests = () =>
+      agent.sent.filter((r) => r.path === '/api/pipelines/deploy').length;
+    expect(statusRequests()).toBe(1);
+    const location = { root: '/home/user/code/single' };
+    pipelines.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: { ...graphFixtures['every-block-type'], id: 'single' },
+      }),
+    );
+    await agent.settle();
+    const listed = pipelines.current();
+    expect(listed.opened?.pipeline.id).toBe('single');
+    statuses.setTargets(statusTargets(listed.opened, listed.list, true));
+    expect(holds).toEqual(['single']);
+    expect(statusRequests()).toBe(1);
+  });
+
+  it('hands the list the views, so each readable entry has a badge', async () => {
+    const agent = fakeAgent();
+    const pipelines = createPipelinesController(agent.client);
+    pipelines.setOnline(true);
+    agent.next('GET', '/api/pipelines').answer(json(200, list));
+    await agent.settle();
+    const monitor: ConnectionMonitor = {
+      current: () => ({ status: 'connected' }),
+      subscribe: () => () => undefined,
+      start: () => undefined,
+      stop: () => undefined,
+      onMessage: () => () => undefined,
+      watch: () => () => undefined,
+    };
+    const statuses = createStatusController(agent.client, monitor);
+    statuses.setOnline(true);
+    statuses.setTargets(statusTargets(null, list, true));
+    agent.next('GET', '/api/pipelines/deploy').answer(
+      json(200, {
+        running: false,
+        tail: [],
+        state: 'running',
+        derivedAt: '2026-12-19T10:00:00Z',
+      }),
+    );
+    await agent.settle();
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={pipelines}
+        monitor={monitor}
+        statuses={statuses}
+      />,
+    );
+    expect(html.match(/class="status-badge"/g)).toHaveLength(3);
+    expect(html).toContain('data-state="running"');
+    expect(text(html)).toContain(
+      'Unknown: another pipeline has this id, so its status cannot be told apart.',
+    );
   });
 });
