@@ -185,6 +185,12 @@ Saved message sets (#28)
   kept; a replace keeps the place; a create appends; deleting the last set
   writes `{"version":1,"sets":[]}`
 - no content in any answer or log line: kinds only
+- `POST /api/pipelines/replay` with `setName` reads a set through the same
+  `readMessagesFile` (`savedReplayMessages` in `replay.go`). A missing file or
+  name is `notFound`; every file that cannot be read, one over 1 MiB included,
+  is `unreadable`, because the replay answer has no `tooLarge`. `valueType`
+  does not change what is replayed: the pipeline's own message format decides,
+  as in the deployed runtime (`replay_set_test.go`)
 - registry edits: the `routes.go` block, the pattern list in `channel_test.go`
   (around line 760) and `messages_test.go` (`messagesPatterns`). There is no
   `security_routes_test.go` in this package; the route table is `apiRoutes()`
