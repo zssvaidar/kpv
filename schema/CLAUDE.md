@@ -33,6 +33,7 @@ entry in `.prettierignore` and the ESLint ignores (`eslint.config.mjs`).
 | `import.schema.json`     | `agent/internal/httpapi/import_models_gen.go`                                                                   | `fixtures/import-responses.json`    | `import-fixtures.test.ts`, `httpapi/import_fixtures_test.go`                                          |
 | `replay.schema.json`     | `agent/internal/httpapi/replay_models_gen.go`, and a schema copy in `agent/internal/httpapi/replay.schema.json` | `fixtures/replay-responses.json`    | `replay-fixtures.test.ts`, `httpapi/replay_fixtures_test.go` (`httpapi/replay_test.go` is behaviour)  |
 | `conflicts.schema.json`  | `agent/internal/httpapi/conflicts_models_gen.go`                                                                | `fixtures/conflicts-responses.json` | `conflicts-fixtures.test.ts`, `httpapi/conflicts_fixtures_test.go`                                    |
+| `messages.schema.json`   | `agent/internal/httpapi/messages_models_gen.go`                                                                 | `fixtures/messages-responses.json`  | `messages-fixtures.test.ts`, `httpapi/messages_fixtures_test.go`                                      |
 
 The generators are pinned: `go-jsonschema` as a `tool` directive in
 `agent/go.mod`, `json-schema-to-typescript` and `json-schema-to-zod` as root
@@ -272,6 +273,29 @@ What a schema change can break without the change looking wrong
   `pairingViolations`. Its answer's `pipeline` is a plain object, because
   a `$ref` cannot reach `pipeline.schema.json`: both fixture halves also
   check each answer's pipeline against `$defs/mappedPipeline`
+- `messages.schema.json` (#28) is the shape of a pipeline's
+  `kpv-messages.json` (`MessagesFile`) and of the messages routes. It copies
+  four rules: `$defs/messagesSha256` is `source.schema.json`'s `sourceSha256`
+  (type, pattern), `$defs/messagesRootReason` is its `sourceRootReason`,
+  `$defs/storedEncoding` is `connection.schema.json`'s `sampledEncoding` and
+  `$defs/storedHeader` is its `sampledHeader` (rules, not prose); generation
+  fails when any differs. A `storedMessage` is the sampler's key, value and
+  headers plus an explicit `valueType`, and no provenance. Set names unique
+  within a file is stated in words, not as an `x-kpv-*` keyword, so it is the
+  agent's only. Its pairings (`valueEncoding` base64 only with `valueType`
+  text, no marker on a null, a null key or header value not the empty string,
+  a list's `sha256` exactly when `present`, a write with exactly one of
+  `expectedSha256` and `expectedAbsent`, an error's `reason` exactly when
+  `rootUnavailable` and `sha256` only when `changed`) are held by the fixture
+  tests with `pairingViolations`. The schema holds only the counts as
+  `maxItems`; the byte caps (the file, a value, a key, a header) are the
+  agent's, stated once in the root description
+- the shape aligns to #26's vocabulary: `key`/`keyEncoding`, `value`/
+  `valueEncoding`, a header's `valueEncoding`, the encoding enum base64 only,
+  plus `valueType` `json` or `text`. Provenance (timestamp, partition,
+  offset, topic) is not stored. An empty payload is permitted for either
+  type. The stricter-than-schema rules (surrogates, NUL, null encoding,
+  duplicate keys) are held only by Go, and the root description says so
 - The channel envelope is its own schema because it carries a pipeline id and
   is not a pipeline, and `internal/channel` may not import `internal/pipeline`
   (`agent/CLAUDE.md`)

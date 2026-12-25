@@ -10,7 +10,8 @@ Adding a route
   it wrapped in the one `guard`. Request-and-answer routes that read nothing
   are rows in `apiRoutes()` (`/api/health`, `/api/version`); the channel,
   `/api/directories`, `/api/roots`, `/api/pipelines`,
-  `/api/pipelines/source`, `/api/pipelines/files`,
+  `/api/pipelines/source`, `/api/pipelines/messages`,
+  `/api/pipelines/messages/set`, `/api/pipelines/files`,
   `/api/pipelines/generated`, `/api/pipelines/deploy`,
   `/api/pipelines/logs`, `/api/imports`,
   `/api/connections` and `/api/workcopies` are
@@ -144,12 +145,49 @@ The source file endpoints (`sources.go`, #87)
   whether it is under `generated/`. `PUT /api/pipelines/source` writes it,
   with exactly one of `expectedSha256` and `expectedAbsent: true`, and answers
   the new hash. Both call `ReadSource`/`WriteSource` on `Options.Pipelines`;
-  `internal/catalog/CLAUDE.md` has the rules
+  `internal/catalog/CLAUDE.md` has the rules. `pipeline.yaml` and
+  `kpv-messages.json` at the top, ignoring case, are `reserved` (`403`): the
+  pipeline's own files, not source files
 - the `PUT` body is read token by token like the others, at most
   `maxSourceRequestBytes` (six times 1 MiB, the most JSON escaping makes of
   a 1 MiB text, plus 16384); over that is `invalid`, and a decoded text over
   1 MiB is `tooLarge`. `changed` carries the current hash, never the text; no
   answer or log line carries a path or the text (`sources_test.go`)
+
+Saved message sets (#28)
+
+- four routes, registered in `newHandler` (`routes.go`): `GET
+/api/pipelines/messages` (the list), `GET /api/pipelines/messages/set`,
+  `PUT /api/pipelines/messages/set` and `DELETE /api/pipelines/messages/set`.
+  `messages.go` holds the routes, the readers and the failure table
+  `messagesFailures`; logs carry kinds only. `messages_set.go` is pure parse,
+  validate and render. The catalog rules are `internal/catalog/CLAUDE.md`
+- the file-level guard: `expectedSha256` or `expectedAbsent` guards the WHOLE
+  FILE, not one set; `DELETE` takes `expectedSha256` only; a concurrent
+  writer gets `changed`
+- the order of refusals: shape, then read errors, then the guard, then an
+  unreadable file is never overwritten, then the set operation, then render
+  and size, then write
+- nine kinds with their statuses; the catalog kinds `notText`, `link` and
+  `notRegularFile` map to `unreadable`
+- caps: 50 sets, 100 messages, 64 headers; a value is 64 KiB of decoded
+  bytes (equal to `replay.MaxPayloadBytes` and `sample.DefaultMaxPayloadBytes`,
+  held by a test); a key 4 KiB; a header name 256 bytes; a header value 4 KiB
+  decoded; the file 1 MiB. The body cap is `maxMessagesRequestBytes` = six
+  times `catalog.MaxFileSize` plus 16384
+- an empty payload is permitted for either `valueType`, stored and read back
+  as the empty string
+- stricter than the schema, refused by Go alone: a lone surrogate escape, a
+  NUL byte in a field not marked base64, an encoding given for a null field,
+  and an object holding a key twice (on read the file is unreadable; on save
+  it is invalid)
+- rendering: two-space indent, trailing newline, NO HTML escaping; set order
+  kept; a replace keeps the place; a create appends; deleting the last set
+  writes `{"version":1,"sets":[]}`
+- no content in any answer or log line: kinds only
+- registry edits: the `routes.go` block, the pattern list in `channel_test.go`
+  (around line 760) and `messages_test.go` (`messagesPatterns`). There is no
+  `security_routes_test.go` in this package; the route table is `apiRoutes()`
 
 The pipeline files endpoint (`sourcefiles.go`, #91)
 

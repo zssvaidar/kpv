@@ -31,7 +31,9 @@ The working copy
 - paths keep `catalog.CheckStagedPath` (#87's rules, plus `pipeline.yaml` at
   the top allowed and `generated/` refused, ignoring case); bytes keep
   `catalog.CheckStagedText` (`tooLarge`, `notText`). A deletion of
-  `pipeline.yaml` is `reserved`; at most `MaxFiles` (32) files, `tooMany`.
+  `pipeline.yaml` is `reserved`, and so is any staged write or deletion of
+  `kpv-messages.json` at the top (ignoring case), which only the messages
+  routes write (#28); at most `MaxFiles` (32) files, `tooMany`.
   A change back to its base unstages the path
 - the review's `Revision` is 128 random bits, new on every stage, apply and
   discard and never reused; apply and discard send it, another is `changed`

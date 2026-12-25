@@ -34,6 +34,7 @@ const generatedPaths = [
   'schema/import.schema.json',
   'schema/replay.schema.json',
   'schema/conflicts.schema.json',
+  'schema/messages.schema.json',
   'packages/schema/src/generated',
   'agent/internal/pipeline/models_gen.go',
   'agent/internal/pipeline/pipeline.schema.json',
@@ -64,6 +65,8 @@ const generatedPaths = [
   'agent/internal/httpapi/replay.schema.json',
   'agent/internal/httpapi/conflicts_models_gen.go',
   'agent/internal/httpapi/conflicts.schema.json',
+  'agent/internal/httpapi/messages_models_gen.go',
+  'agent/internal/httpapi/messages.schema.json',
   'agent/internal/tsparser/acorn.mjs',
 ];
 

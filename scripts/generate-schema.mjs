@@ -6,7 +6,7 @@
 // it, and `pnpm run generate:check` (which CI runs) regenerates and fails when
 // the committed output differs, which is also what catches a hand-edit.
 //
-// There are eleven schemas, and they are separate files because they describe
+// There are fourteen schemas, and they are separate files because they describe
 // separate things:
 //   - schema/pipeline.schema.json   the pipeline model
 //   - schema/channel.schema.json    the envelope the agent pushes over the
@@ -46,10 +46,17 @@
 //   - schema/import.schema.json     what the import endpoints take and
 //                                   answer (#96): a request, the importable
 //                                   list, a detection, an answer, or an error
+//   - schema/replay.schema.json     what the replay endpoint takes and
+//                                   answers (#29): a request, the result, or
+//                                   an error
 //   - schema/conflicts.schema.json  what the conflict query and resolve
 //                                   endpoints take and answer (#44): the
 //                                   report, a resolve request and what it
 //                                   answers, or an error
+//   - schema/messages.schema.json   a pipeline's saved message sets file and
+//                                   what the messages endpoints take and
+//                                   answer (#28): the list, a set, a write or
+//                                   delete, its answer, or an error
 // Each one generates the same four artifacts: TypeScript types, Zod schemas,
 // the raw schema as a module, and Go structs plus a copy of the schema the Go
 // module can embed.
@@ -278,6 +285,20 @@ const schemas = [
     // The report, its files and findings, what a resolve answers and the
     // error are definitions the request does not refer to, and a client
     // needs every one of them.
+    unreachableDefinitions: true,
+  },
+  {
+    file: 'messages.schema.json',
+    prefix: 'messages',
+    rootName: 'MessagesFile',
+    rootConst: 'messagesFileSchema',
+    rawConst: 'messagesJsonSchema',
+    goPackage: 'httpapi',
+    goDir: join('agent', 'internal', 'httpapi'),
+    goFile: 'messages_models_gen.go',
+    // The list, the set, the requests, the answer and the error are
+    // definitions the file does not refer to, and a client needs every one
+    // of them.
     unreachableDefinitions: true,
   },
 ];
@@ -952,6 +973,80 @@ const assertTheConflictCopiesMatch = (byFile) => {
 };
 
 /**
+ * The messages endpoints (#28) hash their file as the source endpoints do,
+ * say why a root is unavailable in their words, and store a message's bytes
+ * and headers in the sampler's spelling (#26), so a sampled header pastes as
+ * it stands. The files cannot share a `$ref`; this keeps the copies the same.
+ */
+const assertTheMessagesCopiesMatch = (byFile) => {
+  const source = byFile['source.schema.json']?.$defs;
+  const sampled = byFile['connection.schema.json']?.$defs;
+  const own = byFile['messages.schema.json']?.$defs;
+  const hash = (node) =>
+    node === undefined
+      ? undefined
+      : JSON.stringify({ type: node.type, pattern: node.pattern });
+  const pairs = [
+    [
+      'source.schema.json $defs/sourceSha256',
+      hash(source?.sourceSha256),
+      'messages.schema.json $defs/messagesSha256',
+      hash(own?.messagesSha256),
+    ],
+    [
+      'source.schema.json $defs/sourceRootReason/enum',
+      JSON.stringify(source?.sourceRootReason?.enum),
+      'messages.schema.json $defs/messagesRootReason/enum',
+      JSON.stringify(own?.messagesRootReason?.enum),
+    ],
+    [
+      'connection.schema.json $defs/sampledEncoding/enum',
+      JSON.stringify(sampled?.sampledEncoding?.enum),
+      'messages.schema.json $defs/storedEncoding/enum',
+      JSON.stringify(own?.storedEncoding?.enum),
+    ],
+  ];
+  // A header is compared by its rules, not its prose, with each file's
+  // reference to its own encoding folded away, as the replay check does.
+  const header = (node) =>
+    node === undefined
+      ? undefined
+      : JSON.stringify(
+          {
+            type: node.type,
+            additionalProperties: node.additionalProperties,
+            required: node.required,
+            properties: node.properties,
+          },
+          (key, member) => (key === 'description' ? undefined : member),
+        )
+          .replaceAll('#/$defs/sampledEncoding', '#/$defs/SHARED-encoding')
+          .replaceAll('#/$defs/storedEncoding', '#/$defs/SHARED-encoding');
+  pairs.push([
+    'connection.schema.json $defs/sampledHeader',
+    header(sampled?.sampledHeader),
+    'messages.schema.json $defs/storedHeader',
+    header(own?.storedHeader),
+  ]);
+  for (const [thereName, there, hereName, here] of pairs) {
+    if (there === undefined || here === undefined) {
+      throw new Error(
+        `${thereName} or ${hereName} is gone, so nothing is holding the copies to the same rules`,
+      );
+    }
+    if (there !== here) {
+      throw new Error(
+        [
+          'the messages endpoints disagree with the rule they copy:',
+          `  schema/${thereName}  ${there}`,
+          `  schema/${hereName}  ${here}`,
+        ].join('\n'),
+      );
+    }
+  }
+};
+
+/**
  * A parser stage is a pipeline step, so the contract's stage types copy the
  * step type discriminators of the pipeline schema: every definition there
  * whose required `type` is pinned to one value. The files cannot share a
@@ -1184,6 +1279,7 @@ const main = async () => {
   assertTheImportCopiesMatch(byFile);
   assertTheReplayCopiesMatch(byFile);
   assertTheConflictCopiesMatch(byFile);
+  assertTheMessagesCopiesMatch(byFile);
   const acorn = acornCopy();
 
   for (const { spec, schema, source } of sources) {

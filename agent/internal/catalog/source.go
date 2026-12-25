@@ -16,11 +16,13 @@ import (
 // writes one, addressed by the pipeline's Location and the path relative to
 // the pipeline directory, the one holding pipeline.yaml.
 //
-// The agent decides nothing about a file by its name but two things: a path
-// whose first segment is generated (ignoring letter case) is the tool's
-// (internal/codegen), readable but never written here, and pipeline.yaml at
-// the top of the pipeline directory (ignoring letter case) is the pipeline
-// itself, which is neither read nor written as a source file.
+// The agent decides nothing about a file by its name but three things: a
+// path whose first segment is generated (ignoring letter case) is the tool's
+// (internal/codegen), readable but never written here; pipeline.yaml at the
+// top of the pipeline directory (ignoring letter case) is the pipeline
+// itself; and kpv-messages.json at the top (ignoring letter case) is the saved
+// message sets (messages.go). Neither of the last two is read or written as a
+// source file.
 //
 // The pipeline directory and every directory on the path are pinned
 // (projectfs.Path.Pin) one name at a time, never through a symbolic link, and
@@ -100,11 +102,17 @@ func isReserved(segments []string) bool {
 	return len(segments) == 1 && strings.EqualFold(segments[0], FileName)
 }
 
+// isMessagesFile reports whether a path is the pipeline's own
+// kpv-messages.json, ignoring letter case, because the disk may.
+func isMessagesFile(segments []string) bool {
+	return len(segments) == 1 && strings.EqualFold(segments[0], MessagesFileName)
+}
+
 // ReadSource reads the source file at path in the pipeline at location.
 //
 // A location that is not a single directory name, or a path sourceSegments
-// refuses, is KindInvalid and nothing is touched; pipeline.yaml is
-// KindReserved. The root answers as Open answers it (KindNotAuthorized,
+// refuses, is KindInvalid and nothing is touched; pipeline.yaml and
+// kpv-messages.json at the top are KindReserved. The root answers as Open answers it (KindNotAuthorized,
 // KindRootUnavailable), and a directory that is not a listed pipeline is
 // KindNotFound. A missing file is KindNotFound; a link on the path
 // (the pipeline directory, a directory under it, the file) is KindLink, or
@@ -117,7 +125,7 @@ func (c *Catalog) ReadSource(location Location, path string) (*SourceFile, error
 	if !ok || !validLocation(location) {
 		return nil, &Error{Kind: KindInvalid}
 	}
-	if isReserved(segments) {
+	if isReserved(segments) || isMessagesFile(segments) {
 		return nil, &Error{Kind: KindReserved}
 	}
 	dir, release, err := c.pinPipelineDirectory(location)
@@ -164,7 +172,7 @@ func (c *Catalog) WriteSource(write SourceWrite) (string, error) {
 		return "", &Error{Kind: KindInvalid}
 	}
 	switch {
-	case isReserved(segments):
+	case isReserved(segments), isMessagesFile(segments):
 		return "", &Error{Kind: KindReserved}
 	case isGenerated(segments):
 		return "", &Error{Kind: KindGenerated}
@@ -208,6 +216,17 @@ func (c *Catalog) WriteSource(write SourceWrite) (string, error) {
 		return "", &Error{Kind: KindInvalid}
 	}
 	data := []byte(write.Text)
+	if err := c.replaceFile(write.Root, file, data); err != nil {
+		return "", err
+	}
+	return digest(data), nil
+}
+
+// replaceFile writes data to file with Path.WriteAtomically (0644 when new;
+// an existing file keeps its mode), so a write that fails part-way leaves the
+// previous bytes in place. A refusal from the disk is the root's fault as
+// rootFault answers it; any other failure is KindIO, logged by its kind only.
+func (c *Catalog) replaceFile(root string, file projectfs.Path, data []byte) error {
 	if err := file.WriteAtomically(fileMode, func(w io.Writer) error {
 		half := len(data) / 2
 		if _, err := w.Write(data[:half]); err != nil {
@@ -222,12 +241,12 @@ func (c *Catalog) WriteSource(write SourceWrite) (string, error) {
 		return err
 	}); err != nil {
 		if projectfs.KindOf(err) == projectfs.KindForbidden {
-			return "", c.rootFault(write.Root, projectfs.KindForbidden)
+			return c.rootFault(root, projectfs.KindForbidden)
 		}
 		c.logger.Debug("a source file was not written", "kind", string(projectfs.KindOf(err)))
-		return "", &Error{Kind: KindIO}
+		return &Error{Kind: KindIO}
 	}
-	return digest(data), nil
+	return nil
 }
 
 // errNoSource is a source file that is not there.
