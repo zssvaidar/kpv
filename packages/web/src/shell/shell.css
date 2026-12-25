@@ -355,6 +355,28 @@ body,
   margin: 0.25rem 0;
 }
 
+/* A connection check's result (#25). The words say the outcome; the border's
+   colour only repeats it. */
+.connection-check {
+  margin: 0.25rem 0 0.75rem;
+  padding: 0.25rem 0.5rem;
+  border-left: 3px solid GrayText;
+  font-size: 0.9rem;
+}
+
+.connection-check[data-outcome='ok'] {
+  border-color: green;
+}
+
+.connection-check[data-outcome='failed'] {
+  border-color: red;
+}
+
+.connection-check p,
+.connection-check ul {
+  margin: 0.25rem 0;
+}
+
 .form-errors,
 .form-status {
   font-size: 0.9rem;

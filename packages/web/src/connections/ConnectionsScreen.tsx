@@ -9,13 +9,34 @@
 // shows only the fields the chosen protocol allows. The password and the
 // client key are never prefilled: a stored one shows as "set" or "not set",
 // leaving the input empty keeps it, and removing it is its own button.
+//
+// Each row can check its connection as it is stored (#25), and the result is
+// a row of its own under it. Success is said only when checkOutcome
+// (check-words.ts) says so.
 
-import type { ChangeEvent } from 'react';
+import { Fragment, type ChangeEvent } from 'react';
 
-import type { ConnectionsError, UncheckedReason } from '@kpv/schema';
+import type {
+  ConnectionsError,
+  ProbeResult,
+  UncheckedReason,
+} from '@kpv/schema';
 
 import { describeRequestProblem } from '../connection/describe.ts';
-import type { ConnectionsActions, ConnectionsState } from './controller.ts';
+import {
+  blockerWords,
+  checkOutcome,
+  failureTitles,
+  refusalWords,
+  topicWords,
+  unexplainedFailure,
+} from './check-words.ts';
+import {
+  checkBlocker,
+  type ConnectionCheck,
+  type ConnectionsActions,
+  type ConnectionsState,
+} from './controller.ts';
 import {
   connectionRequest,
   credentialState,
@@ -120,47 +141,210 @@ function ConnectionTable(props: {
     return <p className="muted">No connections yet.</p>;
   }
   return (
-    <table className="connection-list">
-      <thead>
-        <tr>
-          <th scope="col">Name</th>
-          <th scope="col">Protocol</th>
-          <th scope="col">Mechanism</th>
-          <th scope="col">
-            <span className="visually-hidden">Actions</span>
-          </th>
-        </tr>
-      </thead>
-      <tbody>
-        {state.list.map((connection) => (
-          <tr key={connection.name} data-connection={connection.name}>
-            <th scope="row">{connection.name}</th>
-            <td>{connection.securityProtocol}</td>
-            <td>{connection.saslMechanism ?? '—'}</td>
-            <td>
-              <button
-                type="button"
-                disabled={state.saving}
-                onClick={() => {
-                  actions.startEdit(connection.name);
-                }}
-              >
-                Edit
-              </button>
-              <button
-                type="button"
-                disabled={state.saving}
-                onClick={() => {
-                  actions.remove(connection.name);
-                }}
-              >
-                Delete
-              </button>
-            </td>
+    <>
+      <p className="muted">
+        Test checks a connection as it is saved, from a container on this
+        computer. It only reads.
+      </p>
+      <table className="connection-list">
+        <thead>
+          <tr>
+            <th scope="col">Name</th>
+            <th scope="col">Protocol</th>
+            <th scope="col">Mechanism</th>
+            <th scope="col">Check</th>
+            <th scope="col">
+              <span className="visually-hidden">Actions</span>
+            </th>
           </tr>
-        ))}
-      </tbody>
-    </table>
+        </thead>
+        <tbody>
+          {state.list.map((connection, index) => (
+            <Fragment key={connection.name}>
+              <tr data-connection={connection.name}>
+                <th scope="row">{connection.name}</th>
+                <td>{connection.securityProtocol}</td>
+                <td>{connection.saslMechanism ?? '—'}</td>
+                <td>
+                  <CheckControls
+                    state={state}
+                    actions={actions}
+                    name={connection.name}
+                    id={`${prefix}-check-${index}`}
+                  />
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    disabled={state.saving}
+                    onClick={() => {
+                      actions.startEdit(connection.name);
+                    }}
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    disabled={state.saving}
+                    onClick={() => {
+                      actions.remove(connection.name);
+                    }}
+                  >
+                    Delete
+                  </button>
+                </td>
+              </tr>
+              <CheckRow check={state.checks.get(connection.name)} />
+            </Fragment>
+          ))}
+        </tbody>
+      </table>
+    </>
+  );
+}
+
+/**
+ * The topic field and the Test button of one row. `id` is made from the
+ * row's place and not from the connection's name, so it is a valid id and
+ * unique whatever the name is.
+ */
+function CheckControls(props: {
+  state: ConnectionsState;
+  actions: ConnectionsActions;
+  name: string;
+  id: string;
+}) {
+  const { state, actions, name, id } = props;
+  const blocker = checkBlocker(state, name);
+  const reason = blocker === null ? undefined : `${id}-blocker`;
+  return (
+    <>
+      <div className="form-field">
+        <label htmlFor={`${id}-topic`}>Topic to check (optional)</label>
+        <input
+          id={`${id}-topic`}
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          value={state.topics.get(name) ?? ''}
+          aria-invalid={blocker === 'topic' ? true : undefined}
+          aria-describedby={blocker === 'topic' ? reason : undefined}
+          onChange={(event) => {
+            actions.setTopic(name, event.target.value);
+          }}
+        />
+      </div>
+      <button
+        type="button"
+        disabled={blocker !== null}
+        aria-describedby={reason}
+        onClick={() => {
+          actions.test(name);
+        }}
+      >
+        Test<span className="visually-hidden"> {name}</span>
+      </button>
+      {blocker === null ? null : (
+        <span className="field-hint" id={reason} data-blocker={blocker}>
+          {blockerWords[blocker]}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Every column of the table, which a check's row spans. */
+const columns = 5;
+
+/** The last check of the connection in the row above, if there is one. */
+function CheckRow(props: { check: ConnectionCheck | undefined }) {
+  const { check } = props;
+  if (check === undefined) return null;
+  const outcome =
+    check.kind === 'done'
+      ? checkOutcome(check.result, check.topic)
+      : check.kind === 'running'
+        ? 'running'
+        : 'failed';
+  return (
+    <tr>
+      <td colSpan={columns}>
+        <div
+          className="connection-check"
+          role="status"
+          data-check={check.kind}
+          data-outcome={outcome}
+        >
+          <CheckWords check={check} />
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+function CheckWords(props: { check: ConnectionCheck }) {
+  const { check } = props;
+  switch (check.kind) {
+    case 'running':
+      return (
+        <p>
+          Checking… The first check also builds an image, which can take several
+          minutes.
+        </p>
+      );
+    case 'done':
+      return <CheckResult result={check.result} topic={check.topic} />;
+    case 'refused':
+      return (
+        <>
+          <p>{refusalWords[check.error.error]}</p>
+          {(check.error.sentences ?? []).map((sentence) => (
+            <p key={sentence}>{sentence}</p>
+          ))}
+        </>
+      );
+    case 'problem': {
+      const { label, detail } = describeRequestProblem(check.problem);
+      return (
+        <p>
+          {label}. {detail}
+        </p>
+      );
+    }
+  }
+}
+
+function CheckResult(props: { result: ProbeResult; topic: string | null }) {
+  const { result, topic } = props;
+  const yesNo = (value: boolean) => (value ? 'yes' : 'no');
+  return (
+    <>
+      {checkOutcome(result, topic) === 'ok' ? (
+        <>
+          <p>The broker answered and accepted this connection.</p>
+          {topic === null ? null : <p>Topic {topic} exists.</p>}
+        </>
+      ) : result.failure === undefined ? (
+        <p>{unexplainedFailure}</p>
+      ) : (
+        <>
+          <p>
+            <strong>{failureTitles[result.failure.kind]}</strong>
+          </p>
+          <p>{result.failure.message}</p>
+        </>
+      )}
+      <ul>
+        <li>Broker reached: {yesNo(result.reachable)}</li>
+        <li>Signed in: {yesNo(result.authenticated)}</li>
+        {topic === null ? null : (
+          <li>
+            Topic {topic}: {topicWords(result.topic)}
+          </li>
+        )}
+      </ul>
+      <p className="muted">Checked with {result.checkedWith}.</p>
+    </>
   );
 }
 
