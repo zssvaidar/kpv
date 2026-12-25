@@ -38,3 +38,12 @@ only, like every kind; no command a client sends can start or cancel anything.
   second writer
 - a message that will not serialize is logged and dropped once, in `Publish`.
   A client that subscribed to nothing receives nothing
+- `Subscribed(pipeline)` (`hub.go`, #35) reports whether at least one
+  connection is subscribed to the pipeline, walking the same snapshot
+  `Publish` delivers to and never waiting on a client. The deploy service
+  asks it, through `httpapi`'s `deployPublisher`, right before each runtime
+  status check, so a pipeline nobody watches costs no process. It is only
+  true for the moment it is asked: a client can subscribe, unsubscribe or go
+  away right after. `channel_test.go` holds it before and after a subscribe,
+  while a second client still holds the subscription, and after the last
+  unsubscribe and a disconnect

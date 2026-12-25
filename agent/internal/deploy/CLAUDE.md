@@ -176,22 +176,24 @@ Builder-pinned bounds (`stream.go`, held by the burst/tail tests):
   writers call it under their own locks; a page that cannot keep up is
   disconnected by the hub, never waited for.
 
-`Status(location)` opens the pipeline (so wrong/unauthorized/
+`Status(ctx, location)` opens the pipeline (so wrong/unauthorized/
 unavailable roots map as a deploy's do), derives runtime status on
-demand and notes it, and answers from memory: running with deploy id,
-current step and tail; else the last finished report with its tail;
-else idle with an empty tail. `Runtime` carries the derived fields
-below on every answer. The channel has no replay — this query is the
-late subscriber's reconcile.
-`Cancel(location)` cancels the running deploy's context through the
-stored cancel func and answers that status as it stood; the run's own
-cleanup path then downs the partial project and its `finished` event
-carries the cancelled report — cancel itself claims nothing. With
-nothing running it is kind `notFound` (a wrong root still answers its
-own kind first) and does nothing. No channel command starts or
-cancels anything; commands stay subscribe/unsubscribe.
+demand under the caller's `ctx` and notes it, and answers from memory:
+running with deploy id, current step and tail; else the last finished
+report with its tail; else idle with an empty tail. `Runtime` carries
+the derived fields below on every answer. The channel has no replay —
+this query is the late subscriber's reconcile. `Cancel(ctx, location)`
+cancels the running deploy's context through the stored cancel func
+first, whatever `ctx` says (`ctx` only bounds the runtime derivation
+that follows, which is not noted or published), and answers that
+status as it stood; the run's own cleanup path then downs the partial
+project and its `finished` event carries the cancelled report — cancel
+itself claims nothing. With nothing running it is kind `notFound` (a
+wrong root still answers its own kind first) and does nothing. No
+channel command starts or cancels anything; commands stay
+subscribe/unsubscribe.
 
-## Runtime status (#35, slice 1)
+## Runtime status (#35)
 
 The runtime state has six values (`RuntimeState`, copied from
 `channel.schema.json`): `running`, `restarting`, `failed`, `stopped`,
@@ -239,18 +241,39 @@ failure consults `prereq.Check`, taking Docker's kind when it is not
 Docker kinds: `notInstalled`, `daemonUnreachable`, `permissionDenied`,
 `failed`, `timedOut`, `unsupported`.
 
+A limit follows from that: if `generated/compose.yaml` is deleted by
+hand while its container still runs, Compose cannot list the project,
+so the answer is `stopped` with an operation record and
+`neverDeployed` without one, although the container runs. Deploying
+again writes the file and corrects it.
+
 **Cadence and transport.** A derivation loop ticks every
-**statusInterval = 2 s** over every location the service has a record
-for (a deploy or status query adds one); every tick starts one
-short-lived `docker compose ps` child per watched location, so the
-spawn cost is one bounded Docker CLI process per watched pipeline
-every 2 seconds (10 s timeout, 8 MiB stdout cap; a generic ps failure
-may additionally run `prereq.Check`'s probes). `httpapi.New` calls
-`Start` for the server's lifetime and `Shutdown`/`Close` call the
-store's one `Close` (the lifecycle bullet under "Container log
-streaming" below): the store is marked closed first, the in-flight
-tick is cancelled and waited for, and no tick starts afterwards;
-`Start` is idempotent. The status query also derives on demand. Derivation
+**statusInterval = 2 s** over the locations the service has a record
+for (a deploy or status query adds one) whose pipeline has a
+subscriber: right before each derivation the tick asks
+`Publisher.Subscribed(pipelineID)` and skips the location when nobody
+receives that pipeline, or when its pipeline id is not known yet; with
+no publisher it derives nothing. The publisher and the records are
+copied under the store's lock, and the publisher is never called with
+it held. Records are kept for the store's lifetime whether anyone
+watches or not, because they tell `stopped` from `neverDeployed` when
+no container exists. Every tick starts one short-lived `docker compose
+ps` child per watched pipeline, so the spawn cost is one bounded
+Docker CLI process per watched pipeline every 2 seconds (10 s timeout,
+8 MiB stdout cap; a generic ps failure may additionally run
+`prereq.Check`'s probes), and a pipeline nobody watches costs no
+process. Its last published status may then be stale; the next status
+request brings it up to date (the page subscribes first and then
+queries, so that request is noted and publishes any change).
+`httpapi.New` calls `Start` for the server's lifetime and
+`Shutdown`/`Close` call the store's one `Close` (the lifecycle bullet
+under "Container log streaming" below): the store is marked closed
+first, the in-flight tick is cancelled and waited for, and no tick
+starts afterwards; `Start` is idempotent. The status query also
+derives on demand, under its caller's context: a request whose caller
+has gone away by the end of the derivation answers kind `io` and is
+neither recorded nor published, so a ps its cancel cut short
+(`unknown`, `timedOut`) never becomes the published state. Derivation
 writes nothing, runs no compose mutation (ps is read-only), and logs
 kinds only; a tick over a location whose root can no longer be opened
 is `unknown` without a reason. A derived status is handed to
@@ -261,10 +284,12 @@ does not heartbeat-spam the hub's 64-message queue. `httpapi` adapts
 that call to one `status` channel message with payload `{state,
 reason?, exitCode?, derivedAt}` (RFC3339); `reason` is present exactly
 when `state == unknown` and Docker could not be reached, `exitCode`
-exactly when a container exited. No hub change: the web subscribes
-then queries the status route, which now carries the same derived
-fields (`state`, `reason?`, `exitCode?`, `derivedAt`) through
-`deployStatusOf`.
+exactly when a container exited. The hub gained one method for this,
+`Subscribed(pipeline)`, which `httpapi`'s `deployPublisher` answers
+`Publisher.Subscribed` from. The web subscribes then queries the
+status route, which carries the same derived fields (`state`,
+`reason?`, `exitCode?`, `derivedAt`) through `deployStatusOf`, with
+`derivedAt` always the derivation's own time.
 
 ## Container log streaming (#34, slice 1)
 
@@ -292,8 +317,9 @@ replaced`. A deploy blocked earlier (by validation, an environment
   afterwards (`startFollower` checks under the same lock that adds a
   follower), requests reason `stopped` before cancelling anything,
   cancels the tick and every follower, waits for the tick to return
-  and for the followers within **5 s** in total, and is safe before
-  `Start` and more than once. `httpapi.Server.Close` and `Shutdown`
+  and then for the followers within **5 s** in total, counted from
+  when the tick has returned, and is safe before `Start` and more
+  than once. `httpapi.Server.Close` and `Shutdown`
   call it before closing the channel, so an `ended` event still has a
   hub.
 - **Ring.** At most **1,000 lines** and **1 MiB of redacted line text**,
@@ -514,27 +540,40 @@ Feature first, through the real surfaces:
   the empty-entrypoint required-config case is schema-invalid too and
   `Check`-only; no Docker daemon or broker is needed for these tests
   (the fake docker on PATH covers probes and absence of compose calls).
-- `runtime_status_test.go` (#35, slice 1) — the same fake docker with
-  canned compose ps JSON through the real derivation surface: the
-  state matrix (running, restarting, exited-0 → stopped+exitCode 0,
-  exited-nonzero → failed+code, OOMKilled → failed, paused/created/dead
-  → unknown, agreeing/disagreeing containers, array output, malformed
-  JSON → unknown, neverDeployed, stopped from a down record, stopped
-  from a failed-recreate record, stopped from a generated compose file
-  without a record, Docker missing → unknown+notInstalled, daemon/
-  permission/failed/timeout reasons, Docker reachable ps failure with
-  compose present → unknown no reason, and that a record never coerces
-  Docker unreachable to stopped), guard-refusal derivation → unknown no
-  reason, dedup publish-on-change via `Status` and via the real tick
-  loop with `Close` stopping it, the derivation writes-nothing/no-
-  mutation snapshot assert, and Deploy's up/cleanup-down operation
-  records. The tick test shortens the unexported interval to 15 ms;
-  shipped default stays `statusInterval = 2 s`. Harness limits:
-  `OOMKilled` is not in real Compose v5 ps output (fixture-only);
-  `unsupported` mapping is unit-checked because `process` is only
-  unsupported off unix; timeout is driven with a canceled derivation
-  context rather than waiting 10 s. The real-Docker missing-compose
-  path is exercised by the gated test below
+- `runtime_status_test.go` (#35) — the same fake docker with canned
+  compose ps JSON through the real derivation surface: the state
+  matrix (running, restarting, exited-0 → stopped+exitCode 0,
+  exited-nonzero → failed+code, OOMKilled → failed,
+  paused/created/dead → unknown, agreeing/disagreeing containers,
+  array output, malformed JSON → unknown, neverDeployed, stopped from
+  a down record, stopped from a failed-recreate record, stopped from a
+  generated compose file without a record, Docker missing →
+  unknown+notInstalled, daemon/ permission/failed/timeout reasons,
+  Docker reachable ps failure with compose present → unknown no
+  reason, and that a record never coerces Docker unreachable to
+  stopped), guard-refusal derivation → unknown no reason, dedup
+  publish-on-change via `Status` and via the real tick loop with
+  `Close` stopping it, the derivation writes-nothing/no- mutation
+  snapshot assert (with a subscribed publisher, asserting the tick
+  itself ran a ps), and Deploy's up/cleanup-down operation records.
+  The watched check and the caller's cancel:
+  `TestRuntimeStatusTickSkipsAPipelineNobodyWatches` (no docker call
+  until `Subscribed` is true, then one ps and the changed state
+  published), `TestRuntimeStatusTickDerivesOnlyTheWatchedPipeline`,
+  `TestAStatusRequestAfterUnwatchedTicksStillTellsStoppedFromNeverDeployed`,
+  `TestStatusRequestsWhileNobodyWatchesAreEachNoted` (the last
+  published equals the last answer),
+  `TestACancelledStatusRequestRecordsAndPublishesNothing`,
+  `TestCancelWithACancelledContextStillCancelsTheRunningDeploy` and
+  `TestStatusAndCancelAnswersAlwaysCarryDerivedAt`. The test
+  publishers answer `Subscribed` true unless a test says otherwise.
+  The tick test shortens the unexported interval to 15 ms; shipped
+  default stays `statusInterval = 2 s`. Harness limits: `OOMKilled` is
+  not in real Compose v5 ps output (fixture-only); `unsupported`
+  mapping is unit-checked because `process` is only unsupported off
+  unix; timeout is driven with a canceled derivation context rather
+  than waiting 10 s. The real-Docker missing-compose path is exercised
+  by the gated test below
 - `logs_test.go` (#34, slice 1) — ring bounds and eviction, snapshot
   isolation, generation format, redaction/truncation/order and no
   credential or line in the agent log, follower lifecycle (start after

@@ -214,14 +214,20 @@ The deploy endpoints (`deploy.go`, #32)
   service's on-demand derivation — and `POST
 /api/pipelines/deploy/cancel` (the deploy body reader) cancelling
   the running deploy's context and answering its status as it stood;
-  with nothing running it answers `notFound`. Both are answered with
+  with nothing running it answers `notFound`. Both pass the request's
+  context (`r.Context()`) to `Status` and `Cancel`: a status request
+  whose client has gone away answers `io` and nothing is recorded or
+  published, and a cancel still cancels the running deploy, the
+  context bounding only the derivation after it. Both are answered with
   the same `DeployError` kinds and sentences; the status a late
   subscriber reconciles from goes through the one `deployReportOf`
   conversion, so it is the finished event's report by construction;
   the conversion copies the pre-deploy validation findings (block id
   included) with an empty list rendered as `[]` and never `null`, and
   `deployStatusOf` maps the derived runtime status with `unknown`
-  as the empty-value fallback
+  as the empty-value fallback, and sends `derivedAt` as the
+  derivation's own time: it never makes one up, because every
+  `Status` and `Cancel` answer carries one
 - #34 slice 1 adds `GET /api/pipelines/logs?root=&directory=`
   (`logs.go`, the open route's query reader) answering `DeployLogs` —
   the pipeline's current or last container log follower's bounded ring
@@ -244,7 +250,12 @@ derivedAt}` (RFC3339), published by the service only on change; and
   it also implements deploy's separate `LogPublisher` (`PublishLog` in
   `logs.go`), publishing channel `log` payloads `{event: "lines",
 generation, lines}` or `{event: "ended", generation, seq, reason}`
-  with no top-level seq on lines and never a token. `New` also starts
+  with no top-level seq on lines and never a token. The adapter
+  answers deploy's `Publisher.Subscribed` from the hub
+  (`Hub.Subscribed`), which the service's status tick asks right
+  before each derivation, so a pipeline no client is subscribed to is
+  not checked; `deploy_streaming_test.go` holds it against the real
+  server's hub and a real channel client. `New` also starts
   the service's derivation tick (`Deploy.Start`) when `Deploy` is
   wired, and `Shutdown` and `Close` call `Deploy.Close`, which stops
   the tick and the log followers and waits for them, before closing
