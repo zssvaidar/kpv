@@ -974,12 +974,14 @@ describe('the connection methods', () => {
     ).toEqual({ kind: 'error', status: 404, error: notFound });
   });
 
-  it('probes with POST /api/connections/probe, the topic only when one is given', async () => {
+  const checkedWith = 'confluent-kafka 2.16.2 (librdkafka 2.16.0), Python';
+
+  it('checks a connection with POST /api/connections/probe, sending only the name and a given topic', async () => {
     const result = {
       reachable: true,
       authenticated: true,
       topic: 'present',
-      checkedWith: 'confluent-kafka 2.16.2 (librdkafka 2.16.0), Python',
+      checkedWith,
     };
     const { api, sent } = client(() => json(200, result));
     expect(await api.probeConnection({ name: 'local' })).toEqual({
@@ -987,29 +989,43 @@ describe('the connection methods', () => {
       value: result,
     });
     await api.probeConnection({ name: 'local', topic: 'orders.created' });
-    expect(sent.map((request) => new URL(request.url ?? '').pathname)).toEqual([
-      '/api/connections/probe',
-      '/api/connections/probe',
-    ]);
-    expect(sent.map((request) => request.init?.method)).toEqual([
-      'POST',
-      'POST',
-    ]);
-    expect(JSON.parse(sent[0]?.init?.body as string)).toEqual({
+    // A topic present but undefined, and fields a caller spreading a form or
+    // a stored connection may send along: none of them leaves the page.
+    const extra = {
       name: 'local',
-    });
-    expect(JSON.parse(sent[1]?.init?.body as string)).toEqual({
-      name: 'local',
-      topic: 'orders.created',
-    });
-    // No credential field is ever in a probe request.
+      topic: undefined,
+      saslPassword: 'typed',
+      tlsClientKey: 'typed',
+    };
+    await api.probeConnection(extra as never);
     for (const request of sent) {
-      expect(request.init?.body as string).not.toContain('saslPassword');
-      expect(request.init?.body as string).not.toContain('tlsClientKey');
+      expect(new URL(request.url ?? '').pathname).toBe(
+        '/api/connections/probe',
+      );
+      expect(request.init?.method).toBe('POST');
     }
+    expect(sent.map((request) => request.init?.body)).toEqual([
+      '{"name":"local"}',
+      '{"name":"local","topic":"orders.created"}',
+      '{"name":"local"}',
+    ]);
   });
 
-  it('reads a probe that never ran as the typed connections error', async () => {
+  it('reads a check that ran and failed as an answer, not an error', async () => {
+    const failed = {
+      reachable: true,
+      authenticated: false,
+      failure: { kind: 'auth', message: 'The broker rejected it.' },
+      checkedWith,
+    };
+    expect(
+      await client(() => json(200, failed)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'ok', value: failed });
+  });
+
+  it('keeps the sentences of a check that could not run', async () => {
     const prerequisites = {
       error: 'prerequisites',
       message: 'the connectivity check could not run',
@@ -1020,6 +1036,15 @@ describe('the connection methods', () => {
         name: 'local',
       }),
     ).toEqual({ kind: 'error', status: 503, error: prerequisites });
+  });
+
+  it('tells a connection that is not there from a rejection', async () => {
+    const notFound = { error: 'notFound', message: 'no such connection' };
+    expect(
+      await client(() => json(404, notFound)).api.probeConnection({
+        name: 'local',
+      }),
+    ).toEqual({ kind: 'error', status: 404, error: notFound });
     expect(
       await client(rejection).api.probeConnection({ name: 'local' }),
     ).toEqual({ kind: 'rejected' });

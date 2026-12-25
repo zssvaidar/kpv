@@ -875,12 +875,16 @@ export function createAgentClient(
     },
 
     probeConnection(request) {
+      const body: ProbeRequest = { name: request.name };
+      if (request.topic !== undefined) {
+        body.topic = request.topic;
+      }
       return call(
         '/api/connections/probe',
         probeResultParser,
         connectionsErrorParser,
         'POST',
-        request,
+        body,
       );
     },
 
