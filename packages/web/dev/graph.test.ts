@@ -33,6 +33,12 @@ const caseTimeout = 60_000;
 const appearTimeout = 30_000;
 /** The view is fitted after the first paint, so the check is polled. */
 const drawnTimeout = 10_000;
+/**
+ * The first load is tried up to loadAttempts times, each given loadTimeout to
+ * render; three of them fit inside startTimeout.
+ */
+const loadTimeout = 20_000;
+const loadAttempts = 3;
 
 const chromeBinary = findChrome();
 const inCI = Boolean(process.env['CI']);
@@ -148,6 +154,34 @@ async function expectGraphDrawn(
   }
 }
 
+/**
+ * Opens the page until #root has a child, with a fresh navigation each time.
+ * On a cold Vite cache under a loaded machine the first load was seen to stay
+ * blank for 30 s, and a fresh navigation recovered; the cause is not known.
+ * Neither the URL nor anything holding it goes into an error, because the URL
+ * carries the session token. A reload would not do: the page removes the token
+ * from its URL.
+ */
+async function loadOnce(page: ChromePage, url: string): Promise<void> {
+  let last = '';
+  for (let attempt = 1; attempt <= loadAttempts; attempt++) {
+    try {
+      await page.navigate(url);
+      await page.waitFor(
+        `!!document.getElementById('root')?.firstElementChild`,
+        'the page to render',
+        loadTimeout,
+      );
+      return;
+    } catch (err) {
+      last = err instanceof Error ? err.message : String(err);
+    }
+  }
+  throw new Error(
+    `the page did not render in ${loadAttempts} attempts; last: ${last}`,
+  );
+}
+
 let home: string | null = null;
 let dev: DevSetup | null = null;
 let chrome: ChromePage | null = null;
@@ -206,6 +240,7 @@ describe.skipIf(chromeBinary === null && !inCI)(
       }
 
       chrome = await startChrome(chromeBinary, join(home, 'chrome'));
+      await loadOnce(chrome, dev.openUrl);
     }, startTimeout);
 
     afterAll(async () => {
