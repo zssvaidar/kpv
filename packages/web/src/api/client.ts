@@ -69,6 +69,9 @@ import type {
   PipelinesError,
   ProbeRequest,
   ProbeResult,
+  ReplayError,
+  ReplayRequest,
+  ReplayResult,
   RootList,
   RootsError,
   SampleError,
@@ -118,6 +121,8 @@ import {
   pipelineSavedSchema,
   pipelinesErrorSchema,
   probeResultSchema,
+  replayErrorSchema,
+  replayResultSchema,
   rootListSchema,
   rootsErrorSchema,
   sampleErrorSchema,
@@ -260,6 +265,15 @@ export type MessageSetWrite = MessageSetLocation &
 /** A delete of one message set (#28), which always needs the file's hash. */
 export interface MessageSetDelete extends MessageSetLocation {
   expectedSha256: string;
+}
+
+/**
+ * A replay of one saved message set (#30): the pipeline and the set's name.
+ * The page replays only saved sets: a saved message has no timestamp,
+ * partition or offset, which the messages form of the request requires.
+ */
+export interface ReplaySetRequest extends PipelineLocation {
+  setName: string;
 }
 
 /** Apply or discard (#43): the pipeline and the revision the review had. */
@@ -479,6 +493,19 @@ export interface AgentClient {
     request: MessageSetDelete,
   ): Promise<AgentResult<MessagesWritten, MessagesError>>;
   /**
+   * Replays one saved message set through the pipeline's processing steps:
+   * `POST /api/pipelines/replay` (#29, #30). This runs the pipeline's own
+   * custom code on this computer, from pipeline.yaml, the code and the set as
+   * they are saved on disk; nothing is sent to Kafka. It may take a minute
+   * and still answer 200, and the agent runs at most two at once, refusing
+   * more as `busy`. `notFound` also means there is no saved set of this
+   * name, and `unreadable` the saved messages file. The answer holds message
+   * contents, so a caller keeps it in memory only.
+   */
+  replayPipeline(
+    request: ReplaySetRequest,
+  ): Promise<AgentResult<ReplayResult, ReplayError>>;
+  /**
    * Every working copy the tool has staged changes in, with whether its
    * pipeline is still listed: `GET /api/workcopies` (#43). Nothing here
    * stages; only the tool does, in the agent.
@@ -617,8 +644,8 @@ export function createAgentClient(
   // than the URL, so it is not in any URL a request was made to. A request
   // with a body is a roots route's RootRequest (#63), a pipeline create or
   // save (#48, #78),
-  // a connection create, update or delete (#24), a source write (#87) or a
-  // message set save or delete (#28), which the agent takes
+  // a connection create, update or delete (#24), a source write (#87), a
+  // message set save or delete (#28) or a replay (#30), which the agent takes
   // only as application/json; the browser adds the page's Origin to a POST,
   // PUT or DELETE itself, which those routes require.
   async function send(
@@ -1002,6 +1029,23 @@ export function createAgentClient(
       );
     },
 
+    replayPipeline(request) {
+      const body: ReplayRequest = {
+        root: request.root,
+        setName: request.setName,
+      };
+      if (request.directory !== undefined) {
+        body.directory = request.directory;
+      }
+      return call(
+        '/api/pipelines/replay',
+        replayResultParser,
+        replayErrorParser,
+        'POST',
+        body,
+      );
+    },
+
     listWorkcopies() {
       return call('/api/workcopies', workcopyListParser, workcopyErrorParser);
     },
@@ -1237,6 +1281,13 @@ const messagesWrittenParser: Parser<MessagesWritten> = messagesWrittenSchema;
 const messagesErrorParser =
   messagesErrorSchema as unknown as Parser<MessagesError>;
 
+// The replay answers likewise, from schema/replay.schema.json (#29): a
+// stage's payloads and reasons, a message's output, a divergence's step ids
+// and an error's reason are optional.
+const replayResultParser =
+  replayResultSchema as unknown as Parser<ReplayResult>;
+const replayErrorParser = replayErrorSchema as unknown as Parser<ReplayError>;
+
 // The working-copy answers likewise, from schema/workcopy.schema.json: a
 // location's directory, a review's revision, a file's texts and an error's
 // details are optional.
@@ -1313,7 +1364,7 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 /**
  * What a request body is: a RootRequest, a CreatePipelineRequest, a
  * connection create, update or delete, a source file write, a message set
- * save or delete (#28), or an import request (#96).
+ * save or delete (#28), an import request (#96), or a replay request (#30).
  */
 type RequestBody =
   | { path: string }
@@ -1327,6 +1378,7 @@ type RequestBody =
   | GeneratedResolveRequest
   | DeployRequest
   | ImportRequest
+  | ReplayRequest
   | Connection
   | ConnectionUpdate
   | ConnectionDelete

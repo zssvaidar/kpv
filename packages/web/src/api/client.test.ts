@@ -1,6 +1,12 @@
-import type { Connection, MessagesSet } from '@kpv/schema';
+import type {
+  Connection,
+  MessagesSet,
+  ReplayResult,
+  ReplayStage,
+} from '@kpv/schema';
 import { describe, expect, it } from 'vitest';
 
+import shared from '../../../../schema/fixtures/replay-responses.json';
 import {
   createAgentClient,
   type AgentClient,
@@ -163,6 +169,15 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
   [
     'listMessageSets',
     (api) => api.listMessageSets({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'replayPipeline',
+    (api) =>
+      api.replayPipeline({
+        root: '/home/user/code',
+        directory: 'a',
+        setName: 'orders',
+      }),
   ],
   [
     'readMessageSet',
@@ -338,6 +353,7 @@ describe('createAgentClient', () => {
       'readSource',
       'recreatePipeline',
       'removeSnapshot',
+      'replayPipeline',
       'resolveGenerated',
       'restoreSnapshot',
       'reviewWorkcopy',
@@ -1378,6 +1394,89 @@ describe('the message set methods (#28)', () => {
     expect(await client(rejection).api.readMessageSet(read)).toEqual({
       kind: 'rejected',
     });
+  });
+});
+
+describe('the replay method (#30)', () => {
+  const path = '/api/pipelines/replay';
+  const bodyOf = (request: Sent | undefined) =>
+    JSON.parse(request?.init?.body as string) as unknown;
+  // A result built from the shared fixtures' valid stages, every divergence
+  // kind included, so the answer goes through the generated schema whole.
+  const result: ReplayResult = {
+    messages: shared.stages.valid.map((entry, index) => ({
+      index,
+      stages: [entry.body as unknown as ReplayStage],
+      outcome: 'ok',
+    })),
+    divergences: shared.divergenceKinds.all.map((kind) => ({
+      kind: kind as ReplayResult['divergences'][number]['kind'],
+      message: `The ${kind} divergence.`,
+    })),
+  };
+
+  it('sends a POST naming the set, the directory only when there is one, and no messages', async () => {
+    const { api, sent } = client(() => json(200, result));
+    await api.replayPipeline({
+      root: '/home/user/code',
+      directory: 'a',
+      setName: 'orders',
+    });
+    await api.replayPipeline({ root: '/home/user/single', setName: 'orders' });
+    expect(sent.map((request) => request.init?.method)).toEqual([
+      'POST',
+      'POST',
+    ]);
+    expect(sent.map((request) => new URL(request.url).pathname)).toEqual([
+      path,
+      path,
+    ]);
+    expect(sent.map((request) => new URL(request.url).search)).toEqual([
+      '',
+      '',
+    ]);
+    expect(bodyOf(sent[0])).toEqual({
+      root: '/home/user/code',
+      directory: 'a',
+      setName: 'orders',
+    });
+    expect(bodyOf(sent[1])).toEqual({
+      root: '/home/user/single',
+      setName: 'orders',
+    });
+    expect(bodyOf(sent[0])).not.toHaveProperty('messages');
+    expect(bodyOf(sent[1])).not.toHaveProperty('messages');
+    expect(bodyOf(sent[1])).not.toHaveProperty('directory');
+    expect(new Headers(sent[0]?.init?.headers).get('Content-Type')).toBe(
+      'application/json',
+    );
+  });
+
+  it('answers a 200 result unchanged', async () => {
+    expect(result.messages.length).toBeGreaterThan(0);
+    const { api } = client(() => json(200, result));
+    expect(await api.replayPipeline({ root: '/x', setName: 'orders' })).toEqual(
+      { kind: 'ok', value: result },
+    );
+  });
+
+  it('reads a typed 404 as its error and the uniform 404 as a rejection', async () => {
+    const notFound = {
+      error: 'notFound',
+      message: 'There is no saved message set of this name.',
+    };
+    expect(
+      await client(() => json(404, notFound)).api.replayPipeline({
+        root: '/x',
+        setName: 'gone',
+      }),
+    ).toEqual({ kind: 'error', status: 404, error: notFound });
+    expect(
+      await client(rejection).api.replayPipeline({
+        root: '/x',
+        setName: 'orders',
+      }),
+    ).toEqual({ kind: 'rejected' });
   });
 });
 

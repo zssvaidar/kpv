@@ -91,6 +91,7 @@ function setup(probes: AgentResult<null>[]) {
     readMessageSet: () => Promise.reject(new Error('not used')),
     saveMessageSet: () => Promise.reject(new Error('not used')),
     deleteMessageSet: () => Promise.reject(new Error('not used')),
+    replayPipeline: () => Promise.reject(new Error('not used')),
     listWorkcopies: () => Promise.reject(new Error('not used')),
     reviewWorkcopy: () => Promise.reject(new Error('not used')),
     applyWorkcopy: () => Promise.reject(new Error('not used')),
