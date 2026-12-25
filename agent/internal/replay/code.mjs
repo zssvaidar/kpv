@@ -8,10 +8,12 @@
 // answer is the request's nonce and then one JSON object, written to fd 1;
 // whatever the user's code throws or prints never becomes part of it.
 
-import { Buffer } from "node:buffer";
-import { writeSync } from "node:fs";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { Buffer } from 'node:buffer';
+import { writeSync } from 'node:fs';
+import { join } from 'node:path';
+import process from 'node:process';
+import { clearTimeout, setInterval, setTimeout } from 'node:timers';
+import { pathToFileURL } from 'node:url';
 
 class RuntimeMessage {
   key;
@@ -53,18 +55,22 @@ class Failure extends Error {
 }
 
 function validateJSON(value, seen) {
-  if (value === null || typeof value === "boolean" || typeof value === "string") {
+  if (
+    value === null ||
+    typeof value === 'boolean' ||
+    typeof value === 'string'
+  ) {
     return;
   }
-  if (typeof value === "number") {
+  if (typeof value === 'number') {
     if (!Number.isFinite(value)) {
-      throw new TypeError("a number is not finite");
+      throw new TypeError('a number is not finite');
     }
     return;
   }
   if (Array.isArray(value)) {
     if (seen.has(value)) {
-      throw new TypeError("a value is circular");
+      throw new TypeError('a value is circular');
     }
     seen.add(value);
     for (const item of value) {
@@ -73,13 +79,13 @@ function validateJSON(value, seen) {
     seen.delete(value);
     return;
   }
-  if (typeof value === "object") {
+  if (typeof value === 'object') {
     const prototype = Object.getPrototypeOf(value);
     if (prototype !== Object.prototype && prototype !== null) {
-      throw new TypeError("a value is not a plain object");
+      throw new TypeError('a value is not a plain object');
     }
     if (seen.has(value)) {
-      throw new TypeError("a value is circular");
+      throw new TypeError('a value is circular');
     }
     seen.add(value);
     for (const key of Object.keys(value)) {
@@ -88,15 +94,15 @@ function validateJSON(value, seen) {
     seen.delete(value);
     return;
   }
-  throw new TypeError("a value does not serialize as JSON");
+  throw new TypeError('a value does not serialize as JSON');
 }
 
 // The value as JSON, or an error for one the deployed runtime's
 // serializePayload refuses. A text value is its JSON string here.
 function serialized(value, textOutput) {
   if (textOutput) {
-    if (typeof value !== "string") {
-      throw new TypeError("a text value is not a string");
+    if (typeof value !== 'string') {
+      throw new TypeError('a text value is not a string');
     }
     return JSON.stringify(value);
   }
@@ -105,11 +111,11 @@ function serialized(value, textOutput) {
 }
 
 function decoded(field) {
-  return field === null ? null : new Uint8Array(Buffer.from(field, "base64"));
+  return field === null ? null : new Uint8Array(Buffer.from(field, 'base64'));
 }
 
 function encoded(field) {
-  return field === null ? null : Buffer.from(field).toString("base64");
+  return field === null ? null : Buffer.from(field).toString('base64');
 }
 
 // The user's function: the file imported once by its path.
@@ -117,9 +123,11 @@ async function load(directory, relativePath, entrypoint) {
   let loaded;
   try {
     process.chdir(directory);
-    loaded = await import(pathToFileURL(join(directory, ...relativePath.split("/"))).href);
+    loaded = await import(
+      pathToFileURL(join(directory, ...relativePath.split('/'))).href
+    );
   } catch {
-    throw new Failure("customCodeMissing");
+    throw new Failure('customCodeMissing');
   }
   let fn;
   try {
@@ -127,20 +135,20 @@ async function load(directory, relativePath, entrypoint) {
   } catch {
     fn = undefined;
   }
-  if (typeof fn !== "function") {
-    throw new Failure("entrypointMissing");
+  if (typeof fn !== 'function') {
+    throw new Failure('entrypointMissing');
   }
   return fn;
 }
 
-const TIMED_OUT = Symbol("timedOut");
+const TIMED_OUT = Symbol('timedOut');
 
 async function call(fn, message, timeoutMs) {
   let resultPromise;
   try {
     resultPromise = Promise.resolve(fn(message));
   } catch {
-    throw new Failure("raised");
+    throw new Failure('raised');
   }
   // A call raced out by its timeout may reject later; that rejection is
   // nobody's to handle.
@@ -149,7 +157,7 @@ async function call(fn, message, timeoutMs) {
     try {
       return await resultPromise;
     } catch {
-      throw new Failure("raised");
+      throw new Failure('raised');
     }
   }
   let timer;
@@ -159,7 +167,7 @@ async function call(fn, message, timeoutMs) {
   try {
     return await Promise.race([resultPromise, timeoutPromise]);
   } catch (error) {
-    throw new Failure(error === TIMED_OUT ? "timeout" : "raised");
+    throw new Failure(error === TIMED_OUT ? 'timeout' : 'raised');
   } finally {
     clearTimeout(timer);
   }
@@ -170,32 +178,45 @@ async function call(fn, message, timeoutMs) {
 function checked(message, textOutput) {
   try {
     if (message.key !== null && !(message.key instanceof Uint8Array)) {
-      throw new TypeError("a key is not bytes");
+      throw new TypeError('a key is not bytes');
     }
     if (!Array.isArray(message.headers)) {
-      throw new TypeError("the headers are not a list");
+      throw new TypeError('the headers are not a list');
     }
     const headers = [];
     for (const header of message.headers) {
-      if (header === null || typeof header !== "object" || Array.isArray(header)) {
-        throw new TypeError("a header is not a name and a value");
+      if (
+        header === null ||
+        typeof header !== 'object' ||
+        Array.isArray(header)
+      ) {
+        throw new TypeError('a header is not a name and a value');
       }
-      if (typeof header.name !== "string") {
-        throw new TypeError("a header name is not a string");
+      if (typeof header.name !== 'string') {
+        throw new TypeError('a header name is not a string');
       }
       if (header.value !== null && !(header.value instanceof Uint8Array)) {
-        throw new TypeError("a header value is not bytes");
+        throw new TypeError('a header value is not bytes');
       }
       headers.push([header.name, encoded(header.value)]);
     }
     const timestamp = message.timestamp;
-    if (typeof timestamp !== "number" || !Number.isInteger(timestamp) || timestamp < 0) {
-      throw new TypeError("a timestamp is not a non-negative integer");
+    if (
+      typeof timestamp !== 'number' ||
+      !Number.isInteger(timestamp) ||
+      timestamp < 0
+    ) {
+      throw new TypeError('a timestamp is not a non-negative integer');
     }
-    const members = JSON.stringify({ outcome: "ok", key: encoded(message.key), headers, timestamp });
+    const members = JSON.stringify({
+      outcome: 'ok',
+      key: encoded(message.key),
+      headers,
+      timestamp,
+    });
     return `${members.slice(0, -1)},"value":${serialized(message.value, textOutput)}}`;
   } catch {
-    throw new Failure("invalidResult");
+    throw new Failure('invalidResult');
   }
 }
 
@@ -213,10 +234,10 @@ async function answer(request) {
     );
     const result = await call(fn, message, request.timeoutMs);
     if (result === null || result === undefined) {
-      throw new Failure("dropped");
+      throw new Failure('dropped');
     }
     if (result !== message) {
-      throw new Failure("invalidResult");
+      throw new Failure('invalidResult');
     }
     return checked(message, request.textOutput);
   } catch (failure) {
@@ -236,7 +257,7 @@ function writeAll(bytes) {
     try {
       written += writeSync(1, bytes, written);
     } catch (error) {
-      if (error.code !== "EAGAIN") {
+      if (error.code !== 'EAGAIN') {
         throw error;
       }
       Atomics.wait(pause, 0, 0, 1);
@@ -244,17 +265,17 @@ function writeAll(bytes) {
   }
 }
 
-async function kpv_call(text) {
+export async function kpv_call(text) {
   // console.log and process.stdout go to stderr from here on.
   process.stdout.write = (...given) => process.stderr.write(...given);
   // With nothing pending node would exit before a promise that never
   // settles; the step's bound ends that wait instead.
   setInterval(() => undefined, 1 << 30);
-  const request = JSON.parse(Buffer.from(text, "base64").toString("utf8"));
+  const request = JSON.parse(Buffer.from(text, 'base64').toString('utf8'));
   const result = await answer(request);
-  writeAll(Buffer.from(request.nonce + result, "utf8"));
+  writeAll(Buffer.from(request.nonce + result, 'utf8'));
   // At once, and past the user's own exit listeners: a timer or a timed-out
   // call left behind must not hold the replay.
-  process.removeAllListeners("exit");
+  process.removeAllListeners('exit');
   process.exit(0);
 }
