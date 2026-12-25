@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
 	"github.com/zssvaidar/kpv/agent/internal/replay"
@@ -24,8 +25,9 @@ import (
 // and evaluator it never touches. Every shape it takes and answers is
 // generated from schema/replay.schema.json.
 //
-// POST changes no state here — nothing is produced, written or joined —
-// but it is still a POST, so #58's relaxation does not reach it, as for
+// Replay itself produces, writes and joins nothing, but the user's own
+// custom code runs here and may do what any local program may. It is a
+// POST, so #58's relaxation does not reach it, as for
 // rootsAuthorizePattern.
 const replayPattern = "POST /api/pipelines/replay"
 
@@ -37,6 +39,14 @@ const replayPattern = "POST /api/pipelines/replay"
 // hold a request the service would accept and is invalid without being
 // read further.
 const maxReplayRequestBytes = replay.MaxMessages*replay.MaxMessageBytes + 65536
+
+// replayWriteTimeout extends the connection's write deadline for this one
+// route: a replay may take replay.DefaultDeadline (60 s) and still answers
+// 200 then, and the server's 30-second write timeout would otherwise expire
+// under it and drop the whole answer. The 30 s on top are for ending the
+// last custom-code process and writing the answer. Setting it fails quietly
+// where the writer cannot (a test recorder), which changes nothing there.
+const replayWriteTimeout = replay.DefaultDeadline + 30*time.Second
 
 // replayFailure is the whole of a failed replay request's answer: a
 // status, a kind and a fixed sentence.
@@ -91,6 +101,7 @@ func (g *guard) replayRoute() http.HandlerFunc {
 				return
 			}
 		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(replayWriteTimeout))
 		result, err := g.replay.Replay(r.Context(), replay.Request{Location: request.location, Messages: messages})
 		if err != nil {
 			g.refuseReplay(w, err)

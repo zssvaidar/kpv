@@ -105,10 +105,12 @@ and `projectfs` together.
   Resolved credentials are revealed only by its two client-option builders
   (`tlsConfigFor`, `saslFor`), which is the sample package's own rule, beside
   the connections store file write's
-- `internal/replay` (#29, slice 1) imports `internal/catalog`,
-  `internal/expression`, `internal/pipeline` and `internal/projectfs` and
-  nothing else in the agent, nor `os`, `io/fs`, `path/filepath`, `embed`,
-  `os/exec`, `syscall`, `net` or `net/http`; no lower package imports it, and
+- `internal/replay` (#29) imports `internal/catalog`, `internal/expression`,
+  `internal/pipeline`, `internal/process` and `internal/projectfs` and
+  nothing else in the agent, nor `os`, `io/fs`, `path/filepath`, `os/exec`,
+  `syscall`, `net` or `net/http`; `embed` is used only for its two
+  custom-code scripts, and only `code.go` starts a process, with `PythonCode`
+  and `NodeCode` only. No lower package imports it, and
   `internal/httpapi` holds the replay service (`internal/replay/source_test.go`).
   It never constructs a Kafka client, and no franz-go, Kafka or sarama name is
   reachable from it (`TestNoKafkaClientOrConsumerGroupIsReachableFromThisPackage`)
@@ -218,7 +220,8 @@ and `projectfs` together.
   (`internal/process/source_test.go`). Only the packages on
   `processImporters` in `internal/projectfs/boundary_test.go` may import it:
   `internal/parser`, `internal/prereq`, `internal/pythonparser`,
-  `internal/tsparser`, `internal/deploy` and `internal/probe`
+  `internal/tsparser`, `internal/deploy`, `internal/probe` and
+  `internal/replay`
 - `internal/parser` imports `internal/process` and nothing else in the agent,
   nor `os` or `path/filepath` (`internal/parser/source_test.go`): it is handed
   source bytes, never a path

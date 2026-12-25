@@ -408,7 +408,7 @@ describe('the replay words', () => {
     check(replayStepTypeSchema, stepTypeWords);
     check(replayDivergenceKindSchema, divergenceKindWords);
     check(replayErrorKindSchema, replayErrorWords);
-    expect(Object.keys(divergenceKindWords)).toHaveLength(6);
+    expect(Object.keys(divergenceKindWords)).toHaveLength(7);
     expect(Object.keys(replayErrorWords)).toHaveLength(7);
   });
 

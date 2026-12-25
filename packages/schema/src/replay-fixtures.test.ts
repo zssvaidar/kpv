@@ -12,6 +12,8 @@ import type { ReplayPayload, ReplayStage } from './index.js';
 import {
   replayDivergenceKindSchema,
   replayJsonSchema,
+  replayNotRunReasonSchema,
+  replayStageFailureSchema,
   replayStageSchema,
 } from './index.js';
 
@@ -24,7 +26,6 @@ interface Case {
 interface Fixtures {
   divergenceKinds: {
     all: string[];
-    unreachableInSlice1: { kind: string; why: string }[];
   };
   stages: {
     valid: Case[];
@@ -75,6 +76,19 @@ const stageHoldsPayloads = (stage: ReplayStage): boolean =>
 
 const kindsOf = (values: readonly string[]): string[] => [...values].sort();
 
+/** The distinct values of one stage member across the valid fixtures,
+ * sorted. */
+const validValuesOf = (member: 'errorKind' | 'notRunReason'): string[] =>
+  kindsOf([
+    ...new Set(
+      fixtures.stages.valid
+        .map((c) => (c.body as ReplayStage)[member])
+        .filter(
+          (value): value is NonNullable<typeof value> => value !== undefined,
+        ),
+    ),
+  ]);
+
 describe('replay divergence kinds', () => {
   it('lists every kind the schema enum holds, and no other', () => {
     const schemaKinds = (
@@ -86,10 +100,13 @@ describe('replay divergence kinds', () => {
     );
   });
 
-  it('names the kinds slice 1 cannot emit', () => {
-    expect(
-      fixtures.divergenceKinds.unreachableInSlice1.map((k) => k.kind),
-    ).toEqual(['customCodeExecution']);
+  it('has a valid stage fixture for every failure and not-run reason', () => {
+    expect(kindsOf(replayStageFailureSchema.options)).toEqual(
+      validValuesOf('errorKind'),
+    );
+    expect(kindsOf(replayNotRunReasonSchema.options)).toEqual(
+      validValuesOf('notRunReason'),
+    );
   });
 });
 

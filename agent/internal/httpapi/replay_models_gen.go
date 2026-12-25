@@ -32,6 +32,7 @@ const ReplayDivergenceKindCustomCodeNotRun ReplayDivergenceKind = "customCodeNot
 const ReplayDivergenceKindDeadLetterSuppressed ReplayDivergenceKind = "deadLetterSuppressed"
 const ReplayDivergenceKindDestinationSuppressed ReplayDivergenceKind = "destinationSuppressed"
 const ReplayDivergenceKindExpressionEvaluation ReplayDivergenceKind = "expressionEvaluation"
+const ReplayDivergenceKindRecordMetadataMissing ReplayDivergenceKind = "recordMetadataMissing"
 const ReplayDivergenceKindTimestamps ReplayDivergenceKind = "timestamps"
 
 var enumValues_ReplayDivergenceKind = []interface{}{
@@ -41,6 +42,7 @@ var enumValues_ReplayDivergenceKind = []interface{}{
 	"deadLetterSuppressed",
 	"destinationSuppressed",
 	"timestamps",
+	"recordMetadataMissing",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -555,10 +557,11 @@ type ReplayRequest struct {
 	// MessageName, held equal by a Go test. The agent reads the set from the
 	// pipeline's saved messages file: an unknown name, or no such file, is notFound,
 	// and a file that cannot be read as message sets is unreadable. A saved message
-	// has no timestamp, partition or offset, and none is invented, so a replay of a
-	// set carries no timestamps divergence. Its payload is run as the exact bytes
-	// stored, whatever its valueType says: the pipeline's own message format decides
-	// how they are read, as in the deployed runtime.
+	// has no timestamp, partition or offset, and none is invented in the answer, so a
+	// replay of a set carries no timestamps divergence; a custom-code step is given 0
+	// for each, which the recordMetadataMissing divergence states. Its payload is run
+	// as the exact bytes stored, whatever its valueType says: the pipeline's own
+	// message format decides how they are read, as in the deployed runtime.
 	SetName *string `json:"setName,omitempty,omitzero" yaml:"setName,omitempty"`
 }
 
@@ -671,11 +674,14 @@ func (j *ReplayRootReason) UnmarshalJSON(value []byte) error {
 
 // One processing step as this message met it. input is the payload as it entered
 // the step and output the payload as it left, each present when the replay got
-// that far: a filtered, failed, timed-out or not-run stage has no output.
-// errorKind is present exactly when the status is error; notRunReason exactly when
-// the status is notRun. validationAction is present only on a validate step, and
-// only when that step found this message invalid: it records the configured
-// action, including a deadLetter that was recorded and never published.
+// that far: a filtered, failed, timed-out or not-run stage has no output. input
+// and output are the payload only: a change custom code makes to the key, headers
+// or timestamp is not captured. A custom-code step that dropped the message has
+// status filtered. errorKind is present exactly when the status is error;
+// notRunReason exactly when the status is notRun. validationAction is present only
+// on a validate step, and only when that step found this message invalid: it
+// records the configured action, including a deadLetter that was recorded and
+// never published.
 type ReplayStage struct {
 	// ErrorKind corresponds to the JSON schema field "errorKind".
 	ErrorKind *ReplayStageFailure `json:"errorKind,omitempty,omitzero" yaml:"errorKind,omitempty"`
@@ -704,6 +710,8 @@ type ReplayStage struct {
 
 type ReplayStageFailure string
 
+const ReplayStageFailureCustomCodeMissing ReplayStageFailure = "customCodeMissing"
+const ReplayStageFailureEntrypointMissing ReplayStageFailure = "entrypointMissing"
 const ReplayStageFailureExpression ReplayStageFailure = "expression"
 const ReplayStageFailureInvalidPayload ReplayStageFailure = "invalidPayload"
 const ReplayStageFailureInvalidResult ReplayStageFailure = "invalidResult"
@@ -716,6 +724,8 @@ var enumValues_ReplayStageFailure = []interface{}{
 	"invalidPayload",
 	"raised",
 	"invalidResult",
+	"customCodeMissing",
+	"entrypointMissing",
 }
 
 // UnmarshalJSON implements json.Unmarshaler.

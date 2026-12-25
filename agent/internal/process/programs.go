@@ -63,6 +63,14 @@ const (
 	// and --follow. Deploy owns one follower per pipeline location for
 	// the life of a successful up.
 	DockerComposeLogs Name = "dockerComposeLogs"
+	// PythonCode runs a custom-code step's Python file for one message of a
+	// local replay (#29): python3 in isolated mode reading its program from
+	// stdin, where internal/replay writes its embedded script and then the
+	// call carrying the message.
+	PythonCode Name = "pythonCustomCode"
+	// NodeCode runs a custom-code step's TypeScript file the same way (#29):
+	// node reading an ES module from stdin.
+	NodeCode Name = "nodeCustomCode"
 )
 
 // dockerEnv is what the docker entries pass through: where its
@@ -74,7 +82,7 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // variable names passed through from the agent, a timeout and a stdout cap.
 // Nothing in a request can add to or change an entry.
 //
-// #38, #39, #51, #32, #35, #34 and #25 each add their own entries here, as
+// #38, #39, #51, #32, #35, #34, #25 and #29 each add their own entries here, as
 // a reviewed edit to this one file, with a Name constant above it. The four
 // #51 entries are internal/prereq's probes; PythonParser is
 // internal/pythonparser's (#38), NodeParser internal/tsparser's (#39); the
@@ -83,8 +91,8 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // RunCompose (up and down also through RunComposeStreaming) and logs only
 // through RunComposeFollowing (compose.go); the four DockerProbe entries are internal/probe's (#25), with the {tag},
 // {context}, {container} and {envfile} slots, run only through RunProbe
-// (probe.go). Run refuses every entry holding a slot, so a slot is never
-// executed literally.
+// (probe.go); PythonCode and NodeCode are internal/replay's (#29). Run refuses
+// every entry holding a slot, so a slot is never executed literally.
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
 // timeout or stdout cap is not positive.
@@ -150,6 +158,14 @@ var programs = map[Name]Program{
 	DockerComposeLogs: newProgram("docker",
 		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "logs", "--follow", "--no-color", "--no-log-prefix", "--tail=0"}, dockerEnv,
 		Limits{Timeout: 24 * time.Hour, MaxStdout: 8 << 20, Follow: true}),
+	// #29's custom code: the replay's own 60 s deadline always ends first, so
+	// the 90 s is a backstop and never the bound a caller relies on; 1 MiB
+	// bounds what one step can hand back. -B keeps the interpreter from
+	// writing __pycache__ into the user's project.
+	PythonCode: newProgram("python3", []string{"-I", "-B", "-"}, nil,
+		Limits{Timeout: 90 * time.Second, MaxStdout: 1 << 20}),
+	NodeCode: newProgram("node", []string{"--input-type=module", "-"}, nil,
+		Limits{Timeout: 90 * time.Second, MaxStdout: 1 << 20}),
 }
 
 // Lookup answers the table's entry for name.

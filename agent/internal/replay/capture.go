@@ -65,8 +65,9 @@ const (
 // status is StatusError.
 type StageFailure string
 
-// The stage failures. Only FailureExpression, FailureValidationFailed and
-// FailureInvalidPayload are reachable while no custom code is executed.
+// The stage failures. FailureExpression, FailureValidationFailed and
+// FailureInvalidPayload are the built-in steps'; the other four are custom
+// code's, reachable only when custom code is executed.
 const (
 	// FailureExpression is an expression that could not be evaluated
 	// against this payload, or could not be parsed at all.
@@ -83,6 +84,14 @@ const (
 	// FailureInvalidResult is custom code returning something that is not
 	// a message the next step could take.
 	FailureInvalidResult StageFailure = "invalidResult"
+	// FailureCustomCodeMissing is a custom-code file that is not there or
+	// did not load on this machine, a package it imports being absent
+	// included. The deployed runtime stops at startup, before any message.
+	FailureCustomCodeMissing StageFailure = "customCodeMissing"
+	// FailureEntrypointMissing is a custom-code file that loaded and has no
+	// function of the step's entrypoint name. The deployed runtime stops at
+	// startup, before any message.
+	FailureEntrypointMissing StageFailure = "entrypointMissing"
 )
 
 // NotRunReason is why a stage was not executed. It is set exactly when a
@@ -99,7 +108,7 @@ const (
 	// execute at all.
 	ReasonCustomCodeNotRun NotRunReason = "customCodeNotRun"
 	// ReasonToolchainMissing is the interpreter a custom-code step needs
-	// not being on PATH.
+	// not being on PATH, or not starting.
 	ReasonToolchainMissing NotRunReason = "toolchainMissing"
 	// ReasonDeadline is the whole replay's deadline expiring before the
 	// stage started.
@@ -175,8 +184,12 @@ const (
 	// rendering of the same tree.
 	DivergenceExpressionEvaluation DivergenceKind = "expressionEvaluation"
 	// DivergenceCustomCodeExecution is a custom-code step having run in a
-	// short-lived subprocess, one per message, so module-level state did
-	// not survive between messages.
+	// short-lived subprocess, one per message, with this machine's
+	// interpreter and installed packages rather than the pipeline's image,
+	// so module-level state did not survive between messages; a change it
+	// made to the key, headers or timestamp reaches later custom-code steps
+	// and is not shown in the capture. The subprocess is given none of the
+	// pipeline's environment variables.
 	DivergenceCustomCodeExecution DivergenceKind = "customCodeExecution"
 	// DivergenceCustomCodeNotRun is custom-code steps not executed,
 	// including a custom step the message's invalid payload never
@@ -188,11 +201,16 @@ const (
 	// DivergenceDestinationSuppressed is the final outputs being
 	// captures: nothing was produced to any topic.
 	DivergenceDestinationSuppressed DivergenceKind = "destinationSuppressed"
-	// DivergenceTimestamps is input timestamps having been carried
-	// through unchanged, there being no broker or publish timestamp
-	// locally. It is present whenever a message carries a timestamp:
-	// inline messages always carry one, messages of a saved set never do.
+	// DivergenceTimestamps is no broker or publish timestamp having been
+	// added to any message, there being none locally. It is present
+	// whenever a message carries a timestamp: inline messages always carry
+	// one, messages of a saved set never do.
 	DivergenceTimestamps DivergenceKind = "timestamps"
+	// DivergenceRecordMetadataMissing is a custom-code step having run on
+	// a message with no timestamp, partition or offset, as a saved message
+	// has, so the code was given 0 for each. It is present exactly when
+	// that happened.
+	DivergenceRecordMetadataMissing DivergenceKind = "recordMetadataMissing"
 )
 
 // DivergenceKinds is every kind in the order a result lists them, so a
@@ -205,6 +223,7 @@ func DivergenceKinds() []DivergenceKind {
 		DivergenceDeadLetterSuppressed,
 		DivergenceDestinationSuppressed,
 		DivergenceTimestamps,
+		DivergenceRecordMetadataMissing,
 	}
 }
 
@@ -212,11 +231,12 @@ func DivergenceKinds() []DivergenceKind {
 // describe the difference and quote no value.
 var divergenceSentences = map[DivergenceKind]string{
 	DivergenceExpressionEvaluation:  "expressions were evaluated by the agent's own evaluator, not by the generated runtime's rendering of them, so a difference between the two would not show here",
-	DivergenceCustomCodeExecution:   "custom code ran in a short-lived subprocess, one per message, so module-level state did not survive between messages as it does in the deployed runtime",
+	DivergenceCustomCodeExecution:   "custom code ran in a short-lived subprocess on this machine, one per message, with the interpreter and packages installed here, so module-level state did not survive between messages; a change it made to a key, a header or a timestamp is passed to later custom code and not shown here; it saw none of the pipeline's environment variables",
 	DivergenceCustomCodeNotRun:      "custom code was not executed at all, so nothing these steps would have done is reflected here",
 	DivergenceDeadLetterSuppressed:  "a dead-letter action was recorded and nothing was published to the dead-letter topic",
 	DivergenceDestinationSuppressed: "the outputs are captures: nothing was produced to the destination topic, and no producer exists on this path",
-	DivergenceTimestamps:            "each message's own timestamp was carried through unchanged; no broker or publish timestamp exists locally",
+	DivergenceTimestamps:            "no broker or publish timestamp exists locally, so none was added to any message",
+	DivergenceRecordMetadataMissing: "a message had no timestamp, partition or offset, so custom code was given 0 for each",
 }
 
 // Divergence is one way this run differs from the deployed runtime.
