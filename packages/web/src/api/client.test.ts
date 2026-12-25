@@ -251,6 +251,14 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
     (api) => api.deployPipeline({ root: '/home/user/code', directory: 'a' }),
   ],
   [
+    'stopPipeline',
+    (api) => api.stopPipeline({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'recreatePipeline',
+    (api) => api.recreatePipeline({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
     'deployStatus',
     (api) => api.deployStatus({ root: '/home/user/code', directory: 'a' }),
   ],
@@ -328,6 +336,7 @@ describe('createAgentClient', () => {
       'probeConnection',
       'readMessageSet',
       'readSource',
+      'recreatePipeline',
       'removeSnapshot',
       'resolveGenerated',
       'restoreSnapshot',
@@ -336,6 +345,7 @@ describe('createAgentClient', () => {
       'sampleConnection',
       'saveMessageSet',
       'savePipeline',
+      'stopPipeline',
       'updateConnection',
       'writeSource',
     ]);
@@ -1655,6 +1665,30 @@ describe('the deploy methods (#32)', () => {
       directory: 'orders',
     });
   });
+
+  it.each([
+    ['stopPipeline', '/api/pipelines/down'],
+    ['recreatePipeline', '/api/pipelines/recreate'],
+  ] as const)(
+    '%s sends POST to %s with exactly the location fields (#33)',
+    async (method, path) => {
+      const { api, sent } = client(() => json(200, report));
+      expect(
+        await api[method]({ root: '/home/user/code', directory: 'orders' }),
+      ).toEqual({ kind: 'ok', value: report });
+      await api[method]({ root: '/home/user/single' });
+      expect(
+        sent.map((request) => [
+          new URL(request.url).pathname,
+          request.init?.method,
+          JSON.parse(request.init?.body as string) as unknown,
+        ]),
+      ).toEqual([
+        [path, 'POST', { root: '/home/user/code', directory: 'orders' }],
+        [path, 'POST', { root: '/home/user/single' }],
+      ]);
+    },
+  );
 
   it('reads the status with GET and the location as the open route takes it', async () => {
     const { api, sent } = client(() => json(200, status));

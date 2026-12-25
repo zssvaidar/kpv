@@ -6,18 +6,21 @@
 import type { DeployErrorKind, LogEndedReason } from '@kpv/schema';
 
 import type { LogSeverity } from './logs.ts';
+import { deployErrorWords } from './words.ts';
 
-/** The title and controls of the log section. */
+/** The title and controls of the log section, and the label of the button
+ * that opens the closed panel, where Stop and Recreate are too (#33). */
 export const logWords = {
   title: 'Container log',
-  button: 'Logs',
+  button: 'Logs and controls',
   searchLabel: 'Search',
   levelLabel: 'Level',
   hideUnknown: 'Hide lines with no known level',
   readAgain: 'Read again',
   jumpToNewest: 'Jump to newest',
   levelHint: 'Lines with no known level stay visible unless you hide them.',
-  noRun: 'No container log yet. It starts with the next successful deploy.',
+  noRun:
+    'No container log yet. It starts with the next successful deploy or recreate.',
   reading: 'Reading the log…',
   noLines: 'No lines yet.',
   noMatch: 'No line matches the filter.',
@@ -44,7 +47,7 @@ export const severityWords: Record<LogSeverity, string> = {
 /** Why the followed log ended. */
 export const endedWords: Record<LogEndedReason, string> = {
   stopped: 'The log ended.',
-  replaced: 'The log ended: a new deploy replaced this run.',
+  replaced: 'The log ended: a deploy or recreate was replacing this run.',
   failed:
     'Reading the container log failed on the agent. Deploy again to restart it.',
 };
@@ -63,8 +66,8 @@ export const missingWords = {
 
 /**
  * What a failed log read says, by kind. The deploy error words are not
- * reused where they claim "nothing was deployed" — reading a log deploys
- * nothing — so this record gives the log its own truth.
+ * reused where they claim "nothing was done" — reading a log would do
+ * nothing anyway — so this record gives the log its own truth.
  */
 export const logErrorWords: Record<DeployErrorKind, string> = {
   invalid:
@@ -80,6 +83,6 @@ export const logErrorWords: Record<DeployErrorKind, string> = {
     "No generator is wired for this pipeline's language, so its log cannot be read.",
   prerequisites:
     'Docker and Compose v2 are needed, and they are not both available.',
-  busy: 'A deploy is already running for this pipeline.',
+  busy: deployErrorWords.busy,
   io: 'The container log could not be read.',
 };

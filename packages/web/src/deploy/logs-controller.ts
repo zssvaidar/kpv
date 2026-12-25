@@ -180,33 +180,50 @@ export function createLogsController(
       pump();
     }, coolingMs);
     set({ reading: true });
-    void client.deployLogs(where()).then((result) => {
-      if (n !== requestSequence) return;
-      inFlight = false;
-      if (result.kind === 'ok') {
+    void client
+      .deployLogs(where())
+      .then((result) => {
+        if (n !== requestSequence) return;
+        inFlight = false;
+        if (result.kind === 'ok') {
+          set({
+            view: applySnapshot(state.view, result.value, asked),
+            reading: false,
+            failure: null,
+            problem: null,
+          });
+          pump();
+        } else if (result.kind === 'error') {
+          blocked = true;
+          set({ reading: false, failure: result.error, problem: null });
+        } else {
+          blocked = true;
+          set({ reading: false, failure: null, problem: problemOf(result) });
+        }
+      })
+      .catch(() => {
+        if (n !== requestSequence) return;
+        inFlight = false;
+        blocked = true;
         set({
-          view: applySnapshot(state.view, result.value, asked),
           reading: false,
           failure: null,
-          problem: null,
+          problem: { kind: 'unreachable' },
         });
-        pump();
-      } else if (result.kind === 'error') {
-        blocked = true;
-        set({ reading: false, failure: result.error, problem: null });
-      } else {
-        blocked = true;
-        set({ reading: false, failure: null, problem: problemOf(result) });
-      }
-    });
+      });
   };
 
   const onMessage = (message: ChannelMessage) => {
     if (!active || message.pipelineId !== pipelineId) return;
+    if (message.kind !== 'log') return;
     const event = parseLogEvent(message);
-    if (event === null) return;
-    set({ view: applyLogEvent(state.view, event) });
     blocked = false;
+    if (event === null) {
+      due = true;
+      pump();
+      return;
+    }
+    set({ view: applyLogEvent(state.view, event) });
     if (event.event === 'lines') counted += event.lines.length;
     armQuiet();
     pump();

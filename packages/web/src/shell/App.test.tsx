@@ -827,7 +827,7 @@ describe('the log entry of an opened pipeline (#34)', () => {
     return { agent, controller, sources, deploy, logs, monitor };
   }
 
-  it('shows Logs beside Deploy and beside Show deploy while one runs', async () => {
+  it('shows Logs and controls beside Deploy and beside Show progress while one runs', async () => {
     const idle = await openedWithLogs();
     const idleHtml = renderToStaticMarkup(
       <Shell
