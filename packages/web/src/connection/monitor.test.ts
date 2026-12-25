@@ -100,6 +100,7 @@ function setup(probes: AgentResult<null>[]) {
     resolveGenerated: () => Promise.reject(new Error('not used')),
     deployPipeline: () => Promise.reject(new Error('not used')),
     deployStatus: () => Promise.reject(new Error('not used')),
+    deployLogs: () => Promise.reject(new Error('not used')),
     cancelDeploy: () => Promise.reject(new Error('not used')),
     openChannel: () => {
       const socket = new FakeSocket();
