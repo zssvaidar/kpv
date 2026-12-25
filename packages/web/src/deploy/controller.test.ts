@@ -57,11 +57,30 @@ class FakeMonitor implements ConnectionMonitor {
       this.handlers.delete(handler);
     };
   };
-  send = (command: {
-    command: 'subscribe' | 'unsubscribe';
-    pipelineId: string;
-  }) => {
-    this.sent.push(command);
+  /** Holds taken and releases called, per pipeline id. */
+  watches: string[] = [];
+  releases: string[] = [];
+  held = new Map<string, number>();
+  // Counts holders as the real monitor does, recording what it would
+  // send on an open socket.
+  watch = (pipelineId: string) => {
+    this.watches.push(pipelineId);
+    const held = this.held.get(pipelineId) ?? 0;
+    this.held.set(pipelineId, held + 1);
+    if (held === 0) this.sent.push({ command: 'subscribe', pipelineId });
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.releases.push(pipelineId);
+      const left = (this.held.get(pipelineId) ?? 1) - 1;
+      if (left > 0) {
+        this.held.set(pipelineId, left);
+        return;
+      }
+      this.held.delete(pipelineId);
+      this.sent.push({ command: 'unsubscribe', pipelineId });
+    };
   };
   emit(message: ChannelMessage) {
     for (const handler of this.handlers) handler(message);
@@ -374,5 +393,23 @@ describe('the deploy controller', () => {
       message('orders', { event: 'started', deployId: 'd1', seq: 1 }),
     );
     expect(controller.current().running).toBe(false);
+  });
+
+  it('keeps its one hold through a disconnect and reconnect', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    controller.setOnline(false);
+    await goOnline(agent, controller);
+    expect(monitor.watches).toEqual(['orders']);
+    expect(monitor.releases).toEqual([]);
+    expect(monitor.sent).toEqual([
+      { command: 'subscribe', pipelineId: 'orders' },
+    ]);
+    controller.dispose();
+    expect(monitor.releases).toEqual(['orders']);
+    // Online again after a dispose takes the hold again.
+    await goOnline(agent, controller);
+    expect(monitor.watches).toEqual(['orders', 'orders']);
+    expect(monitor.held.get('orders')).toBe(1);
   });
 });

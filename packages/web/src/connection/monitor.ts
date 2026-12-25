@@ -24,9 +24,10 @@ import type { ChannelMessage } from '@kpv/schema';
  * The one thing a client may send on the channel, spelled here because
  * @kpv/schema's generated types carry only reachable definitions and
  * the command is one of the unreachable ones: subscribe or unsubscribe
- * one pipeline, nothing that reads, writes or starts anything.
+ * one pipeline, nothing that reads, writes or starts anything. Only the
+ * monitor sends it, through `watch`.
  */
-export interface ChannelCommand {
+interface ChannelCommand {
   command: 'subscribe' | 'unsubscribe';
   pipelineId: string;
 }
@@ -75,12 +76,17 @@ export interface ConnectionMonitor {
    */
   onMessage: (handler: ChannelMessageHandler) => () => void;
   /**
-   * Sends one channel command (subscribe/unsubscribe) on the open
-   * socket, if there is one. Sent while disconnected it is dropped:
-   * the caller re-sends on becoming connected, which is also how a
-   * reconnect re-subscribes.
+   * Holds the channel subscription for one pipeline, and returns its
+   * release. The agent keeps one set of subscriptions per socket, so
+   * one unsubscribe would end that pipeline's messages for everything
+   * on the page: the monitor is their one owner and counts holders.
+   * The first holder sends subscribe if the socket is open; the last
+   * release sends unsubscribe if it is; a release called twice counts
+   * once. Every socket open subscribes each held id again before the
+   * state becomes connected, so a listener that queries on connected
+   * does so after the subscribe (the channel has no replay).
    */
-  send: (command: ChannelCommand) => void;
+  watch: (pipelineId: string) => () => void;
 }
 
 const browserTimers: Timers = {
@@ -109,6 +115,24 @@ export function createConnectionMonitor(
   let stopped = false;
   let socket: WebSocket | null = null;
   let timer: unknown = null;
+  /** Holders per pipeline id; an id is here only while held. */
+  const holders = new Map<string, number>();
+
+  // Writes one command on the open socket, if there is one. Sent while
+  // disconnected it is dropped: the next open subscribes every held id.
+  function send(command: ChannelCommand) {
+    // readyState 1 is OPEN, spelled as the number because naming the
+    // WebSocket global is what the lint rule reserves for client.ts's
+    // one constructor.
+    if (socket === null || socket.readyState !== 1) {
+      return;
+    }
+    try {
+      socket.send(JSON.stringify(command));
+    } catch {
+      // The close that follows a failed send is handled in connect.
+    }
+  }
 
   function set(next: ConnectionState) {
     state = next;
@@ -132,6 +156,10 @@ export function createConnectionMonitor(
         return;
       }
       backoff.reset();
+      // A new socket starts with no subscriptions.
+      for (const pipelineId of holders.keys()) {
+        send({ command: 'subscribe', pipelineId });
+      }
       set({ status: 'connected' });
     });
     // Inbound messages go to whoever registered, this socket being the
@@ -220,18 +248,26 @@ export function createConnectionMonitor(
         messageHandlers.delete(handler);
       };
     },
-    send: (command) => {
-      // readyState 1 is OPEN, spelled as the number because naming the
-      // WebSocket global is what the lint rule reserves for client.ts's
-      // one constructor.
-      if (socket === null || socket.readyState !== 1) {
-        return;
+    watch: (pipelineId) => {
+      const held = holders.get(pipelineId) ?? 0;
+      holders.set(pipelineId, held + 1);
+      if (held === 0) {
+        send({ command: 'subscribe', pipelineId });
       }
-      try {
-        socket.send(JSON.stringify(command));
-      } catch {
-        // The close that follows a failed send is handled above.
-      }
+      let released = false;
+      return () => {
+        if (released) {
+          return;
+        }
+        released = true;
+        const left = (holders.get(pipelineId) ?? 1) - 1;
+        if (left > 0) {
+          holders.set(pipelineId, left);
+          return;
+        }
+        holders.delete(pipelineId);
+        send({ command: 'unsubscribe', pipelineId });
+      };
     },
   };
 }

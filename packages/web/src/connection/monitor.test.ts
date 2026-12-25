@@ -253,13 +253,13 @@ describe('createConnectionMonitor', () => {
     expect(probes()).toBe(1);
   });
 
-  it('delivers channel messages to registered handlers, and send writes commands on the open socket', () => {
+  it('delivers channel messages to registered handlers, and watch writes the subscribe on the open socket', () => {
     const { monitor, sockets } = setup([]);
     const seen: unknown[] = [];
     const off = monitor.onMessage((message) => seen.push(message));
     monitor.start();
     sockets[0]?.open();
-    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    monitor.watch('orders');
     expect(sockets[0]?.sent).toEqual([
       JSON.stringify({ command: 'subscribe', pipelineId: 'orders' }),
     ]);
@@ -295,15 +295,100 @@ describe('createConnectionMonitor', () => {
     expect(monitor.current()).toEqual({ status: 'connected' });
   });
 
-  it('drops a send with no open socket', () => {
+  it('sends nothing with no open socket', () => {
     const { monitor, sockets } = setup([]);
-    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    const before = monitor.watch('orders');
     monitor.start();
     // The socket exists but has not opened: readyState is not OPEN yet
     // in a real socket; the fake reports open, so close it again.
     sockets[0]?.close();
     if (sockets[0] !== undefined) sockets[0].readyState = 3;
-    monitor.send({ command: 'subscribe', pipelineId: 'orders' });
+    monitor.watch('billing');
+    before();
     expect(sockets[0]?.sent).toEqual([]);
+  });
+
+  const subscribe = (pipelineId: string) =>
+    JSON.stringify({ command: 'subscribe', pipelineId });
+  const unsubscribe = (pipelineId: string) =>
+    JSON.stringify({ command: 'unsubscribe', pipelineId });
+
+  it('sends one subscribe for two holders, and unsubscribes after the second release', () => {
+    const { monitor, sockets } = setup([]);
+    monitor.start();
+    sockets[0]?.open();
+    const first = monitor.watch('orders');
+    const second = monitor.watch('orders');
+    expect(sockets[0]?.sent).toEqual([subscribe('orders')]);
+    first();
+    expect(sockets[0]?.sent).toEqual([subscribe('orders')]);
+    second();
+    expect(sockets[0]?.sent).toEqual([
+      subscribe('orders'),
+      unsubscribe('orders'),
+    ]);
+  });
+
+  it('counts a release called twice once', () => {
+    const { monitor, sockets } = setup([]);
+    monitor.start();
+    sockets[0]?.open();
+    const first = monitor.watch('orders');
+    const second = monitor.watch('orders');
+    first();
+    first();
+    expect(sockets[0]?.sent).toEqual([subscribe('orders')]);
+    second();
+    second();
+    expect(sockets[0]?.sent).toEqual([
+      subscribe('orders'),
+      unsubscribe('orders'),
+    ]);
+  });
+
+  it('subscribes every held id again on a reconnect, before listeners see connected', async () => {
+    const { monitor, sockets, clock } = setup([{ kind: 'unreachable' }]);
+    monitor.start();
+    sockets[0]?.open();
+    monitor.watch('orders');
+    monitor.watch('billing');
+    sockets[0]?.drop();
+    await settle();
+    clock.fire();
+    const atConnected: string[][] = [];
+    monitor.subscribe(() => {
+      if (monitor.current().status === 'connected') {
+        atConnected.push([...(sockets[1]?.sent ?? [])]);
+      }
+    });
+    sockets[1]?.open();
+    expect(sockets[1]?.sent).toEqual([
+      subscribe('orders'),
+      subscribe('billing'),
+    ]);
+    expect(atConnected).toEqual([[subscribe('orders'), subscribe('billing')]]);
+  });
+
+  it('sends a watch taken while disconnected when the socket opens', () => {
+    const { monitor, sockets } = setup([]);
+    monitor.watch('orders');
+    monitor.start();
+    expect(sockets[0]?.sent).toEqual([]);
+    sockets[0]?.open();
+    expect(sockets[0]?.sent).toEqual([subscribe('orders')]);
+  });
+
+  it('does not subscribe on open an id released while disconnected', async () => {
+    const { monitor, sockets, clock } = setup([{ kind: 'unreachable' }]);
+    monitor.start();
+    sockets[0]?.open();
+    const release = monitor.watch('orders');
+    monitor.watch('billing');
+    sockets[0]?.drop();
+    await settle();
+    release();
+    clock.fire();
+    sockets[1]?.open();
+    expect(sockets[1]?.sent).toEqual([subscribe('billing')]);
   });
 });

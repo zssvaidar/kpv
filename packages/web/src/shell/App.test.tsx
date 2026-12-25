@@ -672,7 +672,7 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
       start: () => undefined,
       stop: () => undefined,
       onMessage: () => () => undefined,
-      send: () => undefined,
+      watch: () => () => undefined,
     };
     const deploy = createDeployController(
       agent.client,
