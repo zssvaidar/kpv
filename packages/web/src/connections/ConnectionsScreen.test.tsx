@@ -22,6 +22,8 @@ const actions: ConnectionsActions = {
   remove: nothing,
   confirm: nothing,
   cancelReport: nothing,
+  setTopic: nothing,
+  test: nothing,
 };
 
 const base: ConnectionsState = {
@@ -35,6 +37,8 @@ const base: ConnectionsState = {
   refusal: {},
   failure: null,
   report: null,
+  topics: new Map(),
+  checks: new Map(),
 };
 
 const stored: ConnectionSummary = {
