@@ -96,41 +96,75 @@ func loadDeployFixtures(t *testing.T) deployFixtureFile {
 	return loaded
 }
 
-// deployStepOrder is the order a report lists its steps.
-var deployStepOrder = []DeployStepName{
-	DeployStepNamePrerequisites, DeployStepNameValidation, DeployStepNameEnvironment,
-	DeployStepNameGenerate, DeployStepNameUp, DeployStepNameCleanup,
+// deployStepOrders are the step lists a report may follow: deploy,
+// stop and recreate, in order.
+var deployStepOrders = [][]DeployStepName{
+	{
+		DeployStepNamePrerequisites, DeployStepNameValidation, DeployStepNameEnvironment,
+		DeployStepNameGenerate, DeployStepNameUp, DeployStepNameCleanup,
+	},
+	{DeployStepNameDown},
+	{
+		DeployStepNamePrerequisites, DeployStepNameValidation, DeployStepNameEnvironment,
+		DeployStepNameGenerate, DeployStepNameDown, DeployStepNameUp, DeployStepNameCleanup,
+	},
+}
+
+func deployStepOrderMatches(steps []DeployStep) ([]DeployStepName, bool) {
+	for _, order := range deployStepOrders {
+		if len(steps) != len(order) {
+			continue
+		}
+		match := true
+		for i := range order {
+			if steps[i].Step != order[i] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return order, true
+		}
+	}
+	return nil, false
 }
 
 // deployPairingsHold reports whether a shape keeps the pairings the
-// schema states in words: the six steps in order, output only on the
-// up and cleanup steps, findings paired with their levels and kinds
+// schema states in words: the steps match one operation's list exactly
+// (deploy, stop or recreate) in order, output only on the up, down and
+// cleanup steps, findings paired with their levels and kinds
 // (syntaxUnchecked only as a warning, the other kinds only as errors, a
 // block id on every non-schema finding and never an empty one), the
-// validation step failed exactly when an error finding is present, a
-// problem exactly when a step failed with validationFailed only on that
-// validation failure, each problem field with exactly its kind, an
-// error's reason exactly with rootUnavailable and its sentences exactly
-// with prerequisites.
+// validation step failed exactly when an error finding is present (and a
+// stop has no findings and no validation step), a problem exactly when a
+// step failed with validationFailed only on that validation failure and
+// downFailed exactly when the down step failed, each problem field with
+// exactly its kind, an error's reason exactly with rootUnavailable and
+// its sentences exactly with prerequisites.
 func deployPairingsHold(value any) bool {
 	switch typed := value.(type) {
 	case *DeployReport:
-		if len(typed.Steps) != len(deployStepOrder) {
+		if _, ok := deployStepOrderMatches(typed.Steps); !ok {
 			return false
 		}
 		failed := false
+		downFailed := false
+		validationIndex := -1
 		for i, step := range typed.Steps {
-			if step.Step != deployStepOrder[i] {
+			if step.Output != nil && step.Step != DeployStepNameUp && step.Step != DeployStepNameDown && step.Step != DeployStepNameCleanup {
 				return false
 			}
-			if step.Output != nil && step.Step != DeployStepNameUp && step.Step != DeployStepNameCleanup {
-				return false
+			if step.Step == DeployStepNameValidation {
+				validationIndex = i
 			}
 			if step.Status == DeployStepStatusFailed {
 				failed = true
+				if step.Step == DeployStepNameDown {
+					downFailed = true
+				}
 			}
 		}
-		validationFailed := typed.Steps[1].Status == DeployStepStatusFailed
+		validationFailed := validationIndex >= 0 && typed.Steps[validationIndex].Status == DeployStepStatusFailed
 		hasError := false
 		for _, finding := range typed.Findings {
 			if (finding.Kind == DeployFindingKindSyntaxUnchecked) != (finding.Level == DeployFindingLevelWarning) {
@@ -146,7 +180,11 @@ func deployPairingsHold(value any) bool {
 				hasError = true
 			}
 		}
-		if hasError != validationFailed {
+		if validationIndex < 0 {
+			if len(typed.Findings) != 0 || validationFailed {
+				return false
+			}
+		} else if hasError != validationFailed {
 			return false
 		}
 		if validationFailed {
@@ -154,6 +192,9 @@ func deployPairingsHold(value any) bool {
 				return false
 			}
 		} else if typed.Problem != nil && typed.Problem.Kind == DeployProblemKindValidationFailed {
+			return false
+		}
+		if (typed.Problem != nil && typed.Problem.Kind == DeployProblemKindDownFailed) != downFailed {
 			return false
 		}
 		if (typed.Problem != nil) != failed {
@@ -234,7 +275,7 @@ func deployProblemPaired(problem *DeployProblem) bool {
 	if (problem.Kind == DeployProblemKindGeneratorFailed) != (problem.Generator != nil) {
 		return false
 	}
-	if (problem.Kind == DeployProblemKindUpFailed) != (problem.ProcessKind != nil) {
+	if (problem.Kind == DeployProblemKindUpFailed || problem.Kind == DeployProblemKindDownFailed) != (problem.ProcessKind != nil) {
 		return false
 	}
 	if problem.Paths != nil && problem.Kind != DeployProblemKindConflicts && problem.Kind != DeployProblemKindGenerateFailed {

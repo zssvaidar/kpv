@@ -4,34 +4,49 @@
       {
         "name": "a pipeline in a directory of a root",
         "why": "the addressed pipeline is opened, its environment written, its files generated and its project brought up",
-        "body": { "root": "/home/user/code", "directory": "orders" }
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders"
+        }
       },
       {
         "name": "the root itself is the pipeline",
         "why": "directory is absent for a root holding pipeline.yaml at its top",
-        "body": { "root": "/home/user/code/orders" }
+        "body": {
+          "root": "/home/user/code/orders"
+        }
       }
     ],
     "invalid": [
       {
         "name": "no root",
         "why": "every deploy names the listed root the pipeline is in",
-        "body": { "directory": "orders" }
+        "body": {
+          "directory": "orders"
+        }
       },
       {
         "name": "an empty root",
         "why": "an empty root names no listed root",
-        "body": { "root": "" }
+        "body": {
+          "root": ""
+        }
       },
       {
         "name": "an empty directory",
         "why": "directory is left out for a root that is itself the pipeline, never sent empty",
-        "body": { "root": "/home/user/code", "directory": "" }
+        "body": {
+          "root": "/home/user/code",
+          "directory": ""
+        }
       },
       {
         "name": "a directory that is not a string",
         "why": "the address is two names",
-        "body": { "root": "/home/user/code", "directory": 3 }
+        "body": {
+          "root": "/home/user/code",
+          "directory": 3
+        }
       },
       {
         "name": "an extra field",
@@ -51,16 +66,31 @@
         "why": "every step ran; cleanup is skipped because the up succeeded",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
             {
               "step": "up",
               "status": "ok",
               "output": "Image orders-abc123:latest Built\nContainer orders-abc123-container Started\n"
             },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": []
         }
@@ -70,12 +100,30 @@
         "why": "nothing was generated or built, and no value is anywhere in the report",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "failed" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "failed"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "problem": {
             "kind": "environmentRefused",
@@ -91,12 +139,30 @@
         "why": "a hand-edited generated file stops the deploy before anything is built; the .env write stands",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "problem": {
             "kind": "conflicts",
@@ -110,14 +176,35 @@
         "why": "nothing was built; the failing generator is named",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "generatorFailed", "generator": "python" },
+          "problem": {
+            "kind": "generatorFailed",
+            "generator": "python"
+          },
           "findings": []
         }
       },
@@ -126,14 +213,35 @@
         "why": "refused generator paths are a generateFailed, paths listed",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "generateFailed", "paths": ["Dockerfile"] },
+          "problem": {
+            "kind": "generateFailed",
+            "paths": ["Dockerfile"]
+          },
           "findings": []
         }
       },
@@ -142,10 +250,22 @@
         "why": "the up step's redacted bounded output says what failed, the cleanup down ran, and nothing is left running",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
             {
               "step": "up",
               "status": "failed",
@@ -157,7 +277,10 @@
               "output": "Container orders-abc123-container Removed\n"
             }
           ],
-          "problem": { "kind": "upFailed", "processKind": "exited" },
+          "problem": {
+            "kind": "upFailed",
+            "processKind": "exited"
+          },
           "findings": []
         }
       },
@@ -166,12 +289,30 @@
         "why": "an error finding stops the deploy at validation: environment, generate, up and cleanup stay skipped, nothing is written or built, and the finding names the block it belongs to",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -181,7 +322,9 @@
               "message": "this custom-code step names no custom code file"
             }
           ],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
         }
       },
       {
@@ -189,12 +332,30 @@
         "why": "warnings are reported and ride along; the deploy continues and builds",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -211,12 +372,30 @@
         "why": "a finding about the pipeline itself carries no blockId rather than naming an arbitrary block",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -225,7 +404,9 @@
               "message": "a required field is missing"
             }
           ],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
         }
       },
       {
@@ -233,12 +414,30 @@
         "why": "slice 1 emits schema and requiredConfig only; connection, syntax, syntaxUnchecked and source are the kinds slice 2 emits, here held to the schema and level pairings already",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -277,7 +476,220 @@
               "message": "this custom-code step's code file could not be read"
             }
           ],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
+        }
+      },
+      {
+        "name": "a stop",
+        "why": "a stop has one step, down: it ran and its output is the removed container; a stop has no findings",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "ok",
+              "output": "Container orders-abc123-container Removed\nNetwork orders-abc123_default Removed\n"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a stop with nothing to stop",
+        "why": "down is ok also when there was nothing to stop, so a stop with no output is a clean stop",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "ok"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a stop that failed",
+        "why": "the down step failed with a process outcome and the problem is downFailed; the container may still be running and there are no findings",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "failed",
+              "output": "Error response from daemon: cannot stop container\n"
+            }
+          ],
+          "problem": {
+            "kind": "downFailed",
+            "processKind": "exited"
+          },
+          "findings": []
+        }
+      },
+      {
+        "name": "a recreate",
+        "why": "a clean recreate runs all seven steps in order (generate before down, down before up) and cleanup is skipped because the up succeeded",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "ok",
+              "output": "Container orders-abc123-container Removed\n"
+            },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Container orders-abc123-container Started\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a recreate stopped by a generation conflict",
+        "why": "a recreate that fails before its down leaves the old container running; generate failed on a conflict, so down, up and cleanup are skipped",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "down",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "problem": {
+            "kind": "conflicts",
+            "paths": ["compose.yaml"]
+          },
+          "findings": []
+        }
+      },
+      {
+        "name": "a recreate whose down failed",
+        "why": "the down step failed so up and cleanup were skipped, the problem is downFailed with a process outcome, and the old container may still be running",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "failed",
+              "output": "Error response from daemon: cannot stop container\n"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "problem": {
+            "kind": "downFailed",
+            "processKind": "timedOut"
+          },
+          "findings": []
+        }
+      },
+      {
+        "name": "a recreate whose build failed",
+        "why": "down ran, then up failed, so cleanup ran; the old container is already gone and the pipeline is left stopped",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "ok",
+              "output": "Container orders-abc123-container Removed\n"
+            },
+            {
+              "step": "up",
+              "status": "failed",
+              "output": "ERROR: failed to build: RUN gradle dependencies FAILED\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "ok",
+              "output": "Container orders-abc123-container Removed\n"
+            }
+          ],
+          "problem": {
+            "kind": "upFailed",
+            "processKind": "exited"
+          },
+          "findings": []
         }
       }
     ],
@@ -292,12 +704,30 @@
         "why": "the steps are the operation's, in its order",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "stream", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "stream",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": []
         }
@@ -307,12 +737,30 @@
         "why": "statuses are ok, failed and skipped",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "running" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "running"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": []
         }
@@ -322,14 +770,34 @@
         "why": "problem kinds are the operation's fixed words",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "failed" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "failed"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "mystery" },
+          "problem": {
+            "kind": "mystery"
+          },
           "findings": []
         }
       },
@@ -338,12 +806,30 @@
         "why": "an error carries no value, and a report carries none outside the redacted output",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "env": "KPV_SOURCE_SASL_PASSWORD=x",
           "findings": []
@@ -354,12 +840,30 @@
         "why": "levels are error and warning",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -375,15 +879,37 @@
         "why": "finding kinds are the pre-deploy checks fixed words",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
-            { "level": "warning", "kind": "mystery", "message": "x" }
+            {
+              "level": "warning",
+              "kind": "mystery",
+              "message": "x"
+            }
           ]
         }
       },
@@ -392,14 +918,38 @@
         "why": "every finding carries a fixed sentence",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "findings": [{ "level": "warning", "kind": "schema", "message": "" }]
+          "findings": [
+            {
+              "level": "warning",
+              "kind": "schema",
+              "message": ""
+            }
+          ]
         }
       },
       {
@@ -407,12 +957,30 @@
         "why": "a finding is structured data and carries no credential value or file content beside its fields",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -429,12 +997,30 @@
         "why": "a blockId is absent on a pipeline-level finding or the non-empty id of a block",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -451,12 +1037,30 @@
         "why": "findings is always present, empty when the check found nothing",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ]
         }
       }
@@ -546,12 +1150,17 @@
       {
         "name": "an unknown kind",
         "why": "the error kinds are the route's fixed table",
-        "body": { "error": "mystery", "message": "x" }
+        "body": {
+          "error": "mystery",
+          "message": "x"
+        }
       },
       {
         "name": "no message",
         "why": "every kind answers with its fixed sentence",
-        "body": { "error": "io" }
+        "body": {
+          "error": "io"
+        }
       },
       {
         "name": "an unknown reason",
@@ -615,12 +1224,31 @@
           "tail": ["fake-up-ok"],
           "report": {
             "steps": [
-              { "step": "prerequisites", "status": "ok" },
-              { "step": "validation", "status": "ok" },
-              { "step": "environment", "status": "ok" },
-              { "step": "generate", "status": "ok" },
-              { "step": "up", "status": "ok", "output": "fake-up-ok\n" },
-              { "step": "cleanup", "status": "skipped" }
+              {
+                "step": "prerequisites",
+                "status": "ok"
+              },
+              {
+                "step": "validation",
+                "status": "ok"
+              },
+              {
+                "step": "environment",
+                "status": "ok"
+              },
+              {
+                "step": "generate",
+                "status": "ok"
+              },
+              {
+                "step": "up",
+                "status": "ok",
+                "output": "fake-up-ok\n"
+              },
+              {
+                "step": "cleanup",
+                "status": "skipped"
+              }
             ],
             "findings": []
           },
@@ -670,6 +1298,39 @@
           "reason": "daemonUnreachable",
           "derivedAt": "2026-12-19T10:00:00Z"
         }
+      },
+      {
+        "name": "a stop running",
+        "why": "a running stop is on the down step and its tail carries the output written so far",
+        "body": {
+          "running": true,
+          "deployId": "deploy-2",
+          "step": "down",
+          "tail": ["Container orders-abc123-container Stopping"],
+          "state": "running",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
+      },
+      {
+        "name": "the last finished stop",
+        "why": "not running any more: the last finished operation was a stop, so its report is a stop report and there is no exitCode",
+        "body": {
+          "running": false,
+          "deployId": "deploy-2",
+          "tail": ["Container orders-abc123-container Removed"],
+          "report": {
+            "steps": [
+              {
+                "step": "down",
+                "status": "ok",
+                "output": "Container orders-abc123-container Removed\n"
+              }
+            ],
+            "findings": []
+          },
+          "state": "stopped",
+          "derivedAt": "2026-12-19T10:00:00Z"
+        }
       }
     ],
     "invalid": [
@@ -717,7 +1378,11 @@
       {
         "name": "no derivedAt",
         "why": "freshness is stated, never implied",
-        "body": { "running": false, "tail": [], "state": "stopped" }
+        "body": {
+          "running": false,
+          "tail": [],
+          "state": "stopped"
+        }
       },
       {
         "name": "an unknown runtime state",
@@ -775,8 +1440,16 @@
           "firstSeq": 1,
           "droppedBefore": 0,
           "lines": [
-            { "seq": 1, "stream": "out", "text": "consumer started" },
-            { "seq": 2, "stream": "err", "text": "…[truncated]" }
+            {
+              "seq": 1,
+              "stream": "out",
+              "text": "consumer started"
+            },
+            {
+              "seq": 2,
+              "stream": "err",
+              "text": "…[truncated]"
+            }
           ]
         }
       },
@@ -802,9 +1475,21 @@
           "firstSeq": 5,
           "droppedBefore": 4,
           "lines": [
-            { "seq": 5, "stream": "out", "text": "line five" },
-            { "seq": 6, "stream": "out", "text": "line six" },
-            { "seq": 7, "stream": "out", "text": "line seven" }
+            {
+              "seq": 5,
+              "stream": "out",
+              "text": "line five"
+            },
+            {
+              "seq": 6,
+              "stream": "out",
+              "text": "line six"
+            },
+            {
+              "seq": 7,
+              "stream": "out",
+              "text": "line seven"
+            }
           ]
         }
       },
@@ -818,7 +1503,13 @@
           "lastSeq": 1,
           "firstSeq": 1,
           "droppedBefore": 0,
-          "lines": [{ "seq": 1, "stream": "err", "text": "the last word" }]
+          "lines": [
+            {
+              "seq": 1,
+              "stream": "err",
+              "text": "the last word"
+            }
+          ]
         }
       },
       {
@@ -838,7 +1529,11 @@
       {
         "name": "no lines",
         "why": "lines is always present, empty when nothing has been written",
-        "body": { "following": false, "lastSeq": 0, "droppedBefore": 0 }
+        "body": {
+          "following": false,
+          "lastSeq": 0,
+          "droppedBefore": 0
+        }
       },
       {
         "name": "an unknown ended reason",
@@ -906,7 +1601,11 @@
           "firstSeq": 1,
           "droppedBefore": 0,
           "lines": [
-            { "seq": 1, "stream": "stdout", "text": "consumer started" }
+            {
+              "seq": 1,
+              "stream": "stdout",
+              "text": "consumer started"
+            }
           ]
         }
       },
@@ -919,7 +1618,13 @@
           "lastSeq": 0,
           "firstSeq": 0,
           "droppedBefore": 0,
-          "lines": [{ "seq": 0, "stream": "out", "text": "consumer started" }]
+          "lines": [
+            {
+              "seq": 0,
+              "stream": "out",
+              "text": "consumer started"
+            }
+          ]
         }
       },
       {
@@ -932,7 +1637,12 @@
           "firstSeq": 1,
           "droppedBefore": 0,
           "lines": [
-            { "seq": 1, "stream": "out", "text": "consumer started", "ts": 1 }
+            {
+              "seq": 1,
+              "stream": "out",
+              "text": "consumer started",
+              "ts": 1
+            }
           ]
         }
       }
@@ -942,17 +1652,38 @@
     "reports": [
       {
         "name": "output on the generate step",
-        "why": "only the up and cleanup runs have captured output; a generation step never does",
+        "why": "only the up, down and cleanup runs have captured output; a generation step never does",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed", "output": "some output" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed",
+              "output": "some output"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "generateFailed" },
+          "problem": {
+            "kind": "generateFailed"
+          },
           "findings": []
         }
       },
@@ -961,14 +1692,35 @@
         "why": "a problem is present exactly when a step failed",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "conflicts", "paths": ["runtime.py"] },
+          "problem": {
+            "kind": "conflicts",
+            "paths": ["runtime.py"]
+          },
           "findings": []
         }
       },
@@ -977,12 +1729,30 @@
         "why": "every failure the operation can report is named as a problem",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": []
         }
@@ -992,26 +1762,59 @@
         "why": "the report lists the steps in the order they run",
         "body": {
           "steps": [
-            { "step": "environment", "status": "ok" },
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": []
         }
       },
       {
         "name": "a step missing",
-        "why": "all six steps are always named, reached or not",
+        "why": "every step of the operation is always named, reached or not (a deploy names all six)",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            }
           ],
           "findings": []
         }
@@ -1021,12 +1824,30 @@
         "why": "generator rides exactly with kind generatorFailed",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "problem": {
             "kind": "conflicts",
@@ -1041,14 +1862,34 @@
         "why": "generator rides exactly with kind generatorFailed, both ways",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "generatorFailed" },
+          "problem": {
+            "kind": "generatorFailed"
+          },
           "findings": []
         }
       },
@@ -1057,14 +1898,34 @@
         "why": "a conflicts problem lists the conflicted paths, always",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
-          "problem": { "kind": "conflicts" },
+          "problem": {
+            "kind": "conflicts"
+          },
           "findings": []
         }
       },
@@ -1073,12 +1934,30 @@
         "why": "paths ride with conflicts and generateFailed only; an up failure is about the run, in its output",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "failed" },
-            { "step": "cleanup", "status": "ok" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "failed"
+            },
+            {
+              "step": "cleanup",
+              "status": "ok"
+            }
           ],
           "problem": {
             "kind": "upFailed",
@@ -1093,12 +1972,30 @@
         "why": "variable, blockId and connection ride with environmentRefused only",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "failed" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "problem": {
             "kind": "conflicts",
@@ -1113,14 +2010,34 @@
         "why": "processKind rides exactly with kind upFailed",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "failed" },
-            { "step": "cleanup", "status": "ok" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "failed"
+            },
+            {
+              "step": "cleanup",
+              "status": "ok"
+            }
           ],
-          "problem": { "kind": "upFailed" },
+          "problem": {
+            "kind": "upFailed"
+          },
           "findings": []
         }
       },
@@ -1129,12 +2046,30 @@
         "why": "an error-level finding stops the deploy at validation, so the validation step is failed when any error is present",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -1150,15 +2085,35 @@
         "why": "the validation step fails exactly when an error-level finding is reported",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
         }
       },
       {
@@ -1166,12 +2121,30 @@
         "why": "warnings never fail the validation step",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -1181,7 +2154,9 @@
               "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
             }
           ],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
         }
       },
       {
@@ -1189,15 +2164,35 @@
         "why": "validationFailed is reported exactly when the validation step failed",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "failed" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "failed"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
         }
       },
       {
@@ -1205,12 +2200,30 @@
         "why": "syntaxUnchecked is a warning only; it never blocks the deploy",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -1227,12 +2240,30 @@
         "why": "only syntaxUnchecked is a warning; schema, requiredConfig, connection, syntax and source findings are errors",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "ok" },
-            { "step": "environment", "status": "ok" },
-            { "step": "generate", "status": "ok" },
-            { "step": "up", "status": "ok" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -1248,12 +2279,30 @@
         "why": "only a schema finding can be pipeline-level; a requiredConfig finding belongs to the step it names",
         "body": {
           "steps": [
-            { "step": "prerequisites", "status": "ok" },
-            { "step": "validation", "status": "failed" },
-            { "step": "environment", "status": "skipped" },
-            { "step": "generate", "status": "skipped" },
-            { "step": "up", "status": "skipped" },
-            { "step": "cleanup", "status": "skipped" }
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "failed"
+            },
+            {
+              "step": "environment",
+              "status": "skipped"
+            },
+            {
+              "step": "generate",
+              "status": "skipped"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
           ],
           "findings": [
             {
@@ -1262,7 +2311,214 @@
               "message": "this custom-code step names no custom code file"
             }
           ],
-          "problem": { "kind": "validationFailed" }
+          "problem": {
+            "kind": "validationFailed"
+          }
+        }
+      },
+      {
+        "name": "a down step in a recreate's list before generate",
+        "why": "a recreate runs generate before down; down before generate is the wrong order",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a recreate without its cleanup step",
+        "why": "a recreate names all seven of its steps, reached or not",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a stop with an up step after it",
+        "why": "a stop is only the down step; an up step does not belong to it",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            }
+          ],
+          "findings": []
+        }
+      },
+      {
+        "name": "a stop with a warning finding",
+        "why": "a stop has no findings; it does not validate",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "ok"
+            }
+          ],
+          "findings": [
+            {
+              "level": "warning",
+              "kind": "syntaxUnchecked",
+              "blockId": "enrich",
+              "message": "the syntax of this custom-code step was not checked because its language toolchain is not available"
+            }
+          ]
+        }
+      },
+      {
+        "name": "a down failure with no process kind",
+        "why": "processKind rides exactly with kind downFailed, both ways",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "failed"
+            }
+          ],
+          "problem": {
+            "kind": "downFailed"
+          },
+          "findings": []
+        }
+      },
+      {
+        "name": "downFailed while the down step is ok and up failed",
+        "why": "downFailed is reported exactly when the down step failed",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "failed"
+            },
+            {
+              "step": "cleanup",
+              "status": "ok"
+            }
+          ],
+          "problem": {
+            "kind": "downFailed",
+            "processKind": "exited"
+          },
+          "findings": []
+        }
+      },
+      {
+        "name": "a failed down step with the problem upFailed",
+        "why": "a failed down step is downFailed, not upFailed",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "down",
+              "status": "failed"
+            },
+            {
+              "step": "up",
+              "status": "skipped"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "problem": {
+            "kind": "upFailed",
+            "processKind": "exited"
+          },
+          "findings": []
         }
       }
     ],
@@ -1322,12 +2578,30 @@
           "tail": [],
           "report": {
             "steps": [
-              { "step": "prerequisites", "status": "ok" },
-              { "step": "validation", "status": "ok" },
-              { "step": "environment", "status": "ok" },
-              { "step": "generate", "status": "ok" },
-              { "step": "up", "status": "ok" },
-              { "step": "cleanup", "status": "skipped" }
+              {
+                "step": "prerequisites",
+                "status": "ok"
+              },
+              {
+                "step": "validation",
+                "status": "ok"
+              },
+              {
+                "step": "environment",
+                "status": "ok"
+              },
+              {
+                "step": "generate",
+                "status": "ok"
+              },
+              {
+                "step": "up",
+                "status": "ok"
+              },
+              {
+                "step": "cleanup",
+                "status": "skipped"
+              }
             ],
             "findings": []
           },
@@ -1491,8 +2765,16 @@
           "lastSeq": 3,
           "droppedBefore": 0,
           "lines": [
-            { "seq": 1, "stream": "out", "text": "one" },
-            { "seq": 2, "stream": "out", "text": "two" }
+            {
+              "seq": 1,
+              "stream": "out",
+              "text": "one"
+            },
+            {
+              "seq": 2,
+              "stream": "out",
+              "text": "two"
+            }
           ]
         }
       },
@@ -1506,8 +2788,16 @@
           "lastSeq": 3,
           "droppedBefore": 0,
           "lines": [
-            { "seq": 1, "stream": "out", "text": "one" },
-            { "seq": 3, "stream": "out", "text": "three" }
+            {
+              "seq": 1,
+              "stream": "out",
+              "text": "one"
+            },
+            {
+              "seq": 3,
+              "stream": "out",
+              "text": "three"
+            }
           ]
         }
       },
@@ -1520,7 +2810,13 @@
           "firstSeq": 6,
           "lastSeq": 6,
           "droppedBefore": 4,
-          "lines": [{ "seq": 6, "stream": "out", "text": "six" }]
+          "lines": [
+            {
+              "seq": 6,
+              "stream": "out",
+              "text": "six"
+            }
+          ]
         }
       }
     ]
