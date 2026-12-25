@@ -385,9 +385,9 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	s.mu.Lock()
 	state.pipelineID = string(found.document.Pipeline.ID)
 	s.mu.Unlock()
-	// The deploy outcome puts this location on the derivation tick; the
-	// Service also watches it now so a status queried during the run is
-	// kept current afterwards.
+	// The deploy outcome records this location; the Service also records
+	// its pipeline id now, so the tick can derive it while the pipeline
+	// has a subscriber, during the run and afterwards.
 	s.watch(location, string(found.document.Pipeline.ID))
 
 	// Streaming starts once the run will produce a report: prerequisites

@@ -27,9 +27,18 @@ type logRecordingPublisher struct {
 	events   []LogEvent
 	pipes    []string
 	statuses []RuntimeStatus
+	// unwatched makes Subscribed answer false for every pipeline; by
+	// default every pipeline has a subscriber.
+	unwatched bool
 }
 
 func (p *logRecordingPublisher) PublishDeploy(string, Event) {}
+
+func (p *logRecordingPublisher) Subscribed(string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.unwatched
+}
 
 // PublishStatus records under the mutex: the runtime status tick calls it
 // from its own goroutine while a test reads statusCount.

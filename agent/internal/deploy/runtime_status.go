@@ -77,9 +77,10 @@ const (
 	OperationRecreate Operation = "recreate"
 )
 
-// statusInterval is the derivation cadence for every watched location
-// (#35's builder-pinned 2 s). Each tick starts one Docker CLI child per
-// location for compose ps; that spawn cost (and its 10 s per-entry bound)
+// statusInterval is the derivation cadence (#35's builder-pinned 2 s).
+// Each tick starts one Docker CLI child for compose ps per recorded
+// location whose pipeline has a subscriber at that moment, and none for a
+// pipeline nobody watches; that spawn cost (and its 10 s per-entry bound)
 // is stated in deploy/CLAUDE.md. The loop also stops on Store.Close.
 const statusInterval = 2 * time.Second
 
@@ -98,8 +99,8 @@ type locationRecord struct {
 // Deploy calls it for its up and cleanup down outcomes, and #33's Down
 // and Recreate call it when they land. A failed recreate is still a
 // record, so a project with no container after one derives stopped, not
-// neverDeployed. Any recorded operation also puts the location on the
-// derivation tick.
+// neverDeployed. The record is kept for the store's lifetime; the tick
+// derives its location only while its pipeline has a subscriber.
 func (s *Store) RecordOperation(location catalog.Location, operation Operation, succeeded bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -109,8 +110,11 @@ func (s *Store) RecordOperation(location catalog.Location, operation Operation, 
 	record.succeeded = succeeded
 }
 
-// ensureRecordLocked returns location's record, creating it and so adding
-// the location to the derivation tick. Store.mu must be held.
+// ensureRecordLocked returns location's record, creating it when there is
+// none. A record is never removed: it is what tells stopped from
+// neverDeployed when no container exists. The tick considers every record
+// and derives one only while its pipeline has a subscriber. Store.mu must
+// be held.
 func (s *Store) ensureRecordLocked(location catalog.Location) *locationRecord {
 	if s.records == nil {
 		s.records = map[catalog.Location]*locationRecord{}
@@ -123,8 +127,8 @@ func (s *Store) ensureRecordLocked(location catalog.Location) *locationRecord {
 	return record
 }
 
-// watch records that location's pipeline id is known and puts the location
-// on the derivation tick without recording an operation.
+// watch records location's pipeline id without recording an operation, so
+// the tick can ask whether that pipeline has a subscriber.
 func (s *Store) watch(location catalog.Location, pipelineID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -134,8 +138,9 @@ func (s *Store) watch(location catalog.Location, pipelineID string) {
 	}
 }
 
-// Start begins the derivation tick over every watched location. It is
-// idempotent; Close stops it and waits for the running tick to end.
+// Start begins the derivation tick over the recorded locations whose
+// pipeline has a subscriber. It is idempotent; Close stops it and waits
+// for the running tick to end.
 func (s *Store) Start() {
 	s.mu.Lock()
 	if s.started || s.closed {
@@ -168,21 +173,40 @@ func (s *Store) Start() {
 	}()
 }
 
-// statusTick derives one status for every watched location and publishes
-// only what changed.
+// tickTarget is one recorded location and the pipeline id it was
+// recorded with, copied under Store.mu for one tick.
+type tickTarget struct {
+	location   catalog.Location
+	pipelineID string
+}
+
+// statusTick derives one status for every recorded location whose pipeline
+// has a subscriber and publishes only what changed. The publisher and the
+// records are copied under Store.mu, which is released before the
+// publisher is asked anything. With no publisher nothing is derived: there
+// is nobody to tell. A location whose pipeline id is not known yet, or
+// whose pipeline nobody receives right before its turn, is skipped and
+// costs no process; the next status request brings it up to date.
 func (s *Store) statusTick(ctx context.Context) {
 	s.mu.Lock()
-	locations := make([]catalog.Location, 0, len(s.records))
-	for location := range s.records {
-		locations = append(locations, location)
+	publisher := s.publisher
+	targets := make([]tickTarget, 0, len(s.records))
+	for location, record := range s.records {
+		targets = append(targets, tickTarget{location: location, pipelineID: record.pipelineID})
 	}
 	s.mu.Unlock()
+	if publisher == nil {
+		return
+	}
 
-	for _, location := range locations {
+	for _, target := range targets {
 		if ctx.Err() != nil {
 			return
 		}
-		s.deriveAndNote(ctx, location)
+		if target.pipelineID == "" || !publisher.Subscribed(target.pipelineID) {
+			continue
+		}
+		s.deriveAndNote(ctx, target.location)
 	}
 }
 

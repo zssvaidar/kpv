@@ -250,3 +250,30 @@ func TestRuntimeStatusPublishesOverTheRealChannel(t *testing.T) {
 		t.Errorf("unknown payload carries an exitCode: %v", payload)
 	}
 }
+
+// The deploy service's status tick asks deployPublisher.Subscribed before
+// each derivation. The tick's 2 s interval cannot be shortened from this
+// package, so this holds the adapter against the real server's hub and a
+// real channel client instead: true while the client is subscribed to the
+// pipeline, false for another pipeline and after the client goes away.
+func TestDeployPublisherSubscribedAnswersFromTheServersHub(t *testing.T) {
+	tree := newDeployTree(t)
+	publisher := deployPublisher{hub: tree.server.channel}
+	if publisher.Subscribed("orders") {
+		t.Fatal("orders is subscribed before any client subscribed")
+	}
+
+	ws := tree.server.connect(t, channelClient())
+	subscribeTo(t, ws, "orders")
+	if !publisher.Subscribed("orders") {
+		t.Fatal("orders is not subscribed while a client holds it")
+	}
+	if publisher.Subscribed("billing") {
+		t.Fatal("billing is subscribed though only orders was")
+	}
+
+	_ = ws.CloseNow()
+	waitUntil(t, "the closed client to leave the subscription", func() bool {
+		return !publisher.Subscribed("orders")
+	})
+}

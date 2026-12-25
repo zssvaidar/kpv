@@ -119,7 +119,7 @@ func (g *guard) deployStatusRoute() http.HandlerFunc {
 			writeDeployError(w, &deploy.Error{Kind: deploy.KindInvalid})
 			return
 		}
-		status, err := g.deploy.Status(location)
+		status, err := g.deploy.Status(r.Context(), location)
 		if err != nil {
 			g.logger.Debug("a deploy status was not answered", "kind", string(deploy.KindOf(err)))
 			writeDeployError(w, err)
@@ -144,7 +144,7 @@ func (g *guard) deployCancelRoute() http.HandlerFunc {
 			writeDeployError(w, &deploy.Error{Kind: deploy.KindInvalid})
 			return
 		}
-		status, err := g.deploy.Cancel(location)
+		status, err := g.deploy.Cancel(r.Context(), location)
 		if err != nil {
 			g.logger.Debug("a deploy cancel was not answered", "kind", string(deploy.KindOf(err)))
 			writeDeployError(w, err)
@@ -158,21 +158,19 @@ func (g *guard) deployCancelRoute() http.HandlerFunc {
 // tail is never nil (it marshals as []), the step rides exactly with
 // running, and the report goes through the one conversion the POST
 // uses, so the status a late subscriber reconciles from is the report
-// the finished event carried.
+// the finished event carried. derivedAt is the derivation's own time,
+// sent as it is and never made up here: every Status and Cancel answer
+// carries one. An empty state still falls back to unknown.
 func deployStatusOf(status *deploy.Status) DeployStatus {
 	state := status.Runtime.State
 	if state == "" {
 		state = deploy.StateUnknown
 	}
-	derivedAt := status.Runtime.DerivedAt
-	if derivedAt.IsZero() {
-		derivedAt = time.Now().UTC()
-	}
 	out := DeployStatus{
 		Running:   status.Running,
 		Tail:      append([]string{}, status.Tail...),
 		State:     DeployRuntimeState(state),
-		DerivedAt: derivedAt,
+		DerivedAt: status.Runtime.DerivedAt,
 	}
 	if status.Runtime.Reason != "" {
 		reason := DeployStatusReason(status.Runtime.Reason)
@@ -236,6 +234,13 @@ func (p deployPublisher) PublishDeploy(pipelineID string, event deploy.Event) {
 		PipelineID: channel.PipelineID(pipelineID),
 		Payload:    payload,
 	})
+}
+
+// Subscribed answers deploy's Publisher from the hub: whether a connection
+// is subscribed to the pipeline now. The hub holds its lock only for the
+// map walk, so this does not block on a client.
+func (p deployPublisher) Subscribed(pipelineID string) bool {
+	return p.hub.Subscribed(channel.PipelineID(pipelineID))
 }
 
 func (p deployPublisher) PublishStatus(pipelineID string, status deploy.RuntimeStatus) {

@@ -189,7 +189,7 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 	// Never deployed: real compose ps cannot read a generated compose
 	// file that does not exist yet, and the derivation still answers
 	// neverDeployed rather than unknown or stopped.
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 	if report.Problem != nil {
 		t.Fatalf("deploy problem is %+v, steps %+v", report.Problem, report.Steps)
 	}
-	status, err = tree.deploy.Status(tree.location())
+	status, err = tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 	// service records the outcome through the same seam Down calls).
 	runDocker(t, tree.pipe, "compose", "-f", "generated/compose.yaml", "-p", tree.project(), "down")
 	tree.deploy.RecordOperation(tree.location(), OperationDown, true)
-	status, err = tree.deploy.Status(tree.location())
+	status, err = tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestDeployDockerRuntimeStatusRunningDownStopped(t *testing.T) {
 	// stopped from the generated compose file on disk.
 	logger := slog.New(slog.NewTextHandler(tree.logs, nil))
 	fresh := newStore(t, tree.pipelines, tree.guard, tree.mapping, logger, fixtureRuntime(), fixtureImage("FROM alpine:3.22\nCMD [\"sleep\", \"3600\"]\n"))
-	status, err = fresh.Status(tree.location())
+	status, err = fresh.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}

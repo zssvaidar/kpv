@@ -291,6 +291,50 @@ func TestTwoClientsOnOnePipelineBothReceiveIt(t *testing.T) {
 	}
 }
 
+// Subscribed answers for the moment it is asked: false before anyone
+// subscribes, true while at least one client holds the subscription, and
+// false once the last one unsubscribes or goes away.
+func TestSubscribedIsTrueExactlyWhileAClientHoldsTheSubscription(t *testing.T) {
+	t.Parallel()
+	hub := startChannel(t, Options{})
+	a, b := hub.dial(t), hub.dial(t)
+	unsubscribe := func(ws *websocket.Conn) {
+		t.Helper()
+		command(t, ws, ChannelCommandNameUnsubscribe, "alpha")
+		acknowledgement, _ := receive(t, ws)
+		if acknowledgement.Kind != ChannelMessageKindUnsubscribed || acknowledgement.PipelineID != "alpha" {
+			t.Fatalf("unsubscribing was acknowledged as %v %q", acknowledgement.Kind, acknowledgement.PipelineID)
+		}
+	}
+
+	if hub.Subscribed("alpha") {
+		t.Fatal("alpha is subscribed before anyone subscribed")
+	}
+	subscribe(t, a, "alpha")
+	if !hub.Subscribed("alpha") {
+		t.Fatal("alpha is not subscribed after a subscribe")
+	}
+	if hub.Subscribed("beta") {
+		t.Fatal("beta is subscribed though only alpha was")
+	}
+	subscribe(t, b, "alpha")
+	unsubscribe(a)
+	if !hub.Subscribed("alpha") {
+		t.Fatal("alpha is not subscribed while the second client still holds it")
+	}
+	unsubscribe(b)
+	if hub.Subscribed("alpha") {
+		t.Fatal("alpha is still subscribed after the last unsubscribe")
+	}
+
+	subscribe(t, b, "alpha")
+	if !hub.Subscribed("alpha") {
+		t.Fatal("alpha is not subscribed after subscribing again")
+	}
+	_ = b.CloseNow()
+	waitFor(t, "a disconnect to end the subscription", func() bool { return !hub.Subscribed("alpha") })
+}
+
 // A message that cannot be serialized is logged and dropped. The value is a
 // channel inside the payload, which encoding/json genuinely refuses: nothing
 // is mocked, so what is being tested is what would really happen.
