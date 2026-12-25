@@ -1026,9 +1026,9 @@ func TestReplayRunsTwoAtOnceByDefaultAndAnswersBusyBeyond(t *testing.T) {
 	}
 }
 
-// The per-message cap is the stored-message cap: #28's saved sets have
-// not landed, so that is #26's sampled payload cap, and a sampled message
-// is never too large to replay. replay cannot import sample (it holds a
+// The per-message cap is #26's sampled payload cap, so a sampled message
+// is never too large to replay; #28's saved value cap is held to both in
+// messages_test.go. replay cannot import sample (it holds a
 // broker client), so the two numbers are held equal here.
 func TestReplayPayloadCapIsTheSampledMessageCap(t *testing.T) {
 	t.Parallel()
@@ -1124,14 +1124,20 @@ func TestReplayRejectionMatrix(t *testing.T) {
 	}{
 		{"no root", map[string]any{"messages": one}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"an empty root", map[string]any{"root": "", "messages": one}, http.StatusBadRequest, ReplayErrorKindInvalid},
-		{"no messages field", map[string]any{"root": tree.root, "directory": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"neither messages nor setName", map[string]any{"root": tree.root, "directory": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"messages that are not an array", map[string]any{"root": tree.root, "messages": "one"}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"an empty directory", map[string]any{"root": tree.root, "directory": "", "messages": one}, http.StatusBadRequest, ReplayErrorKindInvalid},
 		{"an extra field", map[string]any{"root": tree.root, "directory": "orders", "messages": one, "produce": true}, http.StatusBadRequest, ReplayErrorKindInvalid},
-		// Saved sets are out of slice 1: a setName is an unknown field,
-		// beside messages or in place of them, and messages is required.
+		// Exactly one of messages and setName (#28), and a setName is the
+		// name of a saved set, never a path. No pipeline here has a
+		// messages file.
 		{"a setName beside messages", map[string]any{"root": tree.root, "directory": "orders", "messages": one, "setName": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
-		{"a setName instead of messages", map[string]any{"root": tree.root, "directory": "orders", "setName": "orders"}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"an empty setName", map[string]any{"root": tree.root, "directory": "orders", "setName": ""}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"a path-shaped setName", map[string]any{"root": tree.root, "directory": "orders", "setName": "../x"}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"a null setName", map[string]any{"root": tree.root, "directory": "orders", "setName": nil}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"a numeric setName", map[string]any{"root": tree.root, "directory": "orders", "setName": 1}, http.StatusBadRequest, ReplayErrorKindInvalid},
+		{"a setName with no messages file", map[string]any{"root": tree.root, "directory": "orders", "setName": "orders"}, http.StatusNotFound, ReplayErrorKindNotFound},
+		{"a setName under an unauthorized root", map[string]any{"root": filepath.Join(tree.home, "elsewhere"), "setName": "orders"}, http.StatusForbidden, ReplayErrorKindNotAuthorized},
 		{"a message with no value", map[string]any{"root": tree.root, "directory": "orders", "messages": []any{
 			map[string]any{"key": nil, "headers": []any{}, "timestamp": "2026-12-17T09:00:00.000Z", "partition": 0, "offset": 0},
 		}}, http.StatusBadRequest, ReplayErrorKindInvalid},
@@ -1173,6 +1179,7 @@ func TestReplayWritesNothingAndProducesNothing(t *testing.T) {
 	t.Parallel()
 	tree := newReplayTree(t, replay.Options{})
 	tree.writePipeline(t, "orders", replayChainYAML)
+	tree.saveSet(t, "orders", "paid", messagesOf(`{"status":"paid","price":2,"quantity":3,"name":"ada"}`, `{"status":"open"}`))
 	before := sourcetest.Snapshot(t, tree.home)
 	tree.replayOf(t, map[string]any{
 		"root": tree.root, "directory": "orders",
@@ -1181,6 +1188,9 @@ func TestReplayWritesNothingAndProducesNothing(t *testing.T) {
 			jsonMessage(`{"status":"open"}`, 1),
 		},
 	})
+	if result := tree.replayOf(t, tree.setBody("orders", "paid")); len(result.Messages) != 2 {
+		t.Fatalf("the saved set replayed %d messages, want 2", len(result.Messages))
+	}
 	after := sourcetest.Snapshot(t, tree.home)
 	if len(before) != len(after) {
 		t.Fatalf("the tree holds %d files after a replay, it held %d", len(after), len(before))

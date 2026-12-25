@@ -190,8 +190,8 @@ const (
 	DivergenceDestinationSuppressed DivergenceKind = "destinationSuppressed"
 	// DivergenceTimestamps is input timestamps having been carried
 	// through unchanged, there being no broker or publish timestamp
-	// locally. It is present whenever a message carries a timestamp,
-	// which the request requires, so every replay that ran lists it.
+	// locally. It is present whenever a message carries a timestamp:
+	// inline messages always carry one, messages of a saved set never do.
 	DivergenceTimestamps DivergenceKind = "timestamps"
 )
 

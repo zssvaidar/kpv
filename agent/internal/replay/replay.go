@@ -48,9 +48,8 @@ const (
 	MaxMessages = 100
 	// MaxPayloadBytes caps one message's payload, counted after its
 	// encoding is decoded. It is #26's DefaultMaxPayloadBytes, so a
-	// sampled message is never too large to replay; when #28's saved
-	// sets land with a cap of their own, this references that constant
-	// instead of keeping a second number.
+	// sampled message is never too large to replay; #28's saved value
+	// cap is held equal by a test in httpapi.
 	MaxPayloadBytes = 64 << 10
 	// MaxMessageBytes caps one message's JSON in the request body, which
 	// internal/httpapi counts before decoding anything. It holds a
@@ -124,7 +123,9 @@ type Header struct {
 // Message is one message to replay, in the shape #26's sampled message
 // answers, so a message taken from a topic replays unchanged. Nothing in
 // it is a broker address or a credential: it is message data only, which
-// is the whole of what a custom-code subprocess will ever be handed.
+// is the whole of what a custom-code subprocess will ever be handed. A
+// message from a saved set (#28) has an empty Timestamp, and Partition and
+// Offset are then 0 and mean nothing.
 type Message struct {
 	Key           *string
 	KeyEncoding   string
