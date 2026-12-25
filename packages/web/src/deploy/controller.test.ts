@@ -593,3 +593,179 @@ describe('the step rows follow the operation', () => {
     expect(controller.current().tail).toEqual(['fake-down-ok']);
   });
 });
+
+describe('a stop and a recreate (#33)', () => {
+  const operations = [
+    ['stop', '/api/pipelines/down', stoppedReport],
+    ['recreate', '/api/pipelines/recreate', recreatedReport],
+  ] as const;
+  const idle = {
+    running: false,
+    tail: [],
+    state: 'running',
+    derivedAt: '2026-12-19T00:00:00Z',
+  };
+
+  it.each(operations)(
+    '%s sends once and applies its report',
+    async (operation, path, report) => {
+      const { agent, controller } = setup();
+      await goOnline(agent, controller);
+      controller[operation]();
+      const post = agent.next('POST', path);
+      expect(post.body).toEqual(location);
+      expect(agent.pending()).toHaveLength(1);
+      post.answer(json(200, report));
+      await agent.settle();
+      expect(agent.pending()).toEqual([]);
+      expect(controller.current().running).toBe(false);
+      expect(controller.current().report).toEqual(report);
+      expect(rows(controller)).toEqual(
+        report.steps.map(({ step, status }) => `${step}:${status}`),
+      );
+    },
+  );
+
+  it('sends nothing while offline', async () => {
+    const { agent, controller } = setup();
+    controller.stop();
+    controller.recreate();
+    await agent.settle();
+    expect(agent.sent).toEqual([]);
+  });
+
+  it('sends no second operation while one is starting or running', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    const sendAll = () => {
+      controller.deploy();
+      controller.stop();
+      controller.recreate();
+    };
+    controller.stop();
+    const sentBefore = agent.sent.length;
+    sendAll();
+    expect(agent.sent).toHaveLength(sentBefore);
+    const run = narrate(monitor, 'down:running');
+    sendAll();
+    expect(agent.sent).toHaveLength(sentBefore);
+    run.finish(stoppedReport);
+    agent.next('POST', '/api/pipelines/down').answer(json(200, stoppedReport));
+    await agent.settle();
+    controller.recreate();
+    expect(agent.sent).toHaveLength(sentBefore + 1);
+  });
+
+  it.each(operations)(
+    '%s answered busy reconciles from the status query',
+    async (operation, path) => {
+      const { agent, controller } = setup();
+      await goOnline(agent, controller);
+      controller[operation]();
+      agent
+        .next('POST', path)
+        .answer(json(409, { error: 'busy', message: 'one is running' }));
+      await agent.settle();
+      expect(controller.current().failure?.error).toBe('busy');
+      agent.next('GET', '/api/pipelines/deploy').answer(
+        json(200, {
+          ...idle,
+          running: true,
+          deployId: 'd9',
+          step: 'generate',
+        }),
+      );
+      await agent.settle();
+      expect(controller.current().running).toBe(true);
+      expect(controller.current().currentStep).toBe('generate');
+    },
+  );
+
+  it('an answer after the finished event does not end another tab’s operation that has started since', async () => {
+    const { agent, monitor, controller } = setup();
+    await goOnline(agent, controller);
+    controller.stop();
+    const post = agent.next('POST', '/api/pipelines/down');
+    narrate(monitor, 'down:running', 'down:ok').finish(stoppedReport);
+    monitor.emit(
+      message('orders', { event: 'started', deployId: 'd2', seq: 1 }),
+    );
+    monitor.emit(
+      message('orders', {
+        event: 'step',
+        deployId: 'd2',
+        seq: 2,
+        step: 'prerequisites',
+        status: 'running',
+      }),
+    );
+    post.answer(json(200, stoppedReport));
+    await agent.settle();
+    const state = controller.current();
+    expect(state.running).toBe(true);
+    expect(state.deployId).toBe('d2');
+    expect(state.currentStep).toBe('prerequisites');
+    expect(state.report).toBeNull();
+    // The request is over all the same: the next one is sent once idle.
+    monitor.emit(
+      message('orders', {
+        event: 'finished',
+        deployId: 'd2',
+        seq: 3,
+        report: cleanReport,
+      }),
+    );
+    controller.stop();
+    expect(agent.next('POST', '/api/pipelines/down').body).toEqual(location);
+  });
+
+  it('drops an answer from before a disconnect', async () => {
+    const { agent, controller } = setup();
+    await goOnline(agent, controller);
+    controller.stop();
+    const old = agent.next('POST', '/api/pipelines/down');
+    controller.setOnline(false);
+    await goOnline(agent, controller, idle);
+    controller.recreate();
+    const current = agent.next('POST', '/api/pipelines/recreate');
+    old.answer(json(200, stoppedReport));
+    await agent.settle();
+    expect(controller.current().report).toBeNull();
+    // Nor does it end the wait for the request sent since.
+    const sentBefore = agent.sent.length;
+    controller.stop();
+    expect(agent.sent).toHaveLength(sentBefore);
+    current.answer(json(200, recreatedReport));
+    await agent.settle();
+    expect(controller.current().report).toEqual(recreatedReport);
+  });
+
+  it('a call that throws ends as a problem, and the next click sends again', async () => {
+    const agent = fakeAgent();
+    let calls = 0;
+    const controller = createDeployController(
+      {
+        ...agent.client,
+        stopPipeline: (where) => {
+          calls += 1;
+          return calls === 1
+            ? Promise.reject(new Error('unexpected'))
+            : agent.client.stopPipeline(where);
+        },
+      },
+      location,
+      new FakeMonitor(),
+      'orders',
+    );
+    await goOnline(agent, controller);
+    controller.stop();
+    await agent.settle();
+    expect(controller.current().problem).toEqual({ kind: 'unreachable' });
+    controller.stop();
+    expect(calls).toBe(2);
+    expect(controller.current().problem).toBeNull();
+    agent.next('POST', '/api/pipelines/down').answer(json(200, stoppedReport));
+    await agent.settle();
+    expect(controller.current().report).toEqual(stoppedReport);
+  });
+});

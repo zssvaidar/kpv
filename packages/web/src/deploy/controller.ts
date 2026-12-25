@@ -3,12 +3,13 @@
 // channel event its monitor registration receives. It mirrors the
 // generated controller (`generated/controller.ts`): per opened entry,
 // `setOnline`, and a sequence guard on its requests. It sends nothing
-// while offline, starts nothing while a deploy runs (the agent's busy
-// answer is the backstop, not the guard), and subscribes on becoming
-// online, reconciling from the status query because the channel has
-// no replay. Its subscription is one hold on the monitor's `watch`:
-// taken on becoming online, kept through a disconnect (the monitor
-// subscribes again on reconnect), released on dispose.
+// while offline, starts nothing while a deploy, stop or recreate runs
+// (the agent's busy answer is the backstop, not the guard), and
+// subscribes on becoming online, reconciling from the status query
+// because the channel has no replay. Its subscription is one hold on
+// the monitor's `watch`: taken on becoming online, kept through a
+// disconnect (the monitor subscribes again on reconnect), released on
+// dispose.
 
 import type {
   ChannelMessage,
@@ -69,7 +70,13 @@ export interface DeployController {
   hide(): void;
   /** Starts the deploy. Sends nothing while offline or running. */
   deploy(): void;
-  /** Cancels the running deploy. Its effect shows only when the
+  /** Stops the pipeline (#33), under deploy's guards. Whether there is
+   * anything to stop is the panel's to know, not this controller's. */
+  stop(): void;
+  /** Stops the pipeline and starts it again from its files (#33), under
+   * deploy's guards. The question before it is the panel's. */
+  recreate(): void;
+  /** Cancels the running operation. Its effect shows only when the
    * finished event arrives. */
   cancel(): void;
   /** Unregisters from the monitor and releases its subscription hold.
@@ -160,6 +167,11 @@ export function createDeployController(
   };
   let requestSequence = 0;
   let starting = false;
+  /** The current deploy, stop or recreate request; an answer to any
+   * other is dropped. */
+  let operationSequence = 0;
+  /** How many finished events were applied. */
+  let finishedCount = 0;
   let disposed = false;
   const listeners = new Set<() => void>();
   const set = (next: Partial<DeployState>) => {
@@ -203,6 +215,7 @@ export function createDeployController(
         });
         return;
       case 'finished':
+        finishedCount++;
         set({
           seq: event.seq,
           running: false,
@@ -292,6 +305,57 @@ export function createDeployController(
     });
   };
 
+  /** Forgets the request in flight: its answer is dropped, and the next
+   * status query says what is true. */
+  const forgetOperation = () => {
+    operationSequence++;
+    starting = false;
+  };
+
+  /** Sends one operation. A deploy, a stop and a recreate differ only in
+   * the call: one runs at a time, and each answers a report. */
+  const operate = (
+    send: (
+      agent: AgentClient,
+    ) => Promise<AgentResult<DeployReport, DeployError>>,
+  ) => {
+    if (client === null || !state.online || state.running || starting) return;
+    starting = true;
+    const n = ++operationSequence;
+    const finishedBefore = finishedCount;
+    set({ failure: null, problem: null });
+    void send(client)
+      .then((result) => {
+        if (n !== operationSequence) return;
+        starting = false;
+        if (result.kind === 'ok') {
+          // The finished event had this same report, and another tab's
+          // operation may be running by now.
+          if (finishedCount !== finishedBefore) return;
+          set({
+            running: false,
+            cancelling: false,
+            currentStep: null,
+            steps: stepsFromReport(result.value),
+            report: result.value,
+          });
+        } else if (result.kind === 'error') {
+          set({ failure: result.error });
+          if (result.error.error === 'busy') {
+            // Another tab's operation is the running one: reconcile.
+            fetchStatus();
+          }
+        } else {
+          set({ problem: problemOf(result) });
+        }
+      })
+      .catch(() => {
+        if (n !== operationSequence) return;
+        starting = false;
+        set({ problem: { kind: 'unreachable' } });
+      });
+  };
+
   return {
     current: () => state,
     subscribe(listener) {
@@ -311,7 +375,7 @@ export function createDeployController(
       }
       if (online === state.online) return;
       requestSequence++;
-      starting = false;
+      forgetOperation();
       set({ online, problem: null });
       if (online) {
         hold();
@@ -326,32 +390,13 @@ export function createDeployController(
       set({ open: false });
     },
     deploy() {
-      if (client === null || !state.online || state.running || starting) return;
-      starting = true;
-      set({ failure: null, problem: null });
-      void client.deployPipeline(where()).then((result) => {
-        starting = false;
-        if (disposed) return;
-        if (result.kind === 'ok') {
-          // The finished event may already have applied this report;
-          // either way the report is final now.
-          set({
-            running: false,
-            cancelling: false,
-            currentStep: null,
-            steps: stepsFromReport(result.value),
-            report: result.value,
-          });
-        } else if (result.kind === 'error') {
-          set({ failure: result.error });
-          if (result.error.error === 'busy') {
-            // Another tab's deploy is the running one: reconcile.
-            fetchStatus();
-          }
-        } else {
-          set({ problem: problemOf(result) });
-        }
-      });
+      operate((agent) => agent.deployPipeline(where()));
+    },
+    stop() {
+      operate((agent) => agent.stopPipeline(where()));
+    },
+    recreate() {
+      operate((agent) => agent.recreatePipeline(where()));
     },
     cancel() {
       if (
@@ -381,6 +426,7 @@ export function createDeployController(
       if (disposed) return;
       disposed = true;
       requestSequence++;
+      forgetOperation();
       unregister?.();
       release?.();
       release = null;
