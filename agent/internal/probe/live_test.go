@@ -178,7 +178,8 @@ func TestLiveRunningProbeInspectionKeepsTheCredentialOnlyInItsEnv(t *testing.T) 
 	if count := bytes.Count(inspect, []byte(marker)); count != 1 {
 		t.Fatalf("docker inspect holds the credential %d times, want once in Config.Env: %s", count, inspect)
 	}
-	var parsed struct {
+	// docker inspect answers an array, one entry per name it was given.
+	var answered []struct {
 		Name   string
 		Path   string
 		Args   []string
@@ -188,9 +189,13 @@ func TestLiveRunningProbeInspectionKeepsTheCredentialOnlyInItsEnv(t *testing.T) 
 			Env   []string
 		}
 	}
-	if err := json.Unmarshal(inspect, &parsed); err != nil {
+	if err := json.Unmarshal(inspect, &answered); err != nil {
 		t.Fatal(err)
 	}
+	if len(answered) != 1 {
+		t.Fatalf("docker inspect answered %d entries, want the one container", len(answered))
+	}
+	parsed := answered[0]
 	allowed := false
 	for _, value := range parsed.Config.Env {
 		if value == "KPV_SOURCE_SASL_PASSWORD="+marker {
