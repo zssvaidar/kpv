@@ -66,4 +66,5 @@ export const metadataWords = {
   hide: 'Hide',
   noMessages: 'No messages arrived.',
   noneSelected: 'Select a message to see its metadata.',
+  use: 'Use in a message set',
 } as const;

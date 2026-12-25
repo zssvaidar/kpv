@@ -319,7 +319,8 @@ export function edited(buffer: LoadedSource, text: string): LoadedSource {
  * schema's pattern (`customCodeReference`'s `path`) refuses, and an empty,
  * "." or ".." segment, a segment starting with ".", or a trailing "/" (an
  * empty last segment). It is checked first, so `pipeline.yaml/` is invalid,
- * not reserved. `reserved` is a top-level `pipeline.yaml` in any letter
+ * not reserved. `reserved` is a top-level `pipeline.yaml`, or a top-level
+ * `kpv-messages.json` holding the saved message sets (#28), in any letter
  * case; a nested `sub/pipeline.yaml` is allowed. On a write only,
  * `generated` is a first segment of `generated` in any letter case; a read
  * allows it, and a `generated` deeper in the path is ordinary.
@@ -336,6 +337,8 @@ export type SourcePathRefusal = Extract<
 
 const sourcePathPattern = /^[A-Za-z0-9][A-Za-z0-9._/-]*$/;
 const maxSourcePath = 512;
+/** The files at the top of a pipeline directory that are no source file. */
+const reservedFiles = ['pipeline.yaml', 'kpv-messages.json'];
 
 /** The path-alone refusal for a read or a write, as `sourcePathRefusal` says. */
 export function sourcePathRefusal(
@@ -364,7 +367,7 @@ export function sourcePathRefusal(
     return 'invalid';
   }
   const first = (segments[0] ?? '').toLowerCase();
-  if (segments.length === 1 && first === 'pipeline.yaml') {
+  if (segments.length === 1 && reservedFiles.includes(first)) {
     return 'reserved';
   }
   if (mode === 'write' && first === 'generated') {
@@ -393,7 +396,7 @@ export const sourceRefusalWords: Record<SourceErrorKind, string> = {
     "This pipeline's project root is unavailable, so its files cannot be read.",
   notFound: 'The file is not there.',
   reserved:
-    "This path is the pipeline's own pipeline.yaml, which is not shown as code.",
+    'This path is pipeline.yaml, the pipeline itself, or kpv-messages.json, its saved message sets. Neither is shown as code.',
   generated:
     'This file is under generated/, which regeneration owns, so it is not written here.',
   link: 'The file, or a directory on its path, is a symbolic link, which the agent never follows.',

@@ -66,6 +66,22 @@
       "write": "reserved"
     },
     {
+      "name": "reserved-messages-file",
+      "why": "Top-level kpv-messages.json holds the saved message sets.",
+      "path": "kpv-messages.json",
+      "schema": "accepted",
+      "read": "reserved",
+      "write": "reserved"
+    },
+    {
+      "name": "reserved-messages-file-case",
+      "why": "Reserved name compared ignoring case.",
+      "path": "KPV-Messages.json",
+      "schema": "accepted",
+      "read": "reserved",
+      "write": "reserved"
+    },
+    {
       "name": "generated-file",
       "why": "Under generated/ readable but never written.",
       "path": "generated/main.py",

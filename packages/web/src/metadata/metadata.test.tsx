@@ -310,6 +310,33 @@ describe('the sampled messages section', () => {
     expect(html.slice(list, detail)).toContain('</ol>');
   });
 
+  it('offers a selected message to a message set only when it is given where to', () => {
+    const selected = stateOf({
+      result: resultOf([message()]),
+      sampled: initial,
+      selected: 0,
+    });
+    const drawWith = (state: SampleState) =>
+      renderToStaticMarkup(
+        <SampledMessages
+          state={state}
+          actions={actions}
+          names={{ ...noConnectionNames, names: ['local'] }}
+          offline={null}
+          onUse={() => undefined}
+        />,
+      );
+    expect(draw(selected)).not.toContain(metadataWords.use);
+    expect(drawWith({ ...selected, selected: null })).not.toContain(
+      metadataWords.use,
+    );
+    const html = drawWith(selected);
+    const button = `<button type="button">${metadataWords.use}</button>`;
+    expect(html.split(button)).toHaveLength(2);
+    // After the metadata view, never inside it.
+    expect(html).toContain(`${metadata(message())}${button}`);
+  });
+
   it('i. says when nothing is selected, and when no messages arrived', () => {
     expect(
       draw(stateOf({ result: resultOf([message()]), sampled: initial })),

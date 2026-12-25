@@ -48,6 +48,12 @@
 // it drops the model, and importing again re-detects, re-parses and
 // re-maps. Nothing is written into the imported project.
 //
+// An opened pipeline's saved message sets (#28, messages/) are edited in the
+// bottom panel, below the sampled messages, one of which can be pasted into a
+// set. What is typed there belongs to the pipeline's location rather than to
+// the opened entry, so a Save of the pipeline keeps it, and going back to the
+// list asks about it with everything else unsaved.
+//
 // The connection state is in the status bar on every screen, and when there
 // is no working connection the graph area says why in words, so a dead or
 // refusing agent never looks like an empty screen. An opened pipeline stays
@@ -66,7 +72,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Pipeline, PipelineList } from '@kpv/schema';
+import type { Pipeline, PipelineList, SampledMessage } from '@kpv/schema';
 
 import type { AgentClient } from '../api/client.ts';
 import { ConnectionsView } from '../connections/ConnectionsScreen.tsx';
@@ -149,6 +155,13 @@ import {
   type SampleController,
 } from '../metadata/controller.ts';
 import { SampledMessages } from '../metadata/SampledMessages.tsx';
+import {
+  createMessagesController,
+  unsaved as messagesUnsaved,
+  type MessagesController,
+} from '../messages/controller.ts';
+import { MessagesPanel } from '../messages/MessagesPanel.tsx';
+import { discardSetQuestion, messagesWords } from '../messages/words.ts';
 import { metadataWords } from '../metadata/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
@@ -257,19 +270,40 @@ export function statusTargets(
   ];
 }
 
+/**
+ * What the message sets' controller belongs to (#28): the opened pipeline's
+ * root and directory, not the opened entry. A Save of the pipeline replaces
+ * the entry and leaves these equal, so the controller, and the messages typed
+ * and not yet saved in it, stay.
+ */
+export const messagesKey = (
+  opened: OpenedPipeline | null,
+): readonly [root: string | undefined, directory: string | undefined] => [
+  opened?.location.root,
+  opened?.location.directory,
+];
+
 /** What the person is asked before typed code is dropped. */
 export const discardQuestion = (paths: readonly string[]): string =>
   `Discard the unsaved code in ${paths.join(', ')}? The file${paths.length === 1 ? '' : 's'} on disk stay${paths.length === 1 ? 's' : ''} as last saved.`;
 
 /**
  * What the person is asked before leaving a pipeline that holds anything
- * unsaved: edits to the pipeline (#78), typed code (#14), or both in one
- * question. `null` when there is nothing to ask about.
+ * unsaved: edits to the pipeline (#78), typed code (#14), a message set
+ * (#28), or any of them in one question. `null` when there is nothing to ask
+ * about.
  */
 export const leaveQuestion = (
   edits: boolean,
   paths: readonly string[],
+  messages = false,
 ): string | null => {
+  if (messages) {
+    const others = leaveQuestion(edits, paths);
+    return others === null
+      ? discardSetQuestion
+      : `${others} The unsaved changes to the message set are discarded too.`;
+  }
   if (!edits) return paths.length === 0 ? null : discardQuestion(paths);
   if (paths.length === 0) return saveWords.discard;
   return `Discard the unsaved changes to this pipeline and the unsaved code in ${paths.join(', ')}? pipeline.yaml and the file${paths.length === 1 ? '' : 's'} on disk stay as last saved.`;
@@ -320,6 +354,8 @@ export function Shell(props: {
   deploy?: DeployController;
   /** The sampled messages section (#31); by default one per opened pipeline. */
   samples?: SampleController;
+  /** The message editor (#28); by default one per opened location. */
+  messages?: MessagesController;
   /**
    * The import flow (#96, slice C); by default one per session, beside the
    * pipelines controller. It lists the importable directories the list
@@ -621,6 +657,33 @@ export function Shell(props: {
     samples?.subscribe ?? noSubscription,
     () => samples?.current() ?? null,
     () => samples?.current() ?? null,
+  );
+  // The saved message sets (#28): one controller per location, not per opened
+  // entry like the ones above. A Save of the pipeline replaces the entry, and
+  // with it they would drop a set typed and not yet saved; its root and
+  // directory stay the same strings (messagesKey). Going back to the list
+  // drops it, after asking.
+  const [messagesRoot, messagesDirectory] = messagesKey(openedEntry);
+  const messages = useMemo(
+    () =>
+      props.messages ??
+      (messagesRoot === undefined
+        ? null
+        : createMessagesController(
+            client,
+            messagesDirectory === undefined
+              ? { root: messagesRoot }
+              : { root: messagesRoot, directory: messagesDirectory },
+          )),
+    [props.messages, client, messagesRoot, messagesDirectory],
+  );
+  useEffect(() => {
+    messages?.setOnline(connectedNow);
+  }, [messages, connectedNow]);
+  const messagesState = useSyncExternalStore(
+    messages?.subscribe ?? noSubscription,
+    () => messages?.current() ?? null,
+    () => messages?.current() ?? null,
   );
   const stagedFiles = reviewState?.review?.files;
   const stagedPaths = useMemo(
@@ -1015,6 +1078,20 @@ export function Shell(props: {
         </button>
       </div>
     );
+  // The message editor's entry (#28), as the sampled messages' is.
+  const messagesSummary =
+    messages === null || messagesState === null || messagesState.open ? null : (
+      <div className="messages-summary">
+        <button
+          type="button"
+          onClick={() => {
+            messages.show();
+          }}
+        >
+          {messagesWords.show}
+        </button>
+      </div>
+    );
   // The graph/code switch (#15): only for a pipeline opened from disk, never
   // for a fixture, which has neither an entry nor a sources controller here.
   // The code view, once opened, stays mounted in its own wrapper below and
@@ -1122,6 +1199,7 @@ export function Shell(props: {
                   const question = leaveQuestion(
                     unsavedEdits(listed, pipeline),
                     unsavedCode,
+                    messagesState !== null && messagesUnsaved(messagesState),
                   );
                   if (question !== null && !ask(question)) return;
                   pipelines.close();
@@ -1137,6 +1215,7 @@ export function Shell(props: {
             {deploySummary}
             {statusLine}
             {sampleSummary}
+            {messagesSummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1170,6 +1249,7 @@ export function Shell(props: {
             {deploySummary}
             {statusLine}
             {sampleSummary}
+            {messagesSummary}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1244,6 +1324,23 @@ export function Shell(props: {
             actions={samples}
             names={namesState}
             offline={offline}
+            {...(messages === null
+              ? {}
+              : {
+                  onUse: (message: SampledMessage) => {
+                    messages.paste(message);
+                  },
+                })}
+          />
+        )}
+        {messages === null ||
+        messagesState === null ||
+        !messagesState.open ? null : (
+          <MessagesPanel
+            state={messagesState}
+            actions={messages}
+            offline={offline}
+            confirm={ask}
           />
         )}
       </footer>

@@ -54,6 +54,12 @@ import type {
   ImportError,
   ImportRequest,
   ImportableList,
+  MessagesError,
+  MessagesList,
+  MessagesSet,
+  MessagesSetDeleteRequest,
+  MessagesSetWriteRequest,
+  MessagesWritten,
   Pipeline,
   PipelineDocument,
   PipelineList,
@@ -99,6 +105,10 @@ import {
   importDetectionSchema,
   importErrorSchema,
   importableListSchema,
+  messagesErrorSchema,
+  messagesListSchema,
+  messagesSetSchema,
+  messagesWrittenSchema,
   pipelineDocumentSchema,
   pipelineListSchema,
   pipelineSavedSchema,
@@ -220,6 +230,30 @@ export type SourceWrite = SourceLocation &
  */
 export interface PipelineSave extends PipelineLocation {
   pipeline: Pipeline;
+  expectedSha256: string;
+}
+
+/** Which saved message set (#28): the pipeline and the set's name. */
+export interface MessageSetLocation extends PipelineLocation {
+  name: string;
+}
+
+/**
+ * A save of one message set (#28): the whole set, and exactly one of the
+ * hash of the messages file it was read at and `expectedAbsent` for a
+ * pipeline with no messages file yet. The hash is the file's, not the set's.
+ * The generated `MessagesSetWriteRequest` states that pairing only in words,
+ * so this type holds it.
+ */
+export type MessageSetWrite = MessageSetLocation &
+  Pick<MessagesSetWriteRequest, 'messages'> &
+  (
+    | { expectedSha256: string; expectedAbsent?: never }
+    | { expectedAbsent: true; expectedSha256?: never }
+  );
+
+/** A delete of one message set (#28), which always needs the file's hash. */
+export interface MessageSetDelete extends MessageSetLocation {
   expectedSha256: string;
 }
 
@@ -396,6 +430,39 @@ export interface AgentClient {
     request: SampleRequest,
   ): Promise<AgentResult<SampleResult, SampleError>>;
   /**
+   * The saved message sets of a pipeline by name and count, and the hash of
+   * the file they are in: `GET /api/pipelines/messages` (#28). A pipeline
+   * with no messages file has `present` false, which is not an error.
+   */
+  listMessageSets(
+    location: PipelineLocation,
+  ): Promise<AgentResult<MessagesList, MessagesError>>;
+  /**
+   * One saved message set, whole, and the hash of the file it was read from:
+   * `GET /api/pipelines/messages/set` (#28). An unknown name is `notFound`.
+   */
+  readMessageSet(
+    location: MessageSetLocation,
+  ): Promise<AgentResult<MessagesSet, MessagesError>>;
+  /**
+   * Saves one message set: `PUT /api/pipelines/messages/set` (#28). The
+   * answer is the file's new hash, which the next write sends. A set with
+   * the name is replaced without saying so. A file that no longer has
+   * `expectedSha256` is the `changed` error with its current hash, whichever
+   * set changed; one that exists when `expectedAbsent` was sent is `exists`,
+   * and one that is gone is `notFound`. Nothing is written then.
+   */
+  saveMessageSet(
+    write: MessageSetWrite,
+  ): Promise<AgentResult<MessagesWritten, MessagesError>>;
+  /**
+   * Deletes one message set: `DELETE /api/pipelines/messages/set` (#28),
+   * answering the file's new hash. The file stays when its last set goes.
+   */
+  deleteMessageSet(
+    request: MessageSetDelete,
+  ): Promise<AgentResult<MessagesWritten, MessagesError>>;
+  /**
    * Every working copy the tool has staged changes in, with whether its
    * pipeline is still listed: `GET /api/workcopies` (#43). Nothing here
    * stages; only the tool does, in the agent.
@@ -505,8 +572,8 @@ export function createAgentClient(
   // than the URL, so it is not in any URL a request was made to. A request
   // with a body is a roots route's RootRequest (#63), a pipeline create or
   // save (#48, #78),
-  // a connection create, update or delete (#24) or a source write (#87),
-  // which the agent takes
+  // a connection create, update or delete (#24), a source write (#87) or a
+  // message set save or delete (#28), which the agent takes
   // only as application/json; the browser adds the page's Origin to a POST,
   // PUT or DELETE itself, which those routes require.
   async function send(
@@ -810,6 +877,72 @@ export function createAgentClient(
       );
     },
 
+    listMessageSets(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/pipelines/messages?${params.toString()}`,
+        messagesListParser,
+        messagesErrorParser,
+      );
+    },
+
+    readMessageSet(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      params.set('name', location.name);
+      return call(
+        `/api/pipelines/messages/set?${params.toString()}`,
+        messagesSetParser,
+        messagesErrorParser,
+      );
+    },
+
+    saveMessageSet(write) {
+      const body: MessagesSetWriteRequest = {
+        root: write.root,
+        name: write.name,
+        messages: write.messages,
+      };
+      if (write.directory !== undefined) {
+        body.directory = write.directory;
+      }
+      if (write.expectedSha256 !== undefined) {
+        body.expectedSha256 = write.expectedSha256;
+      } else {
+        body.expectedAbsent = true;
+      }
+      return call(
+        '/api/pipelines/messages/set',
+        messagesWrittenParser,
+        messagesErrorParser,
+        'PUT',
+        body,
+      );
+    },
+
+    deleteMessageSet(request) {
+      const body: MessagesSetDeleteRequest = {
+        root: request.root,
+        name: request.name,
+        expectedSha256: request.expectedSha256,
+      };
+      if (request.directory !== undefined) {
+        body.directory = request.directory;
+      }
+      return call(
+        '/api/pipelines/messages/set',
+        messagesWrittenParser,
+        messagesErrorParser,
+        'DELETE',
+        body,
+      );
+    },
+
     listWorkcopies() {
       return call('/api/workcopies', workcopyListParser, workcopyErrorParser);
     },
@@ -1001,6 +1134,16 @@ const sourceFilesParser = sourceFilesSchema as unknown as Parser<SourceFiles>;
 const sourceFilesErrorParser =
   sourceFilesErrorSchema as unknown as Parser<SourceFilesError>;
 
+// The message set answers likewise, from schema/messages.schema.json (#28): a
+// list's hash, a message's and a header's encodings and an error's reason
+// and hash are optional.
+const messagesListParser =
+  messagesListSchema as unknown as Parser<MessagesList>;
+const messagesSetParser = messagesSetSchema as unknown as Parser<MessagesSet>;
+const messagesWrittenParser: Parser<MessagesWritten> = messagesWrittenSchema;
+const messagesErrorParser =
+  messagesErrorSchema as unknown as Parser<MessagesError>;
+
 // The working-copy answers likewise, from schema/workcopy.schema.json: a
 // location's directory, a review's revision, a file's texts and an error's
 // details are optional.
@@ -1074,14 +1217,16 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 
 /**
  * What a request body is: a RootRequest, a CreatePipelineRequest, a
- * connection create, update or delete, a source file write, or an import
- * request (#96).
+ * connection create, update or delete, a source file write, a message set
+ * save or delete (#28), or an import request (#96).
  */
 type RequestBody =
   | { path: string }
   | CreatePipelineRequest
   | SavePipelineRequest
   | SourceWriteRequest
+  | MessagesSetWriteRequest
+  | MessagesSetDeleteRequest
   | WorkcopyRevisionRequest
   | WorkcopySnapshotRequest
   | GeneratedResolveRequest

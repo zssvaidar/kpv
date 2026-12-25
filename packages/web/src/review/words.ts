@@ -59,7 +59,8 @@ export const reviewErrorWords: Record<WorkcopyErrorKind, string> = {
     'What is staged, or a directory on the way, changed since this review was drawn, so nothing was written. The review is drawn again.',
   unreadable: sourceRefusalWords.unreadable,
   generated: sourceRefusalWords.generated,
-  reserved: 'pipeline.yaml is the pipeline itself and is never deleted.',
+  reserved:
+    'pipeline.yaml is the pipeline itself and kpv-messages.json holds its saved message sets, so neither is deleted.',
   notRegularFile: sourceRefusalWords.notRegularFile,
   tooLarge: sourceRefusalWords.tooLarge,
   notText: sourceRefusalWords.notText,
