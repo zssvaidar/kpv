@@ -26,6 +26,9 @@ Areas
   record and its rules, the credential store, the reference check
 - `agent/internal/sample/CLAUDE.md` - live-message sampling (#26): the
   agent-side franz-go sampler, its bounds, message fidelity and failure kinds
+- `agent/internal/probe/CLAUDE.md` - the containerized connection check
+  (#25, #45): the probe image, the outcome table, what may leave the
+  container and what the agent reaches from the host
 - `agent/internal/replay/CLAUDE.md` - the local replay engine (#29): messages
   run through built-in steps on this machine, with no broker contact
 - `agent/internal/conflicts/CLAUDE.md` - graph/source conflict detection
