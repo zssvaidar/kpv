@@ -1131,18 +1131,18 @@
       },
       {
         "name": "busy",
-        "why": "a deploy is already running for this pipeline; the running one is unaffected",
+        "why": "a deploy, stop or recreate is already running for this pipeline; the running one is unaffected",
         "body": {
           "error": "busy",
-          "message": "a deploy is already running for this pipeline"
+          "message": "a deploy, stop or recreate is already running for this pipeline"
         }
       },
       {
         "name": "io",
-        "why": "a guard refusal before the deploy could run",
+        "why": "a guard refusal before the operation could run",
         "body": {
           "error": "io",
-          "message": "the pipeline could not be deployed"
+          "message": "this could not be done for the pipeline"
         }
       }
     ],
@@ -1185,7 +1185,7 @@
         "why": "an error carries no path and no underlying text",
         "body": {
           "error": "io",
-          "message": "the pipeline could not be deployed",
+          "message": "this could not be done for the pipeline",
           "path": "/home/user/code/orders/generated"
         }
       }
@@ -2553,7 +2553,7 @@
         "why": "sentences is present exactly when error is prerequisites",
         "body": {
           "error": "io",
-          "message": "the pipeline could not be deployed",
+          "message": "this could not be done for the pipeline",
           "sentences": ["Docker is not installed."]
         }
       },
@@ -2562,7 +2562,7 @@
         "why": "reason is present exactly when error is rootUnavailable; busy carries neither reason nor sentences",
         "body": {
           "error": "busy",
-          "message": "a deploy is already running for this pipeline",
+          "message": "a deploy, stop or recreate is already running for this pipeline",
           "reason": "io"
         }
       }
