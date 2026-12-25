@@ -29,10 +29,7 @@ const (
 
 type replayFixtureFile struct {
 	DivergenceKinds struct {
-		All                 []string `json:"all"`
-		UnreachableInSlice1 []struct {
-			Kind string `json:"kind"`
-		} `json:"unreachableInSlice1"`
+		All []string `json:"all"`
 	} `json:"divergenceKinds"`
 	Stages struct {
 		Valid             []directoryFixtureCase `json:"valid"`
@@ -157,12 +154,6 @@ func TestReplayDivergenceKindsAreExhaustive(t *testing.T) {
 	slices.Sort(emitted)
 	if !slices.Equal(emitted, want) {
 		t.Fatalf("replay.DivergenceKinds() %v differs from fixtures %v", emitted, want)
-	}
-
-	if len(fixtures.DivergenceKinds.UnreachableInSlice1) != 1 ||
-		fixtures.DivergenceKinds.UnreachableInSlice1[0].Kind != "customCodeExecution" {
-		t.Fatalf("the slice 1 unreachable kinds are %+v, want customCodeExecution alone",
-			fixtures.DivergenceKinds.UnreachableInSlice1)
 	}
 }
 

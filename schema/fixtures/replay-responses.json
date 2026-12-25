@@ -6,13 +6,8 @@
       "customCodeNotRun",
       "deadLetterSuppressed",
       "destinationSuppressed",
-      "timestamps"
-    ],
-    "unreachableInSlice1": [
-      {
-        "kind": "customCodeExecution",
-        "why": "it is present only when a custom-code step ran, and slice 1 wires no executor, so no custom code runs; the code keeps the branch for slice 2"
-      }
+      "timestamps",
+      "recordMetadataMissing"
     ]
   },
   "stages": {
@@ -153,6 +148,71 @@
           "stepType": "transform",
           "status": "notRun",
           "notRunReason": "deadline"
+        }
+      },
+      {
+        "name": "a custom-code step that ran",
+        "why": "ok carries the input and the output the custom code returned, and no errorKind or notRunReason",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "ok",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "output": { "format": "json", "json": { "id": 7, "region": "eu" } }
+        }
+      },
+      {
+        "name": "custom code that raised",
+        "why": "error with errorKind raised, the input present and no output",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "error",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "errorKind": "raised"
+        }
+      },
+      {
+        "name": "custom code that returned something that is not a message",
+        "why": "error with errorKind invalidResult, the input present and no output",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "error",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "errorKind": "invalidResult"
+        }
+      },
+      {
+        "name": "a custom-code file that did not load",
+        "why": "error with errorKind customCodeMissing, the input present and no output; the deployed runtime stops at startup instead",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "error",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "errorKind": "customCodeMissing"
+        }
+      },
+      {
+        "name": "a custom-code file without its entrypoint function",
+        "why": "error with errorKind entrypointMissing, the input present and no output; the deployed runtime stops at startup instead",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "error",
+          "input": { "format": "json", "json": { "id": 7 } },
+          "errorKind": "entrypointMissing"
+        }
+      },
+      {
+        "name": "a custom-code step whose interpreter is missing",
+        "why": "notRun with notRunReason toolchainMissing and no errorKind",
+        "body": {
+          "stepId": "enrich",
+          "stepType": "customCode",
+          "status": "notRun",
+          "notRunReason": "toolchainMissing"
         }
       }
     ],

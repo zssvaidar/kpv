@@ -38,13 +38,17 @@ export const errorKindWords: Record<ReplayStageFailure, string> = {
     'The message is not valid for the declared source format; no step could run',
   raised: 'Custom code raised an error',
   invalidResult: 'Custom code returned something that is not a message',
+  customCodeMissing:
+    'The custom code file is missing or did not load on this machine',
+  entrypointMissing:
+    'The custom code file has no function with the entrypoint name',
 };
 
 /** Why a stage was not run, when its status is notRun. */
 export const notRunReasonWords: Record<ReplayNotRunReason, string> = {
   upstreamError: 'Not run: an earlier stage failed',
   upstreamTimeout: 'Not run: an earlier stage timed out',
-  customCodeNotRun: 'Not run: custom code is not executed in a local replay',
+  customCodeNotRun: 'Not run: Go custom code is not executed in a local replay',
   toolchainMissing:
     'Not run: the interpreter this custom code needs is not installed',
   deadline: 'Not run: the replay deadline expired before this stage',
@@ -83,6 +87,7 @@ export const divergenceKindWords: Record<ReplayDivergenceKind, string> = {
   deadLetterSuppressed: 'Dead-letter suppressed',
   destinationSuppressed: 'Destination suppressed',
   timestamps: 'Timestamps',
+  recordMetadataMissing: 'Message metadata missing',
 };
 
 /** A title for each kind of request a replay can be refused with. */
