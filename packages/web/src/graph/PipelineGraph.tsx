@@ -20,6 +20,10 @@
 // one editor redraws only the nodes showing that file. The editor hangs
 // below the card, outside the fixed node box the layout and the drop slots
 // use, and nothing in it reaches the graph: no key, wheel or drag.
+//
+// Every node also shows the pipeline's runtime status badge (#35) when the
+// shell hands one in. It reaches the nodes through a context, as the code
+// does, so a status change redraws the nodes without laying them out again.
 
 import '@xyflow/react/dist/style.css';
 import './graph.css';
@@ -37,6 +41,7 @@ import {
   Position,
   ReactFlow,
 } from '@xyflow/react';
+import type { ReactNode } from 'react';
 import {
   createContext,
   useCallback,
@@ -79,12 +84,16 @@ export interface CodeSources extends CodeActions {
 
 const CodeContext = createContext<CodeSources | null>(null);
 
+/** The runtime status badge every node shows, if there is one (#35). */
+const StatusContext = createContext<ReactNode>(null);
+
 const noSubscription = () => () => undefined;
 
 /** A custom-code block's node, showing its own path's buffer. */
 function CustomCodeBlock(props: { step: CustomCodeStep }) {
   const { step } = props;
   const sources = useContext(CodeContext);
+  const status = useContext(StatusContext);
   const source = stepSource(step) ?? { kind: 'none' as const };
   const path = source.kind === 'file' ? source.path : null;
   const buffer = useSyncExternalStore(
@@ -99,9 +108,9 @@ function CustomCodeBlock(props: { step: CustomCodeStep }) {
     sources?.offline ?? null,
   );
   return sources === null ? (
-    <BlockNodeView block={step} code={view} />
+    <BlockNodeView block={step} code={view} status={status} />
   ) : (
-    <BlockNodeView block={step} code={view} actions={sources} />
+    <BlockNodeView block={step} code={view} actions={sources} status={status} />
   );
 }
 
@@ -112,6 +121,7 @@ function CustomCodeBlock(props: { step: CustomCodeStep }) {
  */
 function GraphBlockNode(props: NodeProps<BlockNode>) {
   const { data } = props;
+  const status = useContext(StatusContext);
   return (
     <>
       {data.role === 'source' ? null : (
@@ -127,7 +137,7 @@ function GraphBlockNode(props: NodeProps<BlockNode>) {
       {data.block.type === 'customCode' ? (
         <CustomCodeBlock step={data.block} />
       ) : (
-        <BlockNodeView block={data.block} />
+        <BlockNodeView block={data.block} status={status} />
       )}
       {data.role === 'destination' ? null : (
         <Handle
@@ -225,8 +235,18 @@ export function PipelineGraph(props: {
   onEdit: (result: EditResult) => void;
   /** The custom-code nodes' files, for a pipeline opened from disk. */
   code?: CodeSources;
+  /** The runtime status badge every node shows (#35). Without it there is
+   * no badge slot. It never reaches the nodes' layout. */
+  status?: ReactNode;
 }) {
-  const { pipeline, selected, onSelect, onEdit, code = null } = props;
+  const {
+    pipeline,
+    selected,
+    onSelect,
+    onEdit,
+    code = null,
+    status = null,
+  } = props;
   const layout = useMemo(() => layoutPipeline(pipeline), [pipeline]);
   // The step being dragged and its x right now. `cancelled` holds it back
   // after escape until the pointer is let go, so the rest of that drag
@@ -310,22 +330,28 @@ export function PipelineGraph(props: {
   );
   return (
     <CodeContext.Provider value={code}>
-      <div className="pipeline-graph" data-pipeline={pipeline.id} ref={canvas}>
-        <ReactFlow<BlockNode>
-          nodes={nodes}
-          edges={layout.edges}
-          nodeTypes={nodeTypes}
-          onNodesChange={onNodesChange}
-          onNodeDragStart={onNodeDragStart}
-          onNodeDragStop={onNodeDragStop}
-          fitView
-          minZoom={minZoom}
-          {...editProps}
+      <StatusContext.Provider value={status}>
+        <div
+          className="pipeline-graph"
+          data-pipeline={pipeline.id}
+          ref={canvas}
         >
-          <Background />
-          <Controls showInteractive={false} />
-        </ReactFlow>
-      </div>
+          <ReactFlow<BlockNode>
+            nodes={nodes}
+            edges={layout.edges}
+            nodeTypes={nodeTypes}
+            onNodesChange={onNodesChange}
+            onNodeDragStart={onNodeDragStart}
+            onNodeDragStop={onNodeDragStop}
+            fitView
+            minZoom={minZoom}
+            {...editProps}
+          >
+            <Background />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+      </StatusContext.Provider>
     </CodeContext.Provider>
   );
 }
