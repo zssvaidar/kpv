@@ -1190,14 +1190,14 @@ func TestReplayRejectionMatrix(t *testing.T) {
 	}
 }
 
-// deadlineRecorder records the write deadlines a handler sets on its
+// replayDeadlineRecorder records the write deadlines a handler sets on its
 // connection.
-type deadlineRecorder struct {
+type replayDeadlineRecorder struct {
 	*httptest.ResponseRecorder
 	deadlines []time.Time
 }
 
-func (r *deadlineRecorder) SetWriteDeadline(deadline time.Time) error {
+func (r *replayDeadlineRecorder) SetWriteDeadline(deadline time.Time) error {
 	r.deadlines = append(r.deadlines, deadline)
 	return nil
 }
@@ -1209,7 +1209,7 @@ func TestReplayMayAnswerUpToItsOwnDeadline(t *testing.T) {
 	t.Parallel()
 	tree := newReplayTree(t, replay.Options{})
 	tree.writePipeline(t, "orders", replayChainYAML)
-	serve := func(body map[string]any) *deadlineRecorder {
+	serve := func(body map[string]any) *replayDeadlineRecorder {
 		encoded, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
@@ -1218,7 +1218,7 @@ func TestReplayMayAnswerUpToItsOwnDeadline(t *testing.T) {
 		request.Header.Set("Authorization", "Bearer "+tree.server.Token().Secret())
 		request.Header.Set("Origin", tree.server.URL())
 		request.Header.Set("Content-Type", "application/json")
-		recorded := &deadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+		recorded := &replayDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
 		tree.server.http.Handler.ServeHTTP(recorded, request)
 		return recorded
 	}
