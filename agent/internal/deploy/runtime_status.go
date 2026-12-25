@@ -65,9 +65,8 @@ type RuntimeStatus struct {
 	DerivedAt time.Time
 }
 
-// Operation names a deploy operation whose outcome the service records
-// per location (#33's Down and Recreate call RecordOperation when they
-// land).
+// Operation names an operation of the service. Its outcome is recorded
+// per location.
 type Operation string
 
 // The operations whose outcomes are recorded.
@@ -95,9 +94,10 @@ type locationRecord struct {
 	succeeded    bool
 }
 
-// RecordOperation records the outcome of a deploy operation at location:
-// Deploy calls it for its up and cleanup down outcomes, and #33's Down
-// and Recreate call it when they land. A failed recreate is still a
+// RecordOperation records the outcome of an operation at location: Deploy
+// and Recreate call it for their up and cleanup down outcomes, and Down
+// and Recreate for their down. A recreate's good down is recorded as a
+// down until its up follows. A failed recreate is still a
 // record, so a project with no container after one derives stopped, not
 // neverDeployed. The record is kept for the store's lifetime; the tick
 // derives its location only while its pipeline has a subscriber.

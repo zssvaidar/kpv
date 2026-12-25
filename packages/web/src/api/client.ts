@@ -40,6 +40,7 @@ import type {
   ConnectionsError,
   CreatePipelineRequest,
   DeployError,
+  DeployLogs,
   DeployReport,
   DeployRequest,
   DeployStatus,
@@ -94,6 +95,7 @@ import {
   connectionSummarySchema,
   connectionsErrorSchema,
   deployErrorSchema,
+  deployLogsSchema,
   deployReportSchema,
   deployStatusSchema,
   directoryErrorSchema,
@@ -533,6 +535,17 @@ export interface AgentClient {
   deployStatus(
     location: PipelineLocation,
   ): Promise<AgentResult<DeployStatus, DeployError>>;
+  /**
+   * The container log of one listed pipeline: `GET /api/pipelines/logs`
+   * (#34, slice 2). The current or last follower generation's retained
+   * lines, already redacted by the agent; live lines arrive on the
+   * channel's log messages, and this snapshot is how the viewer fills
+   * what the channel cannot replay. Location failures are the status
+   * query's `DeployError` kinds.
+   */
+  deployLogs(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployLogs, DeployError>>;
   /**
    * Cancels the deploy running for one listed pipeline: `POST
    * /api/pipelines/deploy/cancel` (#32, slice 2). Answered with the
@@ -1056,6 +1069,18 @@ export function createAgentClient(
       );
     },
 
+    deployLogs(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/pipelines/logs?${params.toString()}`,
+        deployLogsParser,
+        deployErrorParser,
+      );
+    },
+
     cancelDeploy(location) {
       return call(
         '/api/pipelines/deploy/cancel',
@@ -1177,6 +1202,8 @@ const deployReportParser =
   deployReportSchema as unknown as Parser<DeployReport>;
 const deployStatusParser =
   deployStatusSchema as unknown as Parser<DeployStatus>;
+// A log snapshot's generation, firstSeq and ended are optional (#34).
+const deployLogsParser = deployLogsSchema as unknown as Parser<DeployLogs>;
 const deployErrorParser = deployErrorSchema as unknown as Parser<DeployError>;
 
 // The import answers likewise, from schema/import.schema.json (#96): a

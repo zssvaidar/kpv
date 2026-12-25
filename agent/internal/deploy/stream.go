@@ -13,10 +13,10 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/process"
 )
 
-// Streaming (#32, slice 2): a deploy publishes its progress as deploy
-// events while it runs, and keeps enough state for the status query a
-// late subscriber reconciles from (the channel has no replay). The
-// builder-pinned bounds, held by the burst and tail tests:
+// Streaming (#32, slice 2): a deploy, a stop or a recreate publishes its
+// progress as deploy events while it runs, and keeps enough state for the
+// status query a late subscriber reconciles from (the channel has no
+// replay). The builder-pinned bounds, held by the burst and tail tests:
 //
 //   - coalesceInterval (100ms) and coalesceLineCap (20 lines): output is
 //     buffered and flushed as one output event per interval or cap, so a
@@ -52,10 +52,10 @@ const (
 	statusRunning = "running"
 )
 
-// Event is one deploy progress event, handed to the Publisher. httpapi
+// Event is one operation's progress event, handed to the Publisher. httpapi
 // backs the Publisher with the channel hub and turns Report into the
 // wire shape (deployReportOf), so this package never spells the channel
-// envelope. Seq is assigned by the session, monotonic per deploy from 1.
+// envelope. Seq is assigned by the session, monotonic per run from 1.
 type Event struct {
 	Event    string
 	DeployID string
@@ -80,8 +80,9 @@ type Publisher interface {
 }
 
 // Status is a pipeline's deploy state for the status query: the running
-// deploy's id, step and redacted tail, or the last finished report with
-// its tail, or neither before any deploy.
+// operation's id, step and redacted tail, or the last finished report
+// with its tail, or neither before any. It does not say which operation
+// is running.
 type Status struct {
 	Running  bool
 	DeployID string
@@ -92,7 +93,7 @@ type Status struct {
 }
 
 // runState is one location's deploy state for the status query and the
-// cancel route: the running deploy's cancel func while it runs, then its
+// cancel route: the running operation's cancel func while it runs, then its
 // finished report and tail. Guarded by Store.mu.
 type runState struct {
 	deployID   string
@@ -116,23 +117,25 @@ func mintDeployID() string {
 	return "deploy-" + hex.EncodeToString(b[:])
 }
 
-// acquire claims location's single flight (#32, slice 2) and derives the
-// run's context from the caller's: cancelling the request cancels the
-// run, and the cancel route cancels it through the stored func. A second
-// claim while one runs is KindBusy before anything is looked at.
-func (s *Store) acquire(ctx context.Context, location catalog.Location) (context.Context, *runState, error) {
+// acquire claims location's single flight (#32, slice 2), the one claim a
+// deploy, a stop and a recreate share, and derives the run's context from
+// the caller's: cancelling the request cancels the run, and the cancel
+// route cancels it through the stored func. A second claim while one
+// runs is KindBusy before anything is looked at. first is the
+// operation's first step.
+func (s *Store) acquire(ctx context.Context, location catalog.Location, first StepName) (context.Context, *runState, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if current, ok := s.states[location]; ok && current.running {
 		return nil, nil, &Error{Kind: KindBusy}
 	}
 	runCtx, cancel := context.WithCancel(ctx)
-	// The step starts at prerequisites, the first thing the run does
-	// after claiming the flight: between the claim and the first
+	// The step starts at the operation's first, prerequisites or a
+	// stop's down: between the claim and the first
 	// step event the status query already answers running, and a
 	// running status carries its step exactly while running (the
 	// schema's pairing), never a running status with no step.
-	state := &runState{deployID: mintDeployID(), cancel: cancel, running: true, step: StepPrerequisites, tail: []string{}}
+	state := &runState{deployID: mintDeployID(), cancel: cancel, running: true, step: first, tail: []string{}}
 	s.states[location] = state
 	return runCtx, state, nil
 }
@@ -190,10 +193,11 @@ func (s *Store) Status(ctx context.Context, location catalog.Location) (*Status,
 	return status, nil
 }
 
-// Cancel cancels the deploy running at location, if any, and answers its
-// status as it stood: the running deploy's context is cancelled first,
-// whatever ctx says, its cleanup down then runs fresh (slice 1's path) and
-// its finished event and report carry the outcome — cancel itself claims
+// Cancel cancels the operation running at location, if any — a deploy, a
+// stop or a recreate — and answers its status as it stood: the running
+// operation's context is cancelled first, whatever ctx says, the cleanup
+// down after a cancelled up then runs fresh (slice 1's path) and the
+// finished event and report carry the outcome — cancel itself claims
 // nothing. ctx only bounds the runtime derivation that follows, whose
 // answer is not noted or published. With nothing running it is
 // KindNotFound (after the location is settled, so a wrong root still
@@ -215,7 +219,7 @@ func (s *Store) Cancel(ctx context.Context, location catalog.Location) (*Status,
 	if running {
 		cancel()
 		snapshot.Runtime = s.deriveForLocation(ctx, location)
-		s.logger.Debug("a running deploy was cancelled", "step", string(snapshot.Step))
+		s.logger.Debug("a running deploy, stop or recreate was cancelled", "step", string(snapshot.Step))
 		return snapshot, nil
 	}
 	if _, err := s.catalog.Open(location); err != nil {
@@ -232,8 +236,8 @@ type pendingLine struct {
 	line   string
 }
 
-// session is one deploy run's publishing state: the sequence, the
-// coalescing buffer and the per-step tails. Its mutex serializes the
+// session is one run's publishing state: the sequence, the coalescing
+// buffer and one output tail for each step that ran compose. Its mutex serializes the
 // sink (called from process's two copying goroutines), the flush timer
 // and the step events, which is what makes seq order the arrival order.
 type session struct {
@@ -242,18 +246,17 @@ type session struct {
 	pipelineID string
 	deployID   string
 
-	mu          sync.Mutex
-	seq         int64
-	pending     []pendingLine
-	upTail      []string
-	cleanupTail []string
-	done        chan struct{}
+	mu      sync.Mutex
+	seq     int64
+	pending []pendingLine
+	tails   map[StepName][]string
+	done    chan struct{}
 }
 
 func newSession(store *Store, location catalog.Location, state *runState) *session {
 	sess := &session{
 		store: store, location: location, pipelineID: state.pipelineID,
-		deployID: state.deployID, done: make(chan struct{}),
+		deployID: state.deployID, tails: map[StepName][]string{}, done: make(chan struct{}),
 	}
 	go sess.flushLoop()
 	return sess
@@ -310,9 +313,10 @@ func (sess *session) emitStep(step StepName, status string) {
 }
 
 // finish flushes and publishes the finished event carrying the final
-// report, then stores that report as the location's last: the status
-// query answers it from then on.
-func (sess *session) finish(report *Report) {
+// report, then stores that report as the location's last — the status
+// query answers it from then on — and answers it, exactly as the POST
+// will.
+func (sess *session) finish(report *Report) *Report {
 	sess.mu.Lock()
 	sess.flushLocked()
 	sess.publishLocked(Event{Event: eventFinished, Report: report})
@@ -323,6 +327,7 @@ func (sess *session) finish(report *Report) {
 		state.running = false
 	}
 	sess.store.mu.Unlock()
+	return report
 }
 
 // sinkFor is the line sink for one step's compose runs: redact first
@@ -331,7 +336,7 @@ func (sess *session) finish(report *Report) {
 // line-aware for the multi-line PEM texts behind the base64, each of
 // whose lines is a redactable value, so a PEM echoed line by line is
 // replaced line by line), then truncate, then retain in the step's
-// tail and the deploy's tail, then buffer for coalesced publishing.
+// tail and the run's tail, then buffer for coalesced publishing.
 // Nothing unredacted is published, retained or logged: redaction
 // precedes coalescing, both tails and the report built from them.
 func (sess *session) sinkFor(step StepName, plan connectionenv.Plan) process.LineSink {
@@ -340,12 +345,7 @@ func (sess *session) sinkFor(step StepName, plan connectionenv.Plan) process.Lin
 		sess.mu.Lock()
 		defer sess.mu.Unlock()
 		sess.pending = append(sess.pending, pendingLine{step: step, stream: string(stream), line: redacted})
-		switch step {
-		case StepUp:
-			sess.upTail = appendBounded(sess.upTail, redacted)
-		case StepCleanup:
-			sess.cleanupTail = appendBounded(sess.cleanupTail, redacted)
-		}
+		sess.tails[step] = appendBounded(sess.tails[step], redacted)
 		sess.store.mu.Lock()
 		if state, ok := sess.store.states[sess.location]; ok {
 			state.tail = appendBounded(state.tail, redacted)
@@ -387,13 +387,7 @@ func (sess *session) flushLocked() {
 func (sess *session) stepOutput(step StepName) string {
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	var tail []string
-	switch step {
-	case StepUp:
-		tail = sess.upTail
-	case StepCleanup:
-		tail = sess.cleanupTail
-	}
+	tail := sess.tails[step]
 	if len(tail) == 0 {
 		return ""
 	}

@@ -239,7 +239,8 @@ Rules a change can break
 - the deploy view (`src/deploy/`, #32, slice 2): an opened pipeline
   shows a `deploy-summary` beside the staged and generated summaries —
   the Deploy button, or while running the step name with "… running" and
-  a Show deploy button — and a `DeployPanel` above the graph in both
+  a Show deploy button, and while the panel is closed a Logs button that
+  opens it — and a `DeployPanel` above the graph in both
   shell branches, like `reviewPanel`/`generatedPanel`. A fixture
   pipeline has no deploy entry. `deploy/controller.ts` mirrors the
   generated controller (per opened entry, `setOnline`, a
@@ -250,7 +251,14 @@ Rules a change can break
   replay, starts deploys only when online and idle, and applies `deploy`
   events (`deploy/channel.ts` narrows the open payload and refuses
   malformed ones whole) dropping `seq` at or below the last applied for
-  its deploy, gaps tolerated. Cancel is visible only while running,
+  its deploy, gaps tolerated. The step rows follow the operation (#33):
+  a report's rows are its own steps in their order, and since no event or
+  status names the operation, a live run is told apart by its down step —
+  a down before any other step is a stop's one row, a down after others
+  goes before up as a recreate's, and a plain deploy never shows one. A
+  running status at down is shown as a stop until another step's event
+  shows that it was a recreate. The page cannot start a stop or a
+  recreate yet. Cancel is visible only while running,
   disables once sent, and claims nothing until the `finished` event
   arrives; neither Deploy nor Cancel asks a confirm question. Words are
   exhaustive records over the deploy enums (`words.ts`). The monitor
@@ -258,6 +266,31 @@ Rules a change can break
   (a malformed frame or a throwing handler reaches nobody else), and the
   controller unregisters and releases its hold on dispose, which the
   shell calls when the controller is replaced.
+- the log viewer (`src/deploy/`, #34, slice 2) is the "Container log"
+  section inside the deploy panel. `logs.ts` is the pure model (merge by
+  `seq`, generations, gaps, severity, filter), `logs-controller.ts` decides
+  when to read, `LogSection.tsx` draws, `log-words.ts` holds the words. It is
+  active only while the panel is open and the agent is there. The channel has
+  no replay, so becoming active it subscribes first (a hold on the monitor's
+  `watch`) and then reads the snapshot (`client.ts`'s `deployLogs`). At most
+  one read is in flight and at most one is started per second; a failed read
+  stops automatic reads until a new log event, becoming active again or Read
+  again. The agent publishes at most 200 lines per 100 ms and keeps the rest
+  only in its ring, so lines cut at the end of a burst are followed by no
+  event that would show the gap: the quiet check reads once after 200 or more
+  live lines and then a second of silence, and once after becoming active.
+  The markers: "not received yet" is a gap a read can still fill, "no longer
+  available" one it cannot (dropped from the agent's ring, or cut by the
+  view's own 1000 lines), "A new run started" that a newer generation
+  replaced the lines on screen, and the ended marker why the run's log ended.
+  The filter hides lines, never markers. Severity comes only from a line that
+  is a whole JSON object with a `level` of exactly debug, info, warn or
+  error, never from words in the text; a line with no known level stays under
+  a level filter until the person hides those. The section says only what is
+  known: an unread log is neither empty nor missing. The controller is kept
+  per location and pipeline id (`logsKey` in `shell/App.tsx`), not per opened
+  entry, so a Save of the pipeline keeps the log. Lines are held in memory
+  only
 - the runtime status (`src/status/`, #35, slice 2): one controller per
   session (`status/controller.ts`, created in `shell/App.tsx` over the
   client and the monitor) owns the status of every pipeline the page
@@ -401,6 +434,11 @@ Development (`pnpm dev`, `dev/`)
   pipeline through the client and drives the messages controller against it:
   what `kpv-messages.json` holds after a save, the same draft opened again,
   two editors of one file, and `pipeline.yaml` keeping its bytes throughout
+- `dev/logs.test.ts` (#34) starts the agent the same way, with a stand-in
+  `docker` command first on its `PATH` whose `compose logs` tails a file, and
+  drives the monitor and the log controller against it: a dropped socket,
+  bursts of 600 and 3000 lines, a second deploy and a stop. It does not test
+  Compose itself
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out

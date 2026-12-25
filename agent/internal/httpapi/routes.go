@@ -80,11 +80,13 @@ func newHandler(g *guard, routes []route) http.Handler {
 	// generatedPreviewPattern in generated.go.
 	mux.Handle(generatedPreviewPattern, g.generatedPreviewRoute())
 	mux.Handle(generatedResolvePattern, g.generatedResolveRoute())
-	// The deploy endpoint (#32), for the same reason again; see
-	// deployPattern in deploy.go.
+	// The deploy endpoints (#32) and the stop and recreate (#33), for the
+	// same reason again; see deployPattern in deploy.go.
 	mux.Handle(deployPattern, g.deployRoute())
 	mux.Handle(deployStatusPattern, g.deployStatusRoute())
 	mux.Handle(deployCancelPattern, g.deployCancelRoute())
+	mux.Handle(deployDownPattern, g.deployDownRoute())
+	mux.Handle(deployRecreatePattern, g.deployRecreateRoute())
 	// The container log snapshot (#34, slice 1), beside them; see logsPattern
 	// in logs.go.
 	mux.Handle(logsPattern, g.deployLogsRoute())

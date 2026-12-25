@@ -197,7 +197,8 @@ func (tree *deployTree) project() string {
 // $HOME/docker-calls, answers the prereq probes, and behaves by the mode
 // in $HOME/fake-mode: ok (default), fail, echoenv (cat the .env it runs
 // beside), echopem (cat $HOME/pem-canary), sleep (30s), faildown (down fails), faildownup (up and down
-// both fail), straddle (up writes MaxStderr-10 padding bytes and then
+// both fail), sleepdown (down sleeps 30s), echoenvdown (down cats the
+// .env it runs beside, then succeeds), straddle (up writes MaxStderr-10 padding bytes and then
 // $HOME/straddle-canary to stderr, then fails), straddledown (up fails
 // plainly and down does the straddle), and for #35's compose ps:
 // psdaemon/pspermission/psfail (ps fails with a recognized daemon,
@@ -257,6 +258,8 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"fi\n" +
 		"if [ \"$mode\" = faildown ] || [ \"$mode\" = faildownup ]; then echo 'down failed: planted-down-boom' >&2; exit 1; fi\n" +
 		"if [ \"$mode\" = straddledown ]; then head -c 65526 /dev/zero | tr '\\0' 'x' >&2; cat \"$HOME/straddle-canary\" >&2; exit 1; fi\n" +
+		"if [ \"$mode\" = sleepdown ]; then sleep 30; fi\n" +
+		"if [ \"$mode\" = echoenvdown ]; then cat .env; fi\n" +
 		"echo fake-down-ok; exit 0\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)

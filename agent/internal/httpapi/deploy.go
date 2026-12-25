@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -32,23 +33,31 @@ const deployPattern = "POST /api/pipelines/deploy"
 const deployStatusPattern = "GET /api/pipelines/deploy"
 const deployCancelPattern = "POST /api/pipelines/deploy/cancel"
 
+// The stop and the recreate (#33): each takes the deploy POST's body,
+// runs one operation of the same service under the same one-at-a-time
+// claim, and answers the same report. The status query above and the
+// cancel route serve them as they serve a deploy. They change state, so
+// #58's relaxation does not reach them either.
+const deployDownPattern = "POST /api/pipelines/down"
+const deployRecreatePattern = "POST /api/pipelines/recreate"
+
 // maxDeployRequestBytes caps a deploy body: a root path and a directory
 // name, nothing else. 8192 bytes is the workcopy bodies' cap
 // (workcopyCap's precedent in the security suite).
 const maxDeployRequestBytes = 8192
 
-// deployWriteTimeout extends the connection's write deadline for this
-// one route: a deploy builds and starts, which legitimately takes
-// minutes (the compose up entry in internal/process is bounded at
-// 10 minutes, its cleanup down at 2), and the server's 30-second write
-// timeout would otherwise expire under a healthy build and drop the
-// report. 15 minutes covers the up bound, the cleanup bound and the
-// mapping and generation before them, with margin. Setting it fails
-// quietly where the writer cannot (a test recorder), which changes
-// nothing there.
-const deployWriteTimeout = 15 * time.Minute
+// deployWriteTimeout extends the connection's write deadline for the
+// deploy, down and recreate routes: each runs compose, which legitimately
+// takes minutes, and the server's 30-second write timeout would otherwise
+// expire under a healthy run and drop the report. 20 minutes covers the
+// longest of them, a recreate: 2 minutes for its down and 10 for its up
+// (the bounds in internal/process), 3 for the cleanup (the service's own
+// bound), and the prerequisites, mapping and generation before them, with
+// margin. Setting it fails quietly where the writer cannot (a test
+// recorder), which changes nothing there.
+const deployWriteTimeout = 20 * time.Minute
 
-// deployFailure is the whole of a failed deploy request's answer: a
+// deployFailure is the whole of a failed request's answer: a
 // status, a kind and a fixed sentence.
 type deployFailure struct {
 	status  int
@@ -57,8 +66,8 @@ type deployFailure struct {
 
 // deployFailures is what each kind answers. Nothing from an underlying
 // error is passed on, and no path but the root and directory the request
-// named. A deploy that ran — an environment refusal, a conflict, a
-// failed build included — is never answered from this table: its report
+// named. An operation that ran — an environment refusal, a conflict, a
+// failed down or a failed build included — is never answered from this table: its report
 // is the answer, at 200.
 var deployFailures = map[DeployErrorKind]deployFailure{
 	DeployErrorKindInvalid: {http.StatusBadRequest,
@@ -76,13 +85,31 @@ var deployFailures = map[DeployErrorKind]deployFailure{
 	DeployErrorKindPrerequisites: {http.StatusServiceUnavailable,
 		"Docker and Compose v2 are needed to deploy, and they are not both available"},
 	DeployErrorKindBusy: {http.StatusConflict,
-		"a deploy is already running for this pipeline"},
+		"a deploy, stop or recreate is already running for this pipeline"},
 	DeployErrorKindIo: {http.StatusInternalServerError,
-		"the pipeline could not be deployed"},
+		"this could not be done for the pipeline"},
 }
 
 // deployRoute answers POST /api/pipelines/deploy.
 func (g *guard) deployRoute() http.HandlerFunc {
+	return g.deployOperation("deploy", (*deploy.Store).Deploy)
+}
+
+// deployDownRoute answers POST /api/pipelines/down (#33).
+func (g *guard) deployDownRoute() http.HandlerFunc {
+	return g.deployOperation("down", (*deploy.Store).Down)
+}
+
+// deployRecreateRoute answers POST /api/pipelines/recreate (#33).
+func (g *guard) deployRecreateRoute() http.HandlerFunc {
+	return g.deployOperation("recreate", (*deploy.Store).Recreate)
+}
+
+// deployOperation is the one body of those three handlers: the request's
+// location, the write deadline, then the service's operation under the
+// request's context, answered as its report or its error. name is the
+// operation's word in the log line.
+func (g *guard) deployOperation(name string, run func(*deploy.Store, context.Context, catalog.Location) (*deploy.Report, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if g.deploy == nil {
 			reject(w)
@@ -94,9 +121,9 @@ func (g *guard) deployRoute() http.HandlerFunc {
 			return
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(deployWriteTimeout))
-		report, err := g.deploy.Deploy(r.Context(), location)
+		report, err := run(g.deploy, r.Context(), location)
 		if err != nil {
-			g.logger.Debug("a deploy did not run", "kind", string(deploy.KindOf(err)))
+			g.logger.Debug("a "+name+" did not run", "kind", string(deploy.KindOf(err)))
 			writeDeployError(w, err)
 			return
 		}
@@ -105,7 +132,7 @@ func (g *guard) deployRoute() http.HandlerFunc {
 }
 
 // deployStatusRoute answers GET /api/pipelines/deploy?root=&directory=
-// (#32, slice 2): the pipeline's running deploy (id, step, tail) or its
+// (#32, slice 2): the pipeline's running operation (id, step, tail) or its
 // last finished report, from the service's in-memory state. Failures
 // are the deploy kinds the location settles, as for the POST.
 func (g *guard) deployStatusRoute() http.HandlerFunc {
@@ -130,8 +157,8 @@ func (g *guard) deployStatusRoute() http.HandlerFunc {
 }
 
 // deployCancelRoute answers POST /api/pipelines/deploy/cancel (#32,
-// slice 2): it cancels the running deploy's context and answers that
-// deploy's status as it stood. The finished channel event and report
+// slice 2): it cancels the running deploy's, stop's or recreate's context
+// and answers that run's status as it stood. The finished channel event and report
 // are the confirmation; with nothing running the answer is notFound.
 func (g *guard) deployCancelRoute() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -313,7 +340,7 @@ func readDeployRequest(w http.ResponseWriter, r *http.Request) (catalog.Location
 	return location, true
 }
 
-// writeDeployError answers a deploy that never ran from the *deploy.Error
+// writeDeployError answers an operation that never ran from the *deploy.Error
 // err is: its kind's status and sentence, the root's reason for
 // rootUnavailable, and the prerequisites' sentences for prerequisites.
 func writeDeployError(w http.ResponseWriter, err error) {
@@ -338,7 +365,7 @@ func writeDeployError(w http.ResponseWriter, err error) {
 	writeJSONStatus(w, failure.status, answer)
 }
 
-// deployReportOf turns the service's report into the deploy answer. The
+// deployReportOf turns the service's report into the wire answer. The
 // output the service redacted is passed through exactly; a step with no
 // output carries none here either.
 func deployReportOf(report *deploy.Report) DeployReport {

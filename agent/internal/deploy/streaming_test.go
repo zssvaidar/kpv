@@ -373,7 +373,7 @@ func TestDeployStreamingRedactsMultiLinePEMLines(t *testing.T) {
 // prerequisites step, so a step is present exactly while running.
 func TestDeployStatusNamesPrerequisitesInThePreReportWindow(t *testing.T) {
 	tree, _ := newStreamingTree(t)
-	_, state, err := tree.deploy.acquire(context.Background(), tree.location())
+	_, state, err := tree.deploy.acquire(context.Background(), tree.location(), StepPrerequisites)
 	if err != nil {
 		t.Fatal(err)
 	}

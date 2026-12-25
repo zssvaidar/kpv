@@ -14,7 +14,7 @@ import type {
 } from '@kpv/schema';
 import { deployReportSchema } from '@kpv/schema';
 
-/** The steps in the order they run, as the report lists them. */
+/** A deploy's steps in the order they run, as its report lists them. */
 export const deployStepOrder: DeployStepName[] = [
   'prerequisites',
   'validation',
@@ -24,7 +24,19 @@ export const deployStepOrder: DeployStepName[] = [
   'cleanup',
 ];
 
-/** A step's state while a deploy runs: its report status, or running. */
+/** A recreate's steps in the order they run: a deploy's with the down
+ * before the up. It holds every step name, a stop's one step included. */
+export const recreateStepOrder: DeployStepName[] = [
+  'prerequisites',
+  'validation',
+  'environment',
+  'generate',
+  'down',
+  'up',
+  'cleanup',
+];
+
+/** A step's state while an operation runs: its report status, or running. */
 export type DeployStepState = DeployStepStatus | 'running';
 
 export type DeployEvent =
@@ -49,7 +61,7 @@ export type DeployEvent =
 const stepStates: DeployStepState[] = ['running', 'ok', 'failed', 'skipped'];
 
 const isStepName = (value: unknown): value is DeployStepName =>
-  typeof value === 'string' && (deployStepOrder as string[]).includes(value);
+  typeof value === 'string' && (recreateStepOrder as string[]).includes(value);
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);

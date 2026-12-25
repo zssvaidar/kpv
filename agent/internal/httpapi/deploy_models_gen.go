@@ -249,8 +249,9 @@ func (j *DeployGeneratedPath) UnmarshalJSON(value []byte) error {
 
 // A pipeline's container log state, answered by GET
 // /api/pipelines/logs?root=&directory= (#34, slice 1). A successful deploy starts
-// one follower for the pipeline location; the next deploy stops it as replaced
-// before its own up; cleanup-down and agent shutdown stop it as stopped; its own
+// one follower for the pipeline location; the next deploy ends it as replaced
+// before its up, and a recreate before its down; a stop ends it as stopped before
+// its down, and cleanup-down and agent shutdown stop it as stopped; its own
 // process exit is stopped on exit 0 and failed otherwise. The ring holds at most
 // 1000 lines and 1 MiB of redacted line text, whichever binds first; nothing is
 // persisted. Before any follower has run, generation, firstSeq and ended are
@@ -335,14 +336,15 @@ func (j *DeployLogs) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Why a deploy that ran did not complete cleanly. The optional fields ride exactly
-// with their kinds: paths with conflicts (always, non-empty) and with
+// Why an operation that ran did not complete cleanly. The optional fields ride
+// exactly with their kinds: paths with conflicts (always, non-empty) and with
 // generateFailed (when the failure is about files); generator with
 // generatorFailed, naming the failing generator; variable, blockId and connection
 // with environmentRefused, each present when the refusal names it (a refusal
-// naming a variable never names its value); processKind with upFailed, the process
-// outcome's kind word; validationFailed carries none of them, its reason being the
-// error-level findings in the report. No other combination is sent.
+// naming a variable never names its value); processKind with upFailed and
+// downFailed, the process outcome's kind word; validationFailed carries none of
+// them, its reason being the error-level findings in the report. No other
+// combination is sent.
 type DeployProblem struct {
 	// The id of the block the refusal is about. Present only with kind
 	// environmentRefused when the refusal names one.
@@ -363,9 +365,9 @@ type DeployProblem struct {
 	// and with generateFailed when files are reported.
 	Paths []DeployGeneratedPath `json:"paths,omitempty,omitzero" yaml:"paths,omitempty"`
 
-	// How the compose up run ended, in process's kind words: exited, signaled,
-	// timedOut, canceled, outputTooLarge, notFound, unsupported or startFailed.
-	// Present exactly when kind is upFailed.
+	// How the compose run ended, in process's kind words: exited, signaled, timedOut,
+	// canceled, outputTooLarge, notFound, unsupported or startFailed. Present exactly
+	// when kind is upFailed or downFailed.
 	ProcessKind *string `json:"processKind,omitempty,omitzero" yaml:"processKind,omitempty"`
 
 	// The environment variable the refusal is about. Present only with kind
@@ -377,6 +379,7 @@ type DeployProblem struct {
 type DeployProblemKind string
 
 const DeployProblemKindConflicts DeployProblemKind = "conflicts"
+const DeployProblemKindDownFailed DeployProblemKind = "downFailed"
 const DeployProblemKindEnvironmentRefused DeployProblemKind = "environmentRefused"
 const DeployProblemKindGenerateFailed DeployProblemKind = "generateFailed"
 const DeployProblemKindGeneratorFailed DeployProblemKind = "generatorFailed"
@@ -389,6 +392,7 @@ var enumValues_DeployProblemKind = []interface{}{
 	"generatorFailed",
 	"generateFailed",
 	"environmentRefused",
+	"downFailed",
 	"upFailed",
 }
 
@@ -445,12 +449,18 @@ func (j *DeployProblem) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The answer whenever a deploy ran (200): every step in running order —
-// prerequisites, validation, environment, generate, up, cleanup — with its status,
-// findings from the pre-deploy validation (#36; empty when clean, warnings ride
-// along and deployment proceeds), and problem exactly when the deploy did not
-// complete cleanly (some step failed). A report never carries a credential value:
-// the up and cleanup steps' output is redacted before it is returned.
+// The answer whenever an operation ran (200): every step of that operation in
+// running order, with its status, findings from the pre-deploy validation (#36;
+// empty when clean, warnings ride along and deployment proceeds), and problem
+// exactly when the operation did not complete cleanly (some step failed). A stop's
+// findings are always empty. The steps, always all of them, in this order: deploy
+// — prerequisites, validation, environment, generate, up, cleanup (unchanged,
+// never with a down step); stop — down; recreate — prerequisites, validation,
+// environment, generate, down, up, cleanup. A recreate that fails before its down
+// leaves the old container running. One whose down failed skips up and cleanup,
+// and the old container may still be running. One whose up failed leaves the
+// pipeline stopped, after its cleanup. A report never carries a credential value:
+// the up, down and cleanup steps' output is redacted before it is returned.
 type DeployReport struct {
 	// Every finding the pre-deploy validation reported, in its own deterministic
 	// order; empty when the check found nothing. An error-level finding stops the
@@ -461,9 +471,11 @@ type DeployReport struct {
 	// Problem corresponds to the JSON schema field "problem".
 	Problem *DeployProblem `json:"problem,omitempty,omitzero" yaml:"problem,omitempty"`
 
-	// All six steps, in order: prerequisites, validation, environment, generate, up,
-	// cleanup. A step that was not reached is skipped: cleanup is skipped whenever
-	// the up step did not fail, and every step after a failed one is skipped.
+	// All the operation's steps, in order: deploy — prerequisites, validation,
+	// environment, generate, up, cleanup (cleanup is skipped whenever the up step did
+	// not fail, and every step after a failed one is skipped); stop — down; recreate
+	// — prerequisites, validation, environment, generate, down, up, cleanup. A step
+	// that was not reached is skipped.
 	Steps []DeployStep `json:"steps" yaml:"steps"`
 }
 
@@ -488,29 +500,38 @@ func (j *DeployReport) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Deploy one pipeline (#32): POST /api/pipelines/deploy takes a DeployRequest —
-// the pipeline addressed by its root and directory as GET /api/pipelines/open
-// takes them — and answers a DeployReport at 200 whenever the operation ran: the
-// prerequisites check, the pre-deploy validation (#36), the connection environment
-// write, generation, and one docker compose up -d --build, each named as a step,
-// with a best-effort compose down cleanup after a failed up. A request that could
-// not be served is answered with a DeployError instead, including busy when a
-// deploy is already running for that pipeline. Slice 2 streams the run over the
-// channel's deploy messages as it happens; the POST still answers the final
-// report, whose up and cleanup output is now the bounded redacted tail of the run
-// rather than a capture-until-end. GET /api/pipelines/deploy answers the
-// DeployStatus of the pipeline's current or last deploy (the channel has no
-// replay, so this is how a late subscriber reconciles), now carrying the derived
-// runtime state fields (#35, same pairing as schema/channel.schema.json's
-// StatusPayload), and POST /api/pipelines/deploy/cancel cancels the running
-// deploy's context. A logs snapshot query (#34, slice 1) is GET
-// /api/pipelines/logs (root and directory as the open route takes them), answering
-// DeployLogs for the pipeline's current or last container log follower; its
-// location failures are DeployError kinds from the same subset the status query
-// uses (invalid, notAuthorized, rootUnavailable, notFound, unreadable, io). This
-// file is the single source of truth for those routes; the Go structs in the agent
-// and the TypeScript types and Zod schemas in @kpv/schema are generated from it
-// and must never be hand-edited.
+// Deploy, stop or recreate one pipeline (#32, #33): POST /api/pipelines/deploy
+// takes a DeployRequest — the pipeline addressed by its root and directory as GET
+// /api/pipelines/open takes them — and answers a DeployReport at 200 whenever the
+// operation ran: the prerequisites check, the pre-deploy validation (#36), the
+// connection environment write, generation, and one docker compose up -d --build,
+// each named as a step, with a best-effort compose down cleanup after a failed up.
+// POST /api/pipelines/down stops one pipeline. POST /api/pipelines/recreate stops
+// it and starts it again from the files as they are now. Both take a DeployRequest
+// and answer a DeployReport or a DeployError, as the deploy does. There is no new
+// shape and no field naming the operation: the list of steps says it. A request
+// that could not be served is answered with a DeployError instead, including busy
+// when a deploy, stop or recreate is already running for that pipeline. Only one
+// operation per pipeline at a time across deploy, stop and recreate; the same
+// channel messages, status query and cancel serve all three. A stop does not check
+// prerequisites, validate, write the environment or generate, so a pipeline that
+// no longer validates can still be stopped; it removes only this pipeline's
+// container and network, and keeps its generated files and .env. Slice 2 streams
+// the run over the channel's deploy messages as it happens; the POST still answers
+// the final report, whose up, down and cleanup output is now the bounded redacted
+// tail of the run rather than a capture-until-end. GET /api/pipelines/deploy
+// answers the DeployStatus of the pipeline's current or last operation (the
+// channel has no replay, so this is how a late subscriber reconciles), now
+// carrying the derived runtime state fields (#35, same pairing as
+// schema/channel.schema.json's StatusPayload), and POST
+// /api/pipelines/deploy/cancel cancels the running operation's context. A logs
+// snapshot query (#34, slice 1) is GET /api/pipelines/logs (root and directory as
+// the open route takes them), answering DeployLogs for the pipeline's current or
+// last container log follower; its location failures are DeployError kinds from
+// the same subset the status query uses (invalid, notAuthorized, rootUnavailable,
+// notFound, unreadable, io). This file is the single source of truth for those
+// routes; the Go structs in the agent and the TypeScript types and Zod schemas in
+// @kpv/schema are generated from it and must never be hand-edited.
 type DeployRequest struct {
 	// The pipeline's directory inside the root. Absent when the root itself is the
 	// pipeline.
@@ -624,21 +645,22 @@ func (j *DeployRuntimeState) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// Where a pipeline's deploy stands and what its runtime is derived to be, answered
-// by GET /api/pipelines/deploy and by a successful cancel: running is true while a
-// deploy runs for this pipeline, with deployId naming it, step naming the step it
-// is on, and tail the bounded redacted lines written so far. When no deploy runs,
-// report is the last finished deploy's report if one finished in this agent's
-// lifetime, and tail is that deploy's tail; before any deploy, both are absent and
-// tail is empty. report is never present while running, and step is present
-// exactly while running. state, reason, exitCode and derivedAt are the runtime
-// derivation (#35), on every answer: state is one of the six RuntimeStates copied
-// from schema/channel.schema.json's runtimeState; reason is present exactly when
-// state is unknown and Docker could not be reached, from the copied status
-// reasons; exitCode is present exactly when a container exited (failed, and
-// stopped by exit); derivedAt is the RFC3339 time of the derivation.
+// Where a pipeline's operation stands and what its runtime is derived to be,
+// answered by GET /api/pipelines/deploy and by a successful cancel. running is
+// true while an operation (deploy, stop or recreate) runs for this pipeline, with
+// deployId naming it, step naming the step it is on, and tail the bounded redacted
+// lines written so far. When no operation runs, report is the last finished
+// operation's report if one finished in this agent's lifetime, and tail is that
+// operation's tail; before any operation, both are absent and tail is empty.
+// report is never present while running, and step is present exactly while
+// running. state, reason, exitCode and derivedAt are the runtime derivation (#35),
+// on every answer: state is one of the six RuntimeStates copied from
+// schema/channel.schema.json's runtimeState; reason is present exactly when state
+// is unknown and Docker could not be reached, from the copied status reasons;
+// exitCode is present exactly when a container exited (failed, and stopped by
+// exit); derivedAt is the RFC3339 time of the derivation.
 type DeployStatus struct {
-	// The running deploy's id, matching its channel deploy messages. Present while
+	// The running operation's id, matching its channel deploy messages. Present while
 	// running, and with the last finished report.
 	DeployID *string `json:"deployId,omitempty,omitzero" yaml:"deployId,omitempty"`
 
@@ -656,13 +678,13 @@ type DeployStatus struct {
 	// Report corresponds to the JSON schema field "report".
 	Report *DeployReport `json:"report,omitempty,omitzero" yaml:"report,omitempty"`
 
-	// Whether a deploy is running for this pipeline right now.
+	// Whether an operation is running for this pipeline right now.
 	Running bool `json:"running" yaml:"running"`
 
 	// The derived runtime state of the pipeline, every answer.
 	State DeployRuntimeState `json:"state" yaml:"state"`
 
-	// The step the running deploy is on. Present exactly when running is true.
+	// The step the running operation is on. Present exactly when running is true.
 	Step *DeployStepName `json:"step,omitempty,omitzero" yaml:"step,omitempty"`
 
 	// The bounded redacted tail: the last lines the run wrote, in arrival order, each
@@ -739,15 +761,15 @@ func (j *DeployStatus) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// One step of a deploy. output is present only on the up step, and on the cleanup
-// step when its down run wrote anything: that run's bounded redacted tail (its
-// last lines, stdout and stderr interleaved as they arrived; the same bound the
-// status query's tail shares), with every resolved credential value replaced by
-// [redacted]. No other step carries output, and a run that wrote nothing carries
-// none.
+// One step of an operation. output is present only on the up, down and cleanup
+// steps, and only when that run wrote something: that run's bounded redacted tail
+// (its last lines, stdout and stderr interleaved as they arrived; the same bound
+// the status query's tail shares), with every resolved credential value replaced
+// by [redacted]. No other step carries output, and a run that wrote nothing
+// carries none.
 type DeployStep struct {
-	// The run's captured output, redacted. Present only on the up and cleanup steps,
-	// and only when the run wrote something.
+	// The run's captured output, redacted. Present only on the up, down and cleanup
+	// steps, and only when the run wrote something.
 	Output *string `json:"output,omitempty,omitzero" yaml:"output,omitempty"`
 
 	// Status corresponds to the JSON schema field "status".
@@ -760,6 +782,7 @@ type DeployStep struct {
 type DeployStepName string
 
 const DeployStepNameCleanup DeployStepName = "cleanup"
+const DeployStepNameDown DeployStepName = "down"
 const DeployStepNameEnvironment DeployStepName = "environment"
 const DeployStepNameGenerate DeployStepName = "generate"
 const DeployStepNamePrerequisites DeployStepName = "prerequisites"
@@ -771,6 +794,7 @@ var enumValues_DeployStepName = []interface{}{
 	"validation",
 	"environment",
 	"generate",
+	"down",
 	"up",
 	"cleanup",
 }
