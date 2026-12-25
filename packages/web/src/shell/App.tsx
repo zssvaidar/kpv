@@ -1083,8 +1083,9 @@ export function Shell(props: {
     );
   // The deploy entry (#32, slice 2), beside the staged and generated
   // summaries: shown for an opened pipeline (never a fixture, which has
-  // no deploy controller). While a deploy runs it says which step and
+  // no deploy controller). While an operation runs it says which step and
   // its button opens the panel; otherwise its button is Deploy itself.
+  // Stop and Recreate (#33) are only in the panel.
   const deploySummary =
     deploy === null || deployState === null ? null : (
       <div className="deploy-summary" role="status">
@@ -1125,7 +1126,13 @@ export function Shell(props: {
     );
   const deployPanel =
     deploy === null || deployState === null || !deployState.open ? null : (
-      <DeployPanel state={deployState} actions={deploy} offline={offline}>
+      <DeployPanel
+        state={deployState}
+        actions={deploy}
+        offline={offline}
+        status={openedStatus}
+        confirm={ask}
+      >
         {logs !== null && logsState !== null ? (
           <LogSection state={logsState} actions={logs} offline={offline} />
         ) : null}
