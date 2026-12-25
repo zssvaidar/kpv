@@ -73,6 +73,10 @@ type Event struct {
 type Publisher interface {
 	PublishDeploy(pipelineID string, event Event)
 	PublishStatus(pipelineID string, status RuntimeStatus)
+	// Subscribed reports whether anyone receives this pipeline's messages
+	// now. It must not block. The status tick asks it right before each
+	// derivation and skips a pipeline nobody watches.
+	Subscribed(pipelineID string) bool
 }
 
 // Status is a pipeline's deploy state for the status query: the running
@@ -148,17 +152,24 @@ func (s *Store) release(location catalog.Location, state *runState) {
 
 // Status answers the status query for location: the pipeline is opened
 // so wrong, unauthorized and unavailable roots map exactly as a deploy's
-// location failures do, the runtime state is derived on demand and noted
-// (publishing only a change), and the in-memory deploy state says the
-// rest. Opening writes nothing and needs no generator wired.
-func (s *Store) Status(location catalog.Location) (*Status, error) {
+// location failures do, the runtime state is derived on demand under the
+// caller's ctx and noted (publishing only a change), and the in-memory
+// deploy state says the rest. A caller that has gone away by the end of
+// the derivation is answered KindIO and nothing is recorded or published,
+// so a derivation its cancel cut short never becomes the published state.
+// Opening writes nothing and needs no generator wired.
+func (s *Store) Status(ctx context.Context, location catalog.Location) (*Status, error) {
 	document, err := s.catalog.Open(location)
 	if err != nil {
 		fault := fromCatalog(err)
 		s.logger.Debug("a deploy status was not opened", "kind", string(fault.Kind))
 		return nil, fault
 	}
-	runtime := s.deriveStatus(context.Background(), location, document)
+	runtime := s.deriveStatus(ctx, location, document)
+	if ctx.Err() != nil {
+		s.logger.Debug("a deploy status was cancelled by its caller", "kind", string(KindIO))
+		return nil, &Error{Kind: KindIO}
+	}
 	s.noteStatus(location, string(document.Pipeline.ID), runtime)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -180,12 +191,14 @@ func (s *Store) Status(location catalog.Location) (*Status, error) {
 }
 
 // Cancel cancels the deploy running at location, if any, and answers its
-// status as it stood: the running deploy's context is cancelled, its
-// cleanup down then runs fresh (slice 1's path) and its finished event
-// and report carry the outcome — cancel itself claims nothing. With
-// nothing running it is KindNotFound (after the location is settled, so
-// a wrong root still answers its own kind), and nothing is done.
-func (s *Store) Cancel(location catalog.Location) (*Status, error) {
+// status as it stood: the running deploy's context is cancelled first,
+// whatever ctx says, its cleanup down then runs fresh (slice 1's path) and
+// its finished event and report carry the outcome — cancel itself claims
+// nothing. ctx only bounds the runtime derivation that follows, whose
+// answer is not noted or published. With nothing running it is
+// KindNotFound (after the location is settled, so a wrong root still
+// answers its own kind), and nothing is done.
+func (s *Store) Cancel(ctx context.Context, location catalog.Location) (*Status, error) {
 	s.mu.Lock()
 	state, known := s.states[location]
 	running := known && state.running
@@ -201,7 +214,7 @@ func (s *Store) Cancel(location catalog.Location) (*Status, error) {
 	s.mu.Unlock()
 	if running {
 		cancel()
-		snapshot.Runtime = s.deriveForLocation(context.Background(), location)
+		snapshot.Runtime = s.deriveForLocation(ctx, location)
 		s.logger.Debug("a running deploy was cancelled", "step", string(snapshot.Step))
 		return snapshot, nil
 	}

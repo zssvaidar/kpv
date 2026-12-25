@@ -6,7 +6,9 @@
 // while offline, starts nothing while a deploy runs (the agent's busy
 // answer is the backstop, not the guard), and subscribes on becoming
 // online, reconciling from the status query because the channel has
-// no replay.
+// no replay. Its subscription is one hold on the monitor's `watch`:
+// taken on becoming online, kept through a disconnect (the monitor
+// subscribes again on reconnect), released on dispose.
 
 import type {
   ChannelMessage,
@@ -67,8 +69,8 @@ export interface DeployController {
   /** Cancels the running deploy. Its effect shows only when the
    * finished event arrives. */
   cancel(): void;
-  /** Unregisters from the monitor and unsubscribes. For the pipeline's
-   * close, when this controller is replaced. */
+  /** Unregisters from the monitor and releases its subscription hold.
+   * For the pipeline's close, when this controller is replaced. */
   dispose(): void;
 }
 
@@ -184,6 +186,13 @@ export function createDeployController(
     applyEvent(event);
   };
   let unregister = monitor?.onMessage(onMessage) ?? null;
+  /** The one subscription hold, while there is one. */
+  let release: (() => void) | null = null;
+  const hold = () => {
+    if (release === null && monitor !== null) {
+      release = monitor.watch(pipelineId);
+    }
+  };
 
   const reconcile = (status: DeployStatus) => {
     if (status.running) {
@@ -259,7 +268,7 @@ export function createDeployController(
       if (online && disposed) {
         disposed = false;
         unregister = monitor?.onMessage(onMessage) ?? null;
-        monitor?.send({ command: 'subscribe', pipelineId });
+        hold();
         fetchStatus();
         return;
       }
@@ -268,7 +277,7 @@ export function createDeployController(
       starting = false;
       set({ online, problem: null });
       if (online) {
-        monitor?.send({ command: 'subscribe', pipelineId });
+        hold();
         fetchStatus();
       }
     },
@@ -336,9 +345,8 @@ export function createDeployController(
       disposed = true;
       requestSequence++;
       unregister?.();
-      if (state.online) {
-        monitor?.send({ command: 'unsubscribe', pipelineId });
-      }
+      release?.();
+      release = null;
     },
   };
 }

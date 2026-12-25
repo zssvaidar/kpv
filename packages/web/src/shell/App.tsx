@@ -53,6 +53,10 @@
 // refusing agent never looks like an empty screen. An opened pipeline stays
 // drawn below those words, so code typed and not yet saved stays in view,
 // with its Save disabled until the agent is back.
+//
+// An opened pipeline's runtime status (#35, status/) is a badge on every
+// node and a line beside the deploy entry, from one status controller per
+// session over the monitor; a fixture pipeline has neither.
 
 import {
   useEffect,
@@ -62,7 +66,7 @@ import {
   useSyncExternalStore,
 } from 'react';
 
-import type { Pipeline } from '@kpv/schema';
+import type { Pipeline, PipelineList } from '@kpv/schema';
 
 import type { AgentClient } from '../api/client.ts';
 import { ConnectionsView } from '../connections/ConnectionsScreen.tsx';
@@ -107,6 +111,7 @@ import { DirectoryPicker } from '../picker/DirectoryPicker.tsx';
 import {
   createPipelinesController,
   unsavedEdits,
+  type OpenedPipeline,
   type PipelinesController,
 } from '../pipelines/controller.ts';
 import { EnvTrackingNotice } from '../pipelines/EnvTrackingNotice.tsx';
@@ -148,6 +153,15 @@ import { metadataWords } from '../metadata/words.ts';
 import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
 import { reviewWords } from '../review/words.ts';
+import {
+  createStatusController,
+  statusKey,
+  type StatusController,
+  type StatusTarget,
+  type StatusView,
+  type StatusViews,
+} from '../status/controller.ts';
+import { StatusBadge, StatusLine } from '../status/StatusBadge.tsx';
 import { createSourcesController, type SourcesController } from './sources.ts';
 
 /**
@@ -174,6 +188,74 @@ const stepNode = (id: string): string => `step:${id}`;
 
 const noSubscription = () => () => undefined;
 const noPaths: readonly string[] = [];
+const noViews: StatusViews = new Map();
+const checking: StatusView = { kind: 'checking' };
+
+/**
+ * Whether the graph area shows the pipeline list, whatever the connection:
+ * the pipelines screen with no import, no failed open and no fixture.
+ * Nothing opened is checked by `statusTargets` itself.
+ */
+export const showsList = (shown: {
+  screen: 'pipelines' | 'connections';
+  importing: boolean;
+  openFailure: boolean;
+  fixture: boolean;
+}): boolean =>
+  shown.screen !== 'connections' &&
+  !shown.importing &&
+  !shown.openFailure &&
+  !shown.fixture;
+
+/**
+ * The pipelines whose runtime status the page shows (#35): the opened
+ * entry, with whether its row in the list shares its id with another
+ * (false when the list has no row for it). With nothing opened, every
+ * readable entry with an id, in list order, while the list is shown;
+ * else none, which releases them. A reconnect keeps them: nothing here
+ * depends on being connected.
+ */
+export function statusTargets(
+  opened: OpenedPipeline | null,
+  list: PipelineList | null,
+  listShown: boolean,
+): StatusTarget[] {
+  if (opened === null) {
+    if (!listShown || list === null) return [];
+    return list.roots.flatMap((root) =>
+      root.pipelines.flatMap((entry): StatusTarget[] =>
+        !entry.readable ||
+        entry.unreadable !== undefined ||
+        entry.id === undefined
+          ? []
+          : [
+              {
+                location:
+                  entry.directory === undefined
+                    ? { root: entry.root }
+                    : { root: entry.root, directory: entry.directory },
+                pipelineId: entry.id,
+                duplicate: entry.duplicateId !== undefined,
+              },
+            ],
+      ),
+    );
+  }
+  const { location } = opened;
+  const row = list?.roots
+    .flatMap((root) => root.pipelines)
+    .find(
+      (entry) =>
+        entry.root === location.root && entry.directory === location.directory,
+    );
+  return [
+    {
+      location,
+      pipelineId: opened.pipeline.id,
+      duplicate: row?.duplicateId !== undefined,
+    },
+  ];
+}
 
 /** What the person is asked before typed code is dropped. */
 export const discardQuestion = (paths: readonly string[]): string =>
@@ -244,6 +326,9 @@ export function Shell(props: {
    * offers an import for and owns the flow that imports one.
    */
   imports?: ImportController;
+  /** The runtime status (#35); by default one per session over the
+   * monitor, and none without it, so no badge or line is drawn. */
+  statuses?: StatusController;
 }) {
   const { state, client } = props;
   const [screen, setScreen] = useState(props.screen ?? 'pipelines');
@@ -477,6 +562,44 @@ export function Shell(props: {
     () => deploy?.current() ?? null,
     () => deploy?.current() ?? null,
   );
+  // The runtime status (#35): one controller per session over the
+  // monitor, holding the channel subscription of each pipeline shown. A
+  // Save replaces the opened entry with equal targets, which sends
+  // nothing.
+  const [ownStatuses] = useState(() =>
+    props.statuses === undefined && monitor !== null
+      ? createStatusController(client, monitor)
+      : null,
+  );
+  const statuses = props.statuses ?? ownStatuses;
+  useEffect(() => {
+    statuses?.setOnline(connectedNow);
+  }, [statuses, connectedNow]);
+  const statusViews = useSyncExternalStore(
+    statuses?.subscribe ?? noSubscription,
+    () => statuses?.current() ?? noViews,
+    () => statuses?.current() ?? noViews,
+  );
+  const listedList = listed.list;
+  const listShown = showsList({
+    screen,
+    importing: importState.flow !== null || importState.imported !== null,
+    openFailure: listed.openFailure !== null,
+    fixture: props.pipeline != null,
+  });
+  const targets = useMemo(
+    () => statusTargets(openedEntry, listedList, listShown),
+    [openedEntry, listedList, listShown],
+  );
+  useEffect(() => {
+    statuses?.setTargets(targets);
+  }, [statuses, targets]);
+  const openedStatus =
+    statuses === null || openedEntry === null || props.pipeline != null
+      ? null
+      : (statusViews.get(
+          statusKey(openedEntry.location, openedEntry.pipeline.id),
+        ) ?? checking);
   // The sampled messages of the opened pipeline (#31): one controller per
   // opened entry, its form filled from the pipeline's source. It sends only
   // when the person asks with Sample.
@@ -715,6 +838,19 @@ export function Shell(props: {
     pipeline === null
       ? []
       : stepsNaming(pipeline, unsavedCode).filter((node) => node !== selected);
+  // The same element for the same view, so the nodes redraw only when the
+  // status or the connection changes.
+  const statusBadge = useMemo(
+    () =>
+      openedStatus === null ? null : (
+        <StatusBadge view={openedStatus} offline={offline} />
+      ),
+    [openedStatus, offline],
+  );
+  const statusLine =
+    openedStatus === null ? null : (
+      <StatusLine view={openedStatus} offline={offline} />
+    );
   const graph =
     pipeline === null ? null : (
       <PipelineGraph
@@ -728,6 +864,7 @@ export function Shell(props: {
         onSelect={onSelect}
         onEdit={onEdit}
         {...(code === undefined ? {} : { code })}
+        {...(statusBadge === null ? {} : { status: statusBadge })}
       />
     );
   // How many files are staged and how many snapshots there are, with the
@@ -998,6 +1135,7 @@ export function Shell(props: {
             {stagedSummary}
             {generatedSummary}
             {deploySummary}
+            {statusLine}
             {sampleSummary}
             {reviewPanel}
             {generatedPanel}
@@ -1012,6 +1150,7 @@ export function Shell(props: {
             state={listed}
             actions={pipelines}
             imports={{ state: importState, actions: imports }}
+            {...(statuses === null ? {} : { statuses: statusViews })}
           />
         ) : importState.imported !== null ? (
           // A drawn import stays drawn while disconnected, below the words
@@ -1029,6 +1168,7 @@ export function Shell(props: {
             {stagedSummary}
             {generatedSummary}
             {deploySummary}
+            {statusLine}
             {sampleSummary}
             {reviewPanel}
             {generatedPanel}

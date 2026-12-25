@@ -36,6 +36,25 @@ type recordingPublisher struct {
 	events   []Event
 	byPipe   []string
 	statuses []publishedStatus
+	// unwatched names the pipelines Subscribed answers false for; every
+	// other pipeline has a subscriber. A test sets it with setSubscribed.
+	unwatched map[string]bool
+}
+
+func (p *recordingPublisher) Subscribed(pipelineID string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return !p.unwatched[pipelineID]
+}
+
+// setSubscribed says whether pipelineID has a subscriber from now on.
+func (p *recordingPublisher) setSubscribed(pipelineID string, subscribed bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.unwatched == nil {
+		p.unwatched = map[string]bool{}
+	}
+	p.unwatched[pipelineID] = !subscribed
 }
 
 type publishedStatus struct {
@@ -186,7 +205,7 @@ func TestDeployStreamingRedactsEverySurface(t *testing.T) {
 	if strings.Contains(string(encoded), canary) {
 		t.Errorf("the streamed events carry the password:\n%s", encoded[:min(len(encoded), 400)])
 	}
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +314,7 @@ func TestDeployStreamingRedactsMultiLinePEMLines(t *testing.T) {
 	if !sawOK {
 		t.Fatalf("the fake up never ran its course: %v", published)
 	}
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -359,7 +378,7 @@ func TestDeployStatusNamesPrerequisitesInThePreReportWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tree.deploy.release(tree.location(), state)
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +421,7 @@ func TestDeployBurstIsCoalescedAndBounded(t *testing.T) {
 	if !strings.Contains(up.Output, "burst-499") || !strings.Contains(up.Output, "fake-up-ok") {
 		t.Errorf("the tail does not end at the run's end: tail end %q", up.Output[max(0, len(up.Output)-60):])
 	}
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -457,6 +476,10 @@ func hubPublisher(hub *channel.Hub) Publisher {
 }
 
 type hubAdapter struct{ hub *channel.Hub }
+
+func (a hubAdapter) Subscribed(pipelineID string) bool {
+	return a.hub.Subscribed(channel.PipelineID(pipelineID))
+}
 
 func (a hubAdapter) PublishStatus(pipelineID string, status RuntimeStatus) {
 	payload := channel.ChannelPayload{
@@ -632,7 +655,7 @@ func TestDeployBusyAndCancelWithStatusReconcile(t *testing.T) {
 	}
 
 	// A late subscriber reconciles from the status query.
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -642,7 +665,7 @@ func TestDeployBusyAndCancelWithStatusReconcile(t *testing.T) {
 
 	// Cancel: the route's own effect is the finished event that
 	// follows, with cleanup down run fresh.
-	if _, err := tree.deploy.Cancel(tree.location()); err != nil {
+	if _, err := tree.deploy.Cancel(context.Background(), tree.location()); err != nil {
 		t.Fatalf("cancel: %v", err)
 	}
 	select {
@@ -673,21 +696,21 @@ func TestDeployBusyAndCancelWithStatusReconcile(t *testing.T) {
 
 	// After: status carries the finished report; a cancel with nothing
 	// running is notFound and does nothing.
-	status, err = tree.deploy.Status(tree.location())
+	status, err = tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if status.Running || status.Report == nil {
 		t.Fatalf("status after cancel is %+v, want the finished report", status)
 	}
-	if _, err := tree.deploy.Cancel(tree.location()); KindOf(err) != KindNotFound {
+	if _, err := tree.deploy.Cancel(context.Background(), tree.location()); KindOf(err) != KindNotFound {
 		t.Errorf("cancel with nothing running is %v, want notFound", err)
 	}
 }
 
 func TestDeployStatusBeforeAnyDeploy(t *testing.T) {
 	tree, _ := newStreamingTree(t)
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -697,11 +720,11 @@ func TestDeployStatusBeforeAnyDeploy(t *testing.T) {
 	if status.Tail == nil {
 		t.Error("the tail is nil, want an empty (non-null) tail for the wire")
 	}
-	if _, err := tree.deploy.Status(tree.location()); err != nil {
+	if _, err := tree.deploy.Status(context.Background(), tree.location()); err != nil {
 		t.Fatal(err)
 	}
 	// A cancel with nothing running, before any deploy either.
-	if _, err := tree.deploy.Cancel(tree.location()); KindOf(err) != KindNotFound {
+	if _, err := tree.deploy.Cancel(context.Background(), tree.location()); KindOf(err) != KindNotFound {
 		t.Errorf("cancel before any deploy is %v, want notFound", err)
 	}
 }

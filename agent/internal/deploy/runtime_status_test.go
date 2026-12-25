@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zssvaidar/kpv/agent/internal/catalog"
+	"github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	"github.com/zssvaidar/kpv/agent/internal/prereq"
 	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
@@ -58,7 +60,7 @@ func writeGeneratedCompose(t *testing.T, tree *deployTree) {
 
 func runtimeStatusOf(t *testing.T, tree *deployTree) RuntimeStatus {
 	t.Helper()
-	status, err := tree.deploy.Status(tree.location())
+	status, err := tree.deploy.Status(context.Background(), tree.location())
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
@@ -470,16 +472,25 @@ func TestRuntimeStatusDerivationWritesNothingAndMutatesNoComposeProject(t *testi
 	tree := runtimeTree(t)
 	writeGeneratedCompose(t, tree)
 	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+	// The tick derives only for a pipeline someone receives, so it needs a
+	// publisher whose Subscribed answers true (recordingPublisher's default).
+	tree.deploy.SetPublisher(&recordingPublisher{})
 	before := sourcetest.Snapshot(t, tree.pipe)
 	tree.clearCalls(t)
 
 	if got := runtimeStatusOf(t, tree); got.State != StateRunning {
 		t.Fatalf("on-demand status is %+v, want running", got)
 	}
+	statusCalls := tree.dockerCalls(t)
+	tree.clearCalls(t)
 	tree.deploy.statusTick(context.Background())
+	tickCalls := tree.dockerCalls(t)
+	if !strings.Contains(tickCalls, " ps -a --format json") {
+		t.Fatalf("the tick itself ran no compose ps; its calls:\n%s", tickCalls)
+	}
 
 	sameSnapshot(t, "runtime status derivation", before, sourcetest.Snapshot(t, tree.pipe))
-	calls := tree.dockerCalls(t)
+	calls := statusCalls + tickCalls
 	if calls == "" {
 		t.Fatal("derivation recorded no compose ps call")
 	}
@@ -534,4 +545,280 @@ func (tree *deployTree) muLockedRecords(t *testing.T) {
 	if !ok || !record.hasOperation || record.operation != OperationDown || !record.succeeded {
 		t.Fatalf("record after a failed build's cleanup is %+v, want a successful down record", record)
 	}
+}
+
+// psCalls is the recorded docker calls that are compose ps runs.
+func psCalls(calls string) []string {
+	var out []string
+	for _, line := range strings.Split(strings.TrimSpace(calls), "\n") {
+		if strings.Contains(line, " ps -a --format json") {
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// hasRecord reports whether the store holds a record for location.
+func (tree *deployTree) hasRecord(location catalog.Location) bool {
+	tree.deploy.mu.Lock()
+	defer tree.deploy.mu.Unlock()
+	_, ok := tree.deploy.records[location]
+	return ok
+}
+
+func TestRuntimeStatusTickSkipsAPipelineNobodyWatches(t *testing.T) {
+	tree := runtimeTree(t)
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	publisher.setSubscribed("orders", false)
+	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+
+	// A status request records the location and its pipeline id.
+	if got := runtimeStatusOf(t, tree); got.State != StateRunning {
+		t.Fatalf("status is %+v, want running", got)
+	}
+	tree.setPs(t, psObject("exited", intPtr(0), false)+"\n")
+	tree.clearCalls(t)
+	for i := 0; i < 3; i++ {
+		tree.deploy.statusTick(context.Background())
+	}
+	if calls := tree.dockerCalls(t); calls != "" {
+		t.Fatalf("ticks over a pipeline nobody watches ran docker:\n%s", calls)
+	}
+	if got := publisher.statusSnapshot(); len(got) != 1 {
+		t.Fatalf("ticks over a pipeline nobody watches published %+v, want only the status request's", got)
+	}
+
+	publisher.setSubscribed("orders", true)
+	tree.deploy.statusTick(context.Background())
+	calls := tree.dockerCalls(t)
+	if ps := psCalls(calls); len(ps) != 1 || strings.Count(strings.TrimSpace(calls), "\n") != 0 {
+		t.Fatalf("the tick after a subscribe ran %q, want exactly one compose ps", calls)
+	}
+	published := publisher.statusSnapshot()
+	if len(published) != 2 || published[1].pipelineID != "orders" || published[1].status.State != StateStopped {
+		t.Fatalf("the tick after a subscribe published %+v, want the changed stopped state second", published)
+	}
+}
+
+func TestRuntimeStatusTickDerivesOnlyTheWatchedPipeline(t *testing.T) {
+	tree := runtimeTree(t)
+	billingDir := filepath.Join(tree.root, "billing")
+	if err := os.MkdirAll(billingDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	billingYAML := strings.Replace(deployPipelineYAML("src-conn", "dst-conn"), "id: orders\n", "id: billing\n", 1)
+	if err := os.WriteFile(filepath.Join(billingDir, "pipeline.yaml"), []byte(billingYAML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	billing := catalog.Location{Root: tree.root, Directory: "billing"}
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	publisher.setSubscribed("billing", false)
+	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+
+	for _, location := range []catalog.Location{tree.location(), billing} {
+		if _, err := tree.deploy.Status(context.Background(), location); err != nil {
+			t.Fatalf("Status(%s): %v", location.Directory, err)
+		}
+	}
+	tree.clearCalls(t)
+	tree.deploy.statusTick(context.Background())
+
+	ps := psCalls(tree.dockerCalls(t))
+	if len(ps) != 1 {
+		t.Fatalf("the tick ran %d compose ps, want one for the watched pipeline: %q", len(ps), ps)
+	}
+	if !strings.Contains(ps[0], " -p "+tree.project()+" ") {
+		t.Errorf("the tick derived %q, want the watched orders project %s", ps[0], tree.project())
+	}
+	if unwatched := compose.ProjectName(tree.root, "billing", "billing"); strings.Contains(ps[0], unwatched) {
+		t.Errorf("the tick derived the unwatched billing project: %q", ps[0])
+	}
+}
+
+func TestAStatusRequestAfterUnwatchedTicksStillTellsStoppedFromNeverDeployed(t *testing.T) {
+	tree := runtimeTree(t)
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	publisher.setSubscribed("orders", false)
+	// No container and no generated compose file: only the record tells
+	// stopped from neverDeployed.
+	tree.deploy.RecordOperation(tree.location(), OperationDown, true)
+	if got := runtimeStatusOf(t, tree); got.State != StateStopped {
+		t.Fatalf("status after a recorded down is %+v, want stopped", got)
+	}
+	tree.clearCalls(t)
+	for i := 0; i < 3; i++ {
+		tree.deploy.statusTick(context.Background())
+	}
+	if calls := tree.dockerCalls(t); calls != "" {
+		t.Fatalf("ticks over a pipeline nobody watches ran docker:\n%s", calls)
+	}
+	if !tree.hasRecord(tree.location()) {
+		t.Fatal("the record was removed by ticks nobody watched")
+	}
+	if got := runtimeStatusOf(t, tree); got.State != StateStopped {
+		t.Fatalf("status after unwatched ticks is %+v, want stopped, not neverDeployed", got)
+	}
+}
+
+func TestStatusRequestsWhileNobodyWatchesAreEachNoted(t *testing.T) {
+	tree := runtimeTree(t)
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	publisher.setSubscribed("orders", false)
+
+	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+	if got := runtimeStatusOf(t, tree); got.State != StateRunning {
+		t.Fatalf("first status is %+v, want running", got)
+	}
+	tree.setPs(t, psObject("exited", intPtr(7), false)+"\n")
+	tree.deploy.statusTick(context.Background())
+	between := runtimeStatusOf(t, tree)
+	if between.State != StateFailed || between.ExitCode == nil || *between.ExitCode != 7 {
+		t.Fatalf("status in between is %+v, want failed with exit 7", between)
+	}
+	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+	tree.deploy.statusTick(context.Background())
+	after := runtimeStatusOf(t, tree)
+	if after.State != StateRunning {
+		t.Fatalf("status after is %+v, want running", after)
+	}
+
+	published := publisher.statusSnapshot()
+	if len(published) != 3 {
+		t.Fatalf("published %+v, want running, failed, running: each status request noted", published)
+	}
+	if published[1].status.State != StateFailed {
+		t.Errorf("the request in between published %+v, want failed", published[1].status)
+	}
+	if last := published[len(published)-1].status; !sameRuntime(last, after) {
+		t.Errorf("last published %+v is not the last answer %+v", last, after)
+	}
+}
+
+func TestACancelledStatusRequestRecordsAndPublishesNothing(t *testing.T) {
+	tree := runtimeTree(t)
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	tree.setPs(t, psObject("running", intPtr(0), false)+"\n")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	status, err := tree.deploy.Status(ctx, tree.location())
+	if status != nil || KindOf(err) != KindIO {
+		t.Fatalf("a cancelled status answered (%+v, %v), want (nil, io)", status, err)
+	}
+	if got := publisher.statusSnapshot(); len(got) != 0 {
+		t.Fatalf("a cancelled status published %+v, want nothing", got)
+	}
+	if tree.hasRecord(tree.location()) {
+		t.Fatal("a cancelled status added a record")
+	}
+
+	if got := runtimeStatusOf(t, tree); got.State != StateRunning {
+		t.Fatalf("the next status is %+v, want running", got)
+	}
+	published := publisher.statusSnapshot()
+	if len(published) != 1 || published[0].status.State != StateRunning {
+		t.Fatalf("the next status published %+v, want the real running state", published)
+	}
+}
+
+// startSleepingDeploy starts a deploy whose up sleeps and waits until the
+// up has started, returning the channel its answer arrives on.
+func startSleepingDeploy(t *testing.T, tree *deployTree) <-chan error {
+	t.Helper()
+	tree.setMode(t, "sleep")
+	done := make(chan error, 1)
+	go func() {
+		_, err := tree.deploy.Deploy(context.Background(), tree.location())
+		done <- err
+	}()
+	waitFor(t, "the up to start", 15*time.Second, func() bool {
+		return strings.Contains(tree.dockerCalls(t), " up -d --build")
+	})
+	return done
+}
+
+func TestCancelWithACancelledContextStillCancelsTheRunningDeploy(t *testing.T) {
+	tree := runtimeTree(t)
+	publisher := &recordingPublisher{}
+	tree.deploy.SetPublisher(publisher)
+	done := startSleepingDeploy(t, tree)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	snapshot, err := tree.deploy.Cancel(ctx, tree.location())
+	if err != nil {
+		t.Fatalf("cancel with a cancelled context: %v", err)
+	}
+	if !snapshot.Running || snapshot.DeployID == "" {
+		t.Fatalf("cancel answered %+v, want the running deploy as it stood", snapshot)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("the cancelled deploy answered an error, want its report: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the deploy was not cancelled")
+	}
+	events := publisher.snapshot()
+	last := events[len(events)-1]
+	if last.Event != eventFinished || last.Report == nil || last.Report.Problem == nil || last.Report.Problem.ProcessKind != "canceled" {
+		t.Fatalf("last event is %+v, want finished with the cancelled up", last)
+	}
+}
+
+func TestStatusAndCancelAnswersAlwaysCarryDerivedAt(t *testing.T) {
+	tree := runtimeTree(t)
+	tree.deploy.SetPublisher(&recordingPublisher{})
+	check := func(what string, runtime RuntimeStatus) {
+		t.Helper()
+		if runtime.DerivedAt.IsZero() {
+			t.Errorf("%s answered %+v with a zero derivedAt", what, runtime)
+		}
+	}
+
+	for _, mode := range []string{"ok", "psdaemon", "psfail"} {
+		tree.setMode(t, mode)
+		status, err := tree.deploy.Status(context.Background(), tree.location())
+		if err != nil {
+			t.Fatalf("Status in mode %s: %v", mode, err)
+		}
+		check("Status in mode "+mode, status.Runtime)
+	}
+
+	for _, cancelled := range []bool{false, true} {
+		done := startSleepingDeploy(t, tree)
+		ctx, cancel := context.WithCancel(context.Background())
+		if cancelled {
+			cancel()
+		}
+		snapshot, err := tree.deploy.Cancel(ctx, tree.location())
+		cancel()
+		if err != nil {
+			t.Fatalf("Cancel (cancelled context %v): %v", cancelled, err)
+		}
+		check("Cancel", snapshot.Runtime)
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("the cancelled deploy answered an error, want its report: %v", err)
+			}
+		case <-time.After(30 * time.Second):
+			t.Fatal("the cancelled deploy never finished")
+		}
+		tree.clearCalls(t)
+	}
+
+	// The deploys generated compose.yaml, so a failing ps is now unknown.
+	tree.setMode(t, "psfail")
+	status, err := tree.deploy.Status(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("Status with ps failing beside a compose file", status.Runtime)
 }

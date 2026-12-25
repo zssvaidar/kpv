@@ -125,6 +125,15 @@ func (h *Hub) Publish(message ChannelMessage) {
 	}
 }
 
+// Subscribed reports whether at least one connection is subscribed to the
+// pipeline now. It is true only for the moment it is asked: a client can
+// subscribe or go away right after. The deploy service asks it before each
+// runtime status check, so a pipeline nobody watches costs no process. It
+// does not block on a client.
+func (h *Hub) Subscribed(pipeline PipelineID) bool {
+	return len(h.subscribers(pipeline)) > 0
+}
+
 // Connections is how many clients are connected. It is what the agent reports
 // and what a test waits on, so it is a count and not a list: a caller has no
 // business reaching a connection.

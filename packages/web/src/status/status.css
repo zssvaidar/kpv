@@ -1,0 +1,49 @@
+/* The runtime status badge and line (#35, slice 2). Every colour is a
+   light-dark() pair, as blocks.css does, and only repeats the word the
+   badge carries. */
+.status-badge {
+  --status-ink: light-dark(#59636e, #9198a1);
+  --status-surface: light-dark(#f6f8fa, #21262d);
+  --status-border: light-dark(#d1d9e0, #3d444d);
+  display: inline-block;
+  max-width: 12rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+  padding: 0 0.4rem;
+  border: 1px solid var(--status-border);
+  border-radius: 999px;
+  background: var(--status-surface);
+  color: var(--status-ink);
+  font-size: 0.75rem;
+  line-height: 1.4;
+}
+
+.status-badge[data-tone='ok'] {
+  --status-ink: light-dark(#1a7f37, #3fb950);
+  --status-surface: light-dark(#dafbe1, #12261e);
+  --status-border: light-dark(#4ac26b, #2ea043);
+}
+
+.status-badge[data-tone='pending'] {
+  --status-ink: light-dark(#9a6700, #d29922);
+  --status-surface: light-dark(#fff8c5, #272115);
+  --status-border: light-dark(#d4a72c, #9e6a03);
+}
+
+.status-badge[data-tone='down'] {
+  --status-ink: light-dark(#d1242f, #f85149);
+  --status-surface: light-dark(#ffebe9, #25171c);
+  --status-border: light-dark(#ff8182, #da3633);
+}
+
+.status-badge[data-tone='unknown'] {
+  border-style: dashed;
+}
+
+.status-summary {
+  margin: 0.25rem 0;
+  color: light-dark(#59636e, #9198a1);
+  font-size: 0.85rem;
+}

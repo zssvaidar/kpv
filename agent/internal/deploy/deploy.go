@@ -248,8 +248,9 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 // status tick (#35) and every container log follower (#34), which ends as
 // stopped. It marks the store closed first, so no tick and no follower
 // starts afterwards, then cancels all of them and waits: for the tick to
-// return, and for the followers within followerStopTimeout in total. It is
-// safe before Start and more than once; a later call returns at once.
+// return, and then for the followers, which get followerStopTimeout in
+// total once the tick has returned. It is safe before Start and more than
+// once; a later call returns at once.
 func (s *Store) Close() {
 	s.mu.Lock()
 	if s.closed {
@@ -269,7 +270,6 @@ func (s *Store) Close() {
 	for _, rec := range recs {
 		rec.requestStop(logReasonStopped)
 	}
-	deadline := time.Now().Add(followerStopTimeout)
 	s.baseCancel()
 	if tickCancel != nil {
 		tickCancel()
@@ -277,6 +277,7 @@ func (s *Store) Close() {
 	if tickDone != nil {
 		<-tickDone
 	}
+	deadline := time.Now().Add(followerStopTimeout)
 	for _, rec := range recs {
 		timer := time.NewTimer(max(0, time.Until(deadline)))
 		select {
@@ -384,9 +385,9 @@ func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report,
 	s.mu.Lock()
 	state.pipelineID = string(found.document.Pipeline.ID)
 	s.mu.Unlock()
-	// The deploy outcome puts this location on the derivation tick; the
-	// Service also watches it now so a status queried during the run is
-	// kept current afterwards.
+	// The deploy outcome records this location; the Service also records
+	// its pipeline id now, so the tick can derive it while the pipeline
+	// has a subscriber, during the run and afterwards.
 	s.watch(location, string(found.document.Pipeline.ID))
 
 	// Streaming starts once the run will produce a report: prerequisites

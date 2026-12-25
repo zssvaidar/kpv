@@ -235,27 +235,57 @@ Rules a change can break
   outcomes, `manifestWritten` and the problem sentence, then the preview
   reloads and choices reset; `changed`/`invalid` reload at once. Words are
   exhaustive records over the generated enums (`words.ts`)
-- the deploy view (`src/deploy/`, #32, slice 2): an opened pipeline shows
-  a `deploy-summary` beside the staged and generated summaries — the
-  Deploy button, or while running the step name with "… running" and a
-  Show deploy button — and a `DeployPanel` above the graph in both shell
-  branches, like `reviewPanel`/`generatedPanel`. A fixture pipeline has
-  no deploy entry. `deploy/controller.ts` mirrors the generated
-  controller (per opened entry, `setOnline`, a request-sequence guard):
-  it subscribes through the monitor on becoming online, fetches the
-  status query (`client.ts`'s `deployStatus`) to reconcile because the
-  channel has no replay, starts deploys only when online and idle, and
-  applies `deploy` events (`deploy/channel.ts` narrows the open payload
-  and refuses malformed ones whole) dropping `seq` at or below the last
-  applied for its deploy, gaps tolerated. Cancel is visible only while
-  running, disables once sent, and claims nothing until the `finished`
-  event arrives; neither Deploy nor Cancel asks a confirm question.
-  Words are exhaustive records over the deploy enums (`words.ts`). The
-  monitor stays the channel's only socket owner: `onMessage` registers
-  a handler (a malformed frame or a throwing handler reaches nobody
-  else) and `send` writes subscribe/unsubscribe commands on the open
-  socket; the controller unregisters and unsubscribes on dispose, which
-  the shell calls when the controller is replaced.
+- the deploy view (`src/deploy/`, #32, slice 2): an opened pipeline
+  shows a `deploy-summary` beside the staged and generated summaries —
+  the Deploy button, or while running the step name with "… running" and
+  a Show deploy button — and a `DeployPanel` above the graph in both
+  shell branches, like `reviewPanel`/`generatedPanel`. A fixture
+  pipeline has no deploy entry. `deploy/controller.ts` mirrors the
+  generated controller (per opened entry, `setOnline`, a
+  request-sequence guard): it takes one hold on the monitor's `watch` on
+  becoming online, kept through a disconnect (the monitor subscribes
+  again on reconnect) and released on dispose, fetches the status query
+  (`client.ts`'s `deployStatus`) to reconcile because the channel has no
+  replay, starts deploys only when online and idle, and applies `deploy`
+  events (`deploy/channel.ts` narrows the open payload and refuses
+  malformed ones whole) dropping `seq` at or below the last applied for
+  its deploy, gaps tolerated. Cancel is visible only while running,
+  disables once sent, and claims nothing until the `finished` event
+  arrives; neither Deploy nor Cancel asks a confirm question. Words are
+  exhaustive records over the deploy enums (`words.ts`). The monitor
+  stays the channel's only socket owner: `onMessage` registers a handler
+  (a malformed frame or a throwing handler reaches nobody else), and the
+  controller unregisters and releases its hold on dispose, which the
+  shell calls when the controller is replaced.
+- the runtime status (`src/status/`, #35, slice 2): one controller per
+  session (`status/controller.ts`, created in `shell/App.tsx` over the
+  client and the monitor) owns the status of every pipeline the page
+  shows. Its targets come from `statusTargets` in `shell/App.tsx`: the
+  opened entry, or, with nothing opened, the readable listed entries
+  with an id, in list order, while the list shows; else none, which
+  releases them. For each target it takes a hold on the monitor's
+  `watch`, then asks the status query (`client.ts`'s `deployStatus`)
+  once, because the channel has no replay and the agent pushes a status
+  only on change; after that only `status` pushes change a view. There
+  is no polling: no timer and no repeated query. At most `watchLimit`
+  (32) targets are watched, because the agent closes a connection above
+  64 subscriptions and the page stays well under that, and at most
+  `queryLimit` (4) queries are in flight, the rest waiting in order. A
+  push beats an answer still on its way: it cancels that query, whose
+  answer is then dropped. Every view that is not a known status says
+  Unknown and why — not checked yet, disconnected (with the connection
+  state), a shared id (targets that share an id cannot be told apart
+  on the channel, so they are neither watched nor queried), not watched
+  past the limit, a push the page cannot read, a refusal's sentence and
+  a request problem. `derivedAt` values are never compared to decide
+  which status is newer; the time is shown in UTC, built from UTC parts
+  (`checkedAt`). Words are exhaustive records over the generated enums
+  and a switch over the view kinds (`status/words.ts`), the word
+  carrying the meaning and the badge colour only repeating it. The
+  badge (`StatusBadge.tsx`) is in every node's status slot
+  (`graph/PipelineGraph.tsx`), a line (`StatusLine`) sits beside the
+  deploy summary, and the badge is in each list row
+  (`pipelines/PipelinesScreen.tsx`). A fixture pipeline has none
 - the sampled messages section (`src/metadata/`, #31): an opened pipeline
   shows a `sample-summary` button beside the staged, generated and deploy
   summaries, which opens `SampledMessages` in the bottom panel (the shell's
@@ -315,7 +345,10 @@ Rules a change can break
 - `src/connection/monitor.ts` holds the connection state the status bar shows.
   The channel WebSocket is the liveness signal; on a drop one request says why,
   and it reconnects with backoff (`backoff.ts`: 250ms doubling to 10s) unless
-  it was a rejection
+  it was a rejection. It owns the channel subscriptions through `watch`: it
+  counts holders per pipeline, sends subscribe for the first and unsubscribe
+  after the last release, and subscribes every held id again on each open
+  before the state becomes connected
 
 Development (`pnpm dev`, `dev/`)
 

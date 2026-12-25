@@ -14,6 +14,11 @@ import type { PipelinesActions, PipelinesState } from './controller.ts';
 import { fixtureList, pipelinesFixtures } from './fixtures.ts';
 import { OpenFailureView, PipelinesView } from './PipelinesScreen.tsx';
 import {
+  statusKey,
+  type StatusView,
+  type StatusViews,
+} from '../status/controller.ts';
+import {
   emptyRootWords,
   noRootsWords,
   pipelinesErrorTitles,
@@ -328,5 +333,121 @@ describe('a failed open', () => {
     );
     expect(text(html)).toContain(unreadableWords.schema);
     expect(text(html)).toContain('/processingSteps/0/configuration');
+  });
+});
+
+describe('the runtime status of the entries (#35)', () => {
+  const list = fixtureList('every-state');
+  const single = statusKey({ root: '/home/user/code/single' }, 'single');
+  const withViews = (views: StatusViews) =>
+    renderToStaticMarkup(
+      <PipelinesView
+        state={{ ...base, list }}
+        actions={actions}
+        statuses={views}
+      />,
+    );
+  const singleEntry = (html: string) => {
+    const items = html.split('<li class="pipeline-entry"');
+    const found = items.find((item) => item.includes('>single<'));
+    if (found === undefined) throw new Error('no entry single');
+    return found;
+  };
+  const known = (status: Record<string, unknown>): StatusView =>
+    ({
+      kind: 'known',
+      status: { derivedAt: '2026-12-19T10:00:00Z', ...status },
+    }) as StatusView;
+
+  it('shows each of the six states on an entry, and why where it is not plain', () => {
+    const cases: [StatusView, string, string, string | null][] = [
+      [
+        known({ state: 'neverDeployed' }),
+        'neverDeployed',
+        'Never deployed',
+        null,
+      ],
+      [known({ state: 'stopped' }), 'stopped', 'Stopped', null],
+      [known({ state: 'running' }), 'running', 'Running', null],
+      [known({ state: 'restarting' }), 'restarting', 'Restarting', null],
+      [
+        known({ state: 'failed', exitCode: 137 }),
+        'failed',
+        'Failed',
+        'Failed: a container exited with code 137.',
+      ],
+      [
+        known({ state: 'unknown', reason: 'notInstalled' }),
+        'unknown',
+        'Unknown',
+        'Unknown. Docker is not installed.',
+      ],
+    ];
+    for (const [view, state, label, why] of cases) {
+      const entry = singleEntry(withViews(new Map([[single, view]])));
+      expect(entry, state).toContain(
+        `<span class="status-badge" data-state="${state}"`,
+      );
+      expect(entry, state).toMatch(new RegExp(`>${label}</span>`));
+      if (why === null) {
+        expect(entry, state).not.toContain('entry-status');
+      } else {
+        expect(text(entry), state).toContain(why);
+      }
+    }
+  });
+
+  it('shows Unknown for an entry with no view yet, without a sentence', () => {
+    const entry = singleEntry(withViews(new Map()));
+    expect(entry).toContain('data-state="unknown"');
+    expect(entry).toContain('>Unknown</span>');
+    expect(entry).not.toContain('entry-status');
+  });
+
+  it('says the duplicate sentence on both entries sharing an id', () => {
+    const views: StatusViews = new Map([
+      [
+        statusKey(
+          { root: '/home/user/code/app', directory: 'billing' },
+          'orders-to-billing',
+        ),
+        { kind: 'duplicate' },
+      ],
+      [
+        statusKey(
+          { root: '/home/user/code/other', directory: 'copy' },
+          'Orders-To-Billing',
+        ),
+        { kind: 'duplicate' },
+      ],
+    ]);
+    const html = withViews(views);
+    const sentence =
+      'Unknown: another pipeline has this id, so its status cannot be told apart.';
+    expect(text(entryHtml(html, 'Orders to billing'))).toContain(sentence);
+    expect(text(entryHtml(html, 'Orders-To-Billing'))).toContain(sentence);
+  });
+
+  it('draws no badge on an unreadable entry', () => {
+    const html = withViews(new Map());
+    for (const directory of [
+      'broken-yaml',
+      'hand-edited',
+      'huge',
+      'linked',
+      'not-a-file',
+      'private',
+    ]) {
+      expect(entryHtml(html, directory), directory).not.toContain(
+        'status-badge',
+      );
+    }
+    expect(html.match(/class="status-badge"/g)).toHaveLength(3);
+  });
+
+  it('draws no badge without the views', () => {
+    const html = render({ list });
+    expect(html).not.toContain('status-badge');
+    expect(html).not.toContain('entry-status');
   });
 });

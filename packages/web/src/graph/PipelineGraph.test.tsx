@@ -40,6 +40,29 @@ describe('PipelineGraph', () => {
     ]);
   });
 
+  it('puts a status on every node, custom code included, and no slot without one', () => {
+    const withStatus = renderToStaticMarkup(
+      <PipelineGraph
+        pipeline={graphFixtures['every-block-type']}
+        selected={null}
+        onSelect={() => undefined}
+        onEdit={() => undefined}
+        status={<span className="test-status">Running</span>}
+      />,
+    );
+    const nodes = [
+      ...withStatus.matchAll(/class="block-node" data-type="([^"]+)"/g),
+    ].map((match) => match[1]);
+    const slots = [
+      ...withStatus.matchAll(
+        /<span class="block-status"><span class="test-status">Running<\/span><\/span>/g,
+      ),
+    ];
+    expect(nodes).toContain('customCode');
+    expect(slots).toHaveLength(nodes.length);
+    expect(render(null)).not.toContain('block-status');
+  });
+
   it("draws each node with its block's own component", () => {
     const html = render(null);
     const types = [
