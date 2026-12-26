@@ -112,7 +112,7 @@ func unparseableAnswer(source []byte, warning string) []byte {
 
 // codeFindings runs Check over document with read and parsers, and answers
 // only the custom-code findings.
-func codeFindings(t *testing.T, ctx context.Context, document string, read func(string) ([]byte, error), parsers map[pipeline.Language]*parser.Parser) []Finding {
+func codeFindings(ctx context.Context, t *testing.T, document string, read func(string) ([]byte, error), parsers map[pipeline.Language]*parser.Parser) []Finding {
 	t.Helper()
 	var out []Finding
 	for _, finding := range Check(ctx, Input{JSON: []byte(document), ReadSource: read, Parsers: parsers}) {
@@ -165,7 +165,7 @@ func TestValidCustomCodeHasNoFinding(t *testing.T) {
 				needProgram(t, c.program)
 			}
 			files := newSources(map[string]string{c.path: valid[c.language]})
-			findings := codeFindings(t, context.Background(), pipelineWith(c.language, customStep("enrich", c.path)), files.read, realParsers())
+			findings := codeFindings(context.Background(), t, pipelineWith(c.language, customStep("enrich", c.path)), files.read, realParsers())
 			if len(findings) != 0 {
 				t.Fatalf("valid code reported %+v", findings)
 			}
@@ -195,7 +195,7 @@ func TestASyntaxErrorIsOneSyntaxErrorOnThatStep(t *testing.T) {
 				needProgram(t, c.language.program)
 			}
 			files := newSources(map[string]string{c.language.path: c.text})
-			findings := codeFindings(t, context.Background(),
+			findings := codeFindings(context.Background(), t,
 				pipelineWith(c.language.language, customStep("enrich", c.language.path)), files.read, realParsers())
 			oneCodeFinding(t, findings, LevelError, KindSyntax, "enrich", messageSyntax)
 		})
@@ -222,7 +222,7 @@ func TestAReadErrorIsASourceErrorWithItsSentence(t *testing.T) {
 			t.Parallel()
 			files := newSources(nil)
 			files.failures["src/steps.py"] = c.err
-			findings := codeFindings(t, context.Background(), pipelineWith("python", customStep("enrich", "src/steps.py")), files.read, nil)
+			findings := codeFindings(context.Background(), t, pipelineWith("python", customStep("enrich", "src/steps.py")), files.read, nil)
 			oneCodeFinding(t, findings, LevelError, KindSource, "enrich", c.message)
 		})
 	}
@@ -238,7 +238,7 @@ func TestAMissingToolchainIsAWarningAndNoError(t *testing.T) {
 	}
 	for _, c := range languages[:2] {
 		files := newSources(map[string]string{c.path: "x"})
-		findings := codeFindings(t, context.Background(), pipelineWith(c.language, customStep("enrich", c.path)), files.read, parsers)
+		findings := codeFindings(context.Background(), t, pipelineWith(c.language, customStep("enrich", c.path)), files.read, parsers)
 		oneCodeFinding(t, findings, LevelWarning, KindSyntaxUnchecked, "enrich", messageSyntaxUnchecked)
 	}
 }
@@ -246,7 +246,7 @@ func TestAMissingToolchainIsAWarningAndNoError(t *testing.T) {
 func TestALanguageWithNoParserIsAWarning(t *testing.T) {
 	t.Parallel()
 	files := newSources(map[string]string{"src/steps.go": "package steps\n"})
-	findings := codeFindings(t, context.Background(), pipelineWith("go", customStep("enrich", "src/steps.go")), files.read,
+	findings := codeFindings(context.Background(), t, pipelineWith("go", customStep("enrich", "src/steps.go")), files.read,
 		map[pipeline.Language]*parser.Parser{pipeline.LanguagePython: pythonparser.New(parser.Options{})})
 	oneCodeFinding(t, findings, LevelWarning, KindSyntaxUnchecked, "enrich", messageSyntaxUnchecked)
 }
@@ -267,7 +267,7 @@ func TestAParserThatFailsIsAWarning(t *testing.T) {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			files := newSources(map[string]string{"src/steps.go": "package steps"})
-			findings := codeFindings(t, context.Background(), pipelineWith("go", customStep("enrich", "src/steps.go")), files.read,
+			findings := codeFindings(context.Background(), t, pipelineWith("go", customStep("enrich", "src/steps.go")), files.read,
 				map[pipeline.Language]*parser.Parser{pipeline.LanguageGo: failing})
 			oneCodeFinding(t, findings, LevelWarning, KindSyntaxUnchecked, "enrich", messageSyntaxUnchecked)
 		})
@@ -297,7 +297,7 @@ func TestAParserThatGivesUpOnValidCodeIsAWarning(t *testing.T) {
 				needProgram(t, c.language.program)
 			}
 			files := newSources(map[string]string{c.language.path: deep})
-			findings := codeFindings(t, context.Background(),
+			findings := codeFindings(context.Background(), t,
 				pipelineWith(c.language.language, customStep("enrich", c.language.path)), files.read, c.parsers)
 			oneCodeFinding(t, findings, LevelWarning, KindSyntaxUnchecked, "enrich", messageSyntaxUnchecked)
 		})
@@ -308,7 +308,7 @@ func TestOnePathIsReadOnceAndEachStepHasItsFinding(t *testing.T) {
 	t.Parallel()
 	needProgram(t, "python3")
 	files := newSources(map[string]string{"src/steps.py": "def enrich(:\n"})
-	findings := codeFindings(t, context.Background(),
+	findings := codeFindings(context.Background(), t,
 		pipelineWith("python", customStep("first", "src/steps.py"), customStep("second", "src/steps.py")), files.read, realParsers())
 	if files.calls["src/steps.py"] != 1 {
 		t.Errorf("the file was read %d times, want once", files.calls["src/steps.py"])
@@ -326,7 +326,7 @@ func TestOnePathIsReadOnceAndEachStepHasItsFinding(t *testing.T) {
 func TestACustomCodeReferenceOnAnotherStepTypeIsNotRead(t *testing.T) {
 	t.Parallel()
 	files := newSources(nil)
-	findings := codeFindings(t, context.Background(), pipelineWith("python",
+	findings := codeFindings(context.Background(), t, pipelineWith("python",
 		`{ "id": "only-paid", "type": "filter", "configuration": { "expression": "status == 'paid'" }, "customCode": { "path": "src/filter.py" } }`,
 	), files.read, realParsers())
 	if len(findings) != 0 || files.total() != 0 {
@@ -339,7 +339,7 @@ func TestACanceledCheckReadsNothingAndWarnsOnEachStep(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	files := newSources(map[string]string{"src/a.py": "x = 1\n", "src/b.py": "y = 2\n"})
-	findings := codeFindings(t, ctx, pipelineWith("python",
+	findings := codeFindings(ctx, t, pipelineWith("python",
 		customStep("first", "src/a.py"), customStep("second", "src/b.py"), customStep("third", "src/a.py"),
 	), files.read, realParsers())
 	if files.total() != 0 {
@@ -374,7 +374,7 @@ func TestCustomCodeIsParsedAndNeverRun(t *testing.T) {
 	made := filepath.Join(t.TempDir(), "made")
 	text := "import os\nopen(" + strconv.Quote(made) + ", \"w\").write(\"ran\")\nos.makedirs(" + strconv.Quote(made+"-dir") + ")\n"
 	files := newSources(map[string]string{"src/steps.py": text})
-	findings := codeFindings(t, context.Background(), pipelineWith("python", customStep("enrich", "src/steps.py")), files.read, realParsers())
+	findings := codeFindings(context.Background(), t, pipelineWith("python", customStep("enrich", "src/steps.py")), files.read, realParsers())
 	if len(findings) != 0 {
 		t.Fatalf("valid code reported %+v", findings)
 	}
@@ -506,6 +506,6 @@ func TestARealSyntaxErrorQuotesNothingOfTheFile(t *testing.T) {
 	t.Parallel()
 	needProgram(t, "python3")
 	files := newSources(map[string]string{"src/PATH_CANARY.py": "def TEXT_CANARY(:\n"})
-	findings := codeFindings(t, context.Background(), pipelineWith("python", customStep("enrich", "src/PATH_CANARY.py")), files.read, realParsers())
+	findings := codeFindings(context.Background(), t, pipelineWith("python", customStep("enrich", "src/PATH_CANARY.py")), files.read, realParsers())
 	oneCodeFinding(t, findings, LevelError, KindSyntax, "enrich", messageSyntax)
 }
