@@ -149,10 +149,7 @@ import {
   createImportController,
   type ImportController,
 } from '../import/controller.ts';
-import {
-  createImportEditing,
-  type ImportEditing,
-} from '../import/editing.ts';
+import { createImportEditing, type ImportEditing } from '../import/editing.ts';
 import { ImportedView, ImportFlowView } from '../import/ImportFlow.tsx';
 import { generatedEntry } from '../generated/choices.ts';
 import {

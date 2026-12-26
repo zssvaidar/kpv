@@ -345,7 +345,9 @@ describe('the drawn import', () => {
     const context = await shell();
     await drawn(context, 'a mapped python import');
     const html = context.render();
-    const controls = html.split('class="edit-controls import-edit-controls"')[1];
+    const controls = html.split(
+      'class="edit-controls import-edit-controls"',
+    )[1];
     expect(controls).toBeDefined();
     // Said once at the top: edits are staged, and the project changes only
     // when they are applied.
@@ -786,10 +788,13 @@ describe('editing the drawn import (#97)', () => {
     ],
   ];
 
-  it.each(failures)('says the %s failure in its own sentence', (_name, failure, words) => {
-    const html = view(graph, { failure });
-    expect(text(html)).toContain(words);
-  });
+  it.each(failures)(
+    'says the %s failure in its own sentence',
+    (_name, failure, words) => {
+      const html = view(graph, { failure });
+      expect(text(html)).toContain(words);
+    },
+  );
 
   it('says nothing was staged for every edit error kind', () => {
     for (const sentence of Object.values(importEditErrorWords)) {

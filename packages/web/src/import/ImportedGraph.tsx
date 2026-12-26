@@ -109,8 +109,7 @@ export function ImportedGraph(props: {
   );
   const onNodesChange = useCallback(
     (changes: NodeChange<MappedNode>[]) => {
-      const current =
-        nodes.find((node) => node.selected === true)?.id ?? null;
+      const current = nodes.find((node) => node.selected === true)?.id ?? null;
       const next = selectionAfter(current, changes);
       if (next === current) return;
       const block =

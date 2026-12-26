@@ -176,9 +176,9 @@ describe('editing a drawn import', () => {
     // The parsed block carries defaults the raw answer does not.
     const parsed = editing.current().pipeline.blocks[1]?.block ?? {};
     expect(Object.keys(parsed)).toContain('acks');
-    const raw = (editing.current().graph.pipeline as ReturnType<
-      typeof rawPipeline
-    >).blocks[1]?.block;
+    const raw = (
+      editing.current().graph.pipeline as ReturnType<typeof rawPipeline>
+    ).blocks[1]?.block;
     expect(raw).not.toHaveProperty('acks');
     changeDestination(editing, 'paid.v9');
     expect(
@@ -220,9 +220,7 @@ describe('editing a drawn import', () => {
     changeDestination(editing);
     agent
       .next('POST', '/api/imports/edit')
-      .answer(
-        json(409, { error: 'conflict', message: 'm', report: blocking }),
-      );
+      .answer(json(409, { error: 'conflict', message: 'm', report: blocking }));
     await agent.settle();
     expect(editing.current().failure).toEqual({ kind: 'conflict' });
     expect(editing.conflicts.current()).toMatchObject({
@@ -436,9 +434,7 @@ describe('editing a drawn import', () => {
     editing.select('kafkaDestination-1');
     editing.typeTopic('typed');
     editing.redraw();
-    agent
-      .next('POST', '/api/imports/graph')
-      .answer(json(200, graphOf(hashA)));
+    agent.next('POST', '/api/imports/graph').answer(json(200, graphOf(hashA)));
     await agent.settle();
     expect(editing.current().selected).toBe('kafkaDestination-1');
     expect(editing.current().topic).toBe('typed');

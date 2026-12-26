@@ -277,8 +277,7 @@ export const offerWords = {
   emptyTopic: 'A topic cannot be empty.',
   sameTopic: 'This is the topic it already has.',
   opaque: 'Code the tool cannot read is never changed.',
-  goSource:
-    'A Go Kafka source also creates the client, so it is not deleted.',
+  goSource: 'A Go Kafka source also creates the client, so it is not deleted.',
   noDestination:
     'A new Kafka destination is a copy of the last one, and this file has none.',
   noInsertTopic: 'Type a topic for the new destination first.',

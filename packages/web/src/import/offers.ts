@@ -9,11 +9,7 @@
 // and deleting a mapped stage. The agent has the last word on a delete: it
 // refuses one that would leave the rest of the file broken, and says why.
 
-import type {
-  ImportGraph,
-  ImportLanguage,
-  MappedPipeline,
-} from '@kpv/schema';
+import type { ImportGraph, ImportLanguage, MappedPipeline } from '@kpv/schema';
 
 import type { DrawableBlock } from '../blocks/BlockNode.tsx';
 import { controlWords, type Control } from '../review/controls.ts';
