@@ -1,9 +1,13 @@
-// Package predeploy runs the pre-deploy validation (#36, slice 1): the
-// pipeline schema's validation and the required-configuration checks the
-// generators would otherwise refuse later during generation, reported as
-// structured findings before a deploy writes the environment or
-// generates anything. It reads no file, starts nothing, builds nothing
-// and writes nothing.
+// Package predeploy runs the pre-deploy validation (#36): the pipeline
+// schema's validation, the required-configuration checks the generators
+// would otherwise refuse later during generation (expressions and field
+// paths that do not parse among them), the connection refusals
+// connectionenv answered, and a read and syntax check of each custom-code
+// file, reported as structured findings before a deploy writes the
+// environment or generates anything. It opens no file and starts no
+// process itself: it reads custom code through the reader it is given and
+// parses it through the parsers it is given, and never runs, imports or
+// builds it. It writes nothing.
 //
 // The wire shape is schema/deploy.schema.json's DeployFinding, whose
 // level and kind words this package mirrors as its own types so the
@@ -24,8 +28,7 @@ const (
 )
 
 // Kind names the check a finding came from. The values are
-// schema/deploy.schema.json's DeployFindingKind. Slice 1 emits
-// KindSchema and KindRequiredConfig only; the others arrive with slice 2.
+// schema/deploy.schema.json's DeployFindingKind.
 type Kind string
 
 // The finding kinds.
@@ -37,15 +40,15 @@ const (
 	// state itself.
 	KindRequiredConfig Kind = "requiredConfig"
 	// KindConnection is a connection reference that does not resolve to a
-	// usable connection (slice 2).
+	// usable connection.
 	KindConnection Kind = "connection"
-	// KindSyntax is custom-code text that does not parse (slice 2).
+	// KindSyntax is custom-code text that does not parse.
 	KindSyntax Kind = "syntax"
-	// KindSyntaxUnchecked is a syntax check that could not run because
-	// its language toolchain is absent; a warning only (slice 2).
+	// KindSyntaxUnchecked is a syntax check that could not run: its
+	// language has no parser, its toolchain is absent, or the parser
+	// failed on the file itself. A warning only, and never a pass.
 	KindSyntaxUnchecked Kind = "syntaxUnchecked"
-	// KindSource is a custom-code file the agent could not read
-	// (slice 2).
+	// KindSource is a custom-code file the agent could not read.
 	KindSource Kind = "source"
 )
 

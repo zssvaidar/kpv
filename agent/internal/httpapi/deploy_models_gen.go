@@ -108,16 +108,20 @@ func (j *DeployError) UnmarshalJSON(value []byte) error {
 // path. level is error (blocks the deploy) or warning (deployment proceeds). kind
 // names the check that produced it: schema (pipeline schema validation, including
 // duplicate step identifiers), requiredConfig (a required configuration beyond the
-// schema's own rules missing), connection (a connection reference that does not
-// resolve; slice 2), syntax (custom-code syntax that does not parse; slice 2),
-// syntaxUnchecked (a syntax check that cannot run because its language toolchain
-// is absent, a warning only; slice 2) or source (a custom-code file that cannot be
-// read; slice 2). Slice 1 emits schema and requiredConfig findings only. blockId
-// names the block the finding belongs to; it is absent for a pipeline-level
-// finding, never pointed at an arbitrary block.
+// schema's own rules missing, or an expression or field path that does not parse),
+// connection (a connection reference that does not resolve to a usable connection,
+// or a reserved environment variable name in the pipeline), syntax (custom-code
+// syntax that does not parse), syntaxUnchecked (a syntax check that could not run:
+// its program is absent, crashed or timed out, or it failed on the file itself; a
+// warning only) or source (a custom-code file that cannot be read). blockId names
+// the block the finding belongs to; it is absent for a schema finding about the
+// pipeline and for a connection finding about a reserved environment variable
+// name, and never points at an arbitrary block.
 type DeployFinding struct {
-	// The id of the block the finding belongs to. Absent when the finding belongs to
-	// the pipeline rather than a block.
+	// The id of the block the finding belongs to. Absent for a schema finding about
+	// the pipeline rather than a block, and for a connection finding about a reserved
+	// environment variable name, which the pipeline lists; present on every other
+	// finding.
 	BlockID *string `json:"blockId,omitempty,omitzero" yaml:"blockId,omitempty"`
 
 	// Kind corresponds to the JSON schema field "kind".
@@ -126,8 +130,10 @@ type DeployFinding struct {
 	// Level corresponds to the JSON schema field "level".
 	Level DeployFindingLevel `json:"level" yaml:"level"`
 
-	// A fixed sentence for the finding's kind and cause, the same for every finding
-	// of that kind and cause.
+	// A fixed sentence for the finding's kind and cause. Its one variable part is a
+	// KPV_ variable name, in the two connection sentences about a value that cannot
+	// be used and a reserved name; it never quotes a connection name, a value, a path
+	// or file content.
 	Message string `json:"message" yaml:"message"`
 }
 

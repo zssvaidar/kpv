@@ -234,7 +234,11 @@ What a schema change can break without the change looking wrong
   clean, a stop with no findings, `output` only on the up, down and
   cleanup steps, the validation step failed exactly when an error-level
   finding is reported and a stop having no validation step, `blockId`
-  absent exactly on a pipeline-level finding, `syntaxUnchecked` only
+  absent only on a schema finding about the pipeline and on the
+  connection finding whose message is exactly the reserved-name sentence
+  (`^the pipeline lists KPV_[A-Z0-9_]+, which is reserved for its
+connections, as an environment variable$`), and present on every other
+  finding, `syntaxUnchecked` only
   with warning and the other five finding kinds only with error, a
   problem exactly when a step failed and `validationFailed` only on a
   failed validation step; a problem's `generator` exactly with
@@ -254,10 +258,11 @@ What a schema change can break without the change looking wrong
   non-empty and 0 when empty) are held by
   `deploy-fixtures.test.ts` and `httpapi/deploy_fixtures_test.go` with
   `pairingViolations`; the fixtures include `deployFinding` cases with
-  every level and kind (the kinds slice 1 does not emit yet marked as
-  slice 2's), a pipeline-level finding without `blockId`, a blocked
-  validation report and a warning-only report that proceeds through all
-  six deploy steps (fixture-held until slice 2 emits warnings). A report
+  every level and kind, each with the agent's real sentence, a schema
+  finding and a reserved-name connection finding without `blockId`, a
+  blocked validation report and a warning-only report that proceeds
+  through all six deploy steps (the agent emits that warning when a
+  syntax check cannot run). A report
   never holds a credential value: the up, down and cleanup output is the
   bounded redacted tail, redacted by the service before it is returned
   (deploy/CLAUDE.md).

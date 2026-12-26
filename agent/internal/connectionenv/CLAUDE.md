@@ -26,7 +26,8 @@ fails here. `Reserved(side)` is that list for a caller.
 - the `KPV_` prefix is the tool's. A pipeline whose
   `runtimeConfiguration.environmentVariableNames` lists one of the table's
   names is refused by that name (`KindReservedName`) and never resolved;
-  reporting it as a pre-deploy finding is #36's
+  `Check` answers it before a deploy, and #36's validation reports it as a
+  connection finding with no block
 
 ## What one side becomes
 
@@ -119,6 +120,26 @@ ways:
   read back after the write and refused then. The write of the mapping's own
   values has happened by that point; the user's entry has not been touched,
   and `Apply` answers the report with the error
+
+## Check, before the .env
+
+`Mapping.Check(plan)` (#36) answers every refusal `Apply` would make before
+it touches the `.env`, without writing and without reading the file: each
+side's connection, source first (`KindConnectionNotFound`, and
+`KindInvalidValue` for a value that cannot be one variable, such as a SASL
+password with a line feed), then every name the pipeline reserves in the
+order it lists them (`KindReservedName`), also when a side's connection
+could not be resolved. Each refusal names the variable, the block and the
+connection, never a value, as `Apply`'s do. Deploy calls it in its
+validation step and hands the answer to `internal/predeploy`, which keeps
+only the block and the variable.
+
+What it leaves to `Apply`, because each needs the `.env`:
+`KindBootstrapMissing` (a block with no connection and no bootstrap line of
+the user's), a user line outside the marker block on a reserved name, and
+`KindEnvRefused`. A connection changed in the store between `Check` and
+`Apply` is caught by `Apply` too. `check_test.go` holds every refusal
+without the `.env`, no value in any of them, and the project unchanged.
 
 ## Credentials
 

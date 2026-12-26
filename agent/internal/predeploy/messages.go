@@ -24,4 +24,35 @@ const (
 	messageNoCustomCode      = "this custom-code step names no custom code file"
 	messageNoEntrypoint      = "this custom-code step names no entrypoint"
 	messageNoDeadLetterTopic = "this validate step routes invalid messages to a dead-letter topic but names none"
+	messageBadExpression     = "an expression in this step does not parse"
+	messageBadFieldPath      = "a field path in this step does not parse"
+)
+
+// The connection sentences. A connection name, a value and a path are never
+// in one; the one variable part, in the two that end with a variable, is a
+// KPV_ variable name from #89's table, which connectionenv takes its names
+// from (connectionVariable).
+const (
+	messageConnectionNotFound  = "this block names a connection the agent does not have"
+	messageConnectionUnchecked = "the connection of this block could not be checked"
+	// messageInvalidValuePrefix is followed by the variable's name.
+	messageInvalidValuePrefix = "the connection this block names holds a value that cannot be used for "
+	// messageReservedNamePrefix and messageReservedNameSuffix go around
+	// the variable's name.
+	messageReservedNamePrefix = "the pipeline lists "
+	messageReservedNameSuffix = ", which is reserved for its connections, as an environment variable"
+)
+
+// The custom-code sentences. A path, the file's content and a parser's
+// own message are never in one.
+const (
+	messageSourceNotFound       = "the custom code file this step names does not exist"
+	messageSourceLink           = "the custom code file this step names is a symbolic link, which is never followed"
+	messageSourceNotRegularFile = "the custom code file this step names is not a regular file"
+	messageSourceTooLarge       = "the custom code file this step names is larger than 1 MiB"
+	messageSourceNotText        = "the custom code file this step names is not UTF-8 text without a NUL"
+	messageSourceReserved       = "the custom code file this step names is one of the pipeline's own files, pipeline.yaml or kpv-messages.json"
+	messageSourceUnreadable     = "the custom code file this step names could not be read"
+	messageSyntax               = "this step's custom code does not parse"
+	messageSyntaxUnchecked      = "this step's custom code was not checked, because its syntax check could not run"
 )

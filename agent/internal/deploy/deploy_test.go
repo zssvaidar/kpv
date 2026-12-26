@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,8 +27,10 @@ import (
 	composepkg "github.com/zssvaidar/kpv/agent/internal/codegen/compose"
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/connections"
+	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/pythonparser"
 	"github.com/zssvaidar/kpv/agent/internal/secrets"
 	"github.com/zssvaidar/kpv/agent/internal/sourcetest"
 )
@@ -72,6 +75,13 @@ func newDeployTree(t *testing.T, dockerfile string) *deployTree {
 
 func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTree {
 	t.Helper()
+	return newDeployTreeParsing(t, runtime, image, pythonparser.New(parser.Options{}))
+}
+
+// newDeployTreeParsing is newDeployTreeWith with the Python parser the
+// test chose wired for validation.
+func newDeployTreeParsing(t *testing.T, runtime, image codegen.Generator, python *parser.Parser) *deployTree {
+	t.Helper()
 	base, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -109,7 +119,7 @@ func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTr
 	store := connections.Open(nil, nil, logger)
 	mapping := connectionenv.New(store, secrets.New(guard, logger))
 	tree.guard, tree.pipelines, tree.store, tree.mapping = guard, pipelines, store, mapping
-	tree.deploy = newStore(t, pipelines, guard, mapping, logger, runtime, image)
+	tree.deploy = newStoreParsing(t, pipelines, guard, mapping, logger, runtime, image, python)
 	t.Cleanup(tree.deploy.Close)
 	return tree
 }
@@ -118,8 +128,16 @@ func newDeployTreeWith(t *testing.T, runtime, image codegen.Generator) *deployTr
 // builds its own variants around the same pieces.
 func newStore(t *testing.T, pipelines *catalog.Catalog, guard *projectfs.Guard, mapping *connectionenv.Mapping, logger *slog.Logger, runtime, image codegen.Generator) *Store {
 	t.Helper()
+	return newStoreParsing(t, pipelines, guard, mapping, logger, runtime, image, pythonparser.New(parser.Options{}))
+}
+
+// newStoreParsing is newStore with the Python parser the test chose.
+func newStoreParsing(t *testing.T, pipelines *catalog.Catalog, guard *projectfs.Guard, mapping *connectionenv.Mapping, logger *slog.Logger, runtime, image codegen.Generator, python *parser.Parser) *Store {
+	t.Helper()
 	store, err := New(pipelines, guard, []LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: runtime},
+	}, []LanguageParser{
+		{Language: pipeline.LanguagePython, Parser: python},
 	}, func(location catalog.Location) []codegen.Generator {
 		return []codegen.Generator{image, composepkg.NewFor(location.Root, location.Directory)}
 	}, composepkg.ProjectName, mapping, logger)
@@ -541,10 +559,31 @@ func TestDeployValidationBlocksBeforeWriting(t *testing.T) {
 	}
 }
 
+// appendUserLine adds a line of the user's own to the pipeline's .env,
+// outside the kpv block, creating the file with mode 0600 when there is
+// none.
+func appendUserLine(t *testing.T, pipe, line string) {
+	t.Helper()
+	file, err := os.OpenFile(filepath.Join(pipe, ".env"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.WriteString(line + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := file.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A user line on a name the kpv block owns needs the .env, so it is
+// still the environment step's refusal: validation passes.
 func TestDeployEnvRefusalStopsBeforeGeneration(t *testing.T) {
 	tree := newDeployTree(t, fakeDockerfile)
 	tree.fakeDockerOnPath(t)
-	tree.writePipeline(t, "no-such-connection", "dst-conn")
+	tree.plaintextConnections(t)
+	tree.writePipeline(t, "src-conn", "dst-conn")
+	appendUserLine(t, tree.pipe, "KPV_SOURCE_BOOTSTRAP_SERVERS=mine")
 
 	report, err := tree.deploy.Deploy(context.Background(), tree.location())
 	if err != nil {
@@ -558,9 +597,13 @@ func TestDeployEnvRefusalStopsBeforeGeneration(t *testing.T) {
 			t.Errorf("%s is %s, want skipped", step, got.Status)
 		}
 	}
+	if got := stepOf(t, report, StepValidation); got.Status != StatusOK || len(report.Findings) != 0 {
+		t.Errorf("validation is %s with %+v, want ok with no finding", got.Status, report.Findings)
+	}
 	if report.Problem == nil || report.Problem.Kind != ProblemEnvironmentRefused ||
-		report.Problem.BlockID != "source" || report.Problem.Connection != "no-such-connection" {
-		t.Errorf("problem is %+v, want environmentRefused naming the block and connection", report.Problem)
+		report.Problem.Variable != "KPV_SOURCE_BOOTSTRAP_SERVERS" ||
+		report.Problem.BlockID != "source" || report.Problem.Connection != "src-conn" {
+		t.Errorf("problem is %+v, want environmentRefused naming the variable, block and connection", report.Problem)
 	}
 	if _, err := os.Lstat(filepath.Join(tree.pipe, "generated")); !os.IsNotExist(err) {
 		t.Error("an env refusal generated files")
@@ -866,6 +909,8 @@ func TestDeployTwiceRunsUpTwiceWithTheSameProject(t *testing.T) {
 func TestNewRefusesBadWiring(t *testing.T) {
 	tree := newDeployTree(t, fakeDockerfile)
 	pairs := []LanguageGenerator{{Language: pipeline.LanguagePython, Generator: fixtureRuntime()}}
+	python := pythonparser.New(parser.Options{})
+	parsers := []LanguageParser{{Language: pipeline.LanguagePython, Parser: python}}
 	factory := func(location catalog.Location) []codegen.Generator {
 		return []codegen.Generator{composepkg.NewFor(location.Root, location.Directory)}
 	}
@@ -874,29 +919,46 @@ func TestNewRefusesBadWiring(t *testing.T) {
 		make func() (*Store, error)
 	}{
 		{"nil catalog", func() (*Store, error) {
-			return New(nil, tree.guard, pairs, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(nil, tree.guard, pairs, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"nil guard", func() (*Store, error) {
-			return New(tree.pipelines, nil, pairs, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, nil, pairs, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"no pairs", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, nil, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, tree.guard, nil, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"nil generator", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Language: pipeline.LanguagePython}}, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Language: pipeline.LanguagePython}}, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"empty language", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Generator: fixtureRuntime()}}, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{{Generator: fixtureRuntime()}}, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"duplicate language", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, []LanguageGenerator{pairs[0], pairs[0]}, factory, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, tree.guard, []LanguageGenerator{pairs[0], pairs[0]}, parsers, factory, composepkg.ProjectName, tree.mapping, nil)
 		}},
 		{"nil factory", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, pairs, nil, composepkg.ProjectName, tree.mapping, nil)
+			return New(tree.pipelines, tree.guard, pairs, parsers, nil, composepkg.ProjectName, tree.mapping, nil)
 		}},
-		{"nil namer", func() (*Store, error) { return New(tree.pipelines, tree.guard, pairs, factory, nil, tree.mapping, nil) }},
+		{"nil namer", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, parsers, factory, nil, tree.mapping, nil)
+		}},
+		{"nil parser", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, []LanguageParser{{Language: pipeline.LanguagePython}}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"empty parser language", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, []LanguageParser{{Parser: python}, parsers[0]}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"duplicate parser language", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, []LanguageParser{parsers[0], parsers[0]}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"a generator without a parser", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, []LanguageParser{{Language: pipeline.LanguageGo, Parser: python}}, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
+		{"no parsers", func() (*Store, error) {
+			return New(tree.pipelines, tree.guard, pairs, nil, factory, composepkg.ProjectName, tree.mapping, nil)
+		}},
 		{"nil mapping", func() (*Store, error) {
-			return New(tree.pipelines, tree.guard, pairs, factory, composepkg.ProjectName, nil, nil)
+			return New(tree.pipelines, tree.guard, pairs, parsers, factory, composepkg.ProjectName, nil, nil)
 		}},
 	}
 	for _, c := range cases {
@@ -913,4 +975,163 @@ func readFile(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+// customCodeSteps is a processingSteps list of one custom-code step per
+// id, each naming the file of the same index.
+func customCodeSteps(ids, paths []string) string {
+	out := "processingSteps:\n"
+	for i, id := range ids {
+		out += "  - id: " + id + "\n    type: customCode\n    configuration:\n      entrypoint: run\n" +
+			"    customCode:\n      path: " + paths[i] + "\n"
+	}
+	return out
+}
+
+func (tree *deployTree) writeSource(t *testing.T, path, text string) {
+	t.Helper()
+	full := filepath.Join(tree.pipe, filepath.FromSlash(path))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A cancel while validation parses: the parser that waits for its
+// context makes the file a syntaxUnchecked warning, so validation is ok,
+// and the run stops at the environment step before the .env is written,
+// with no compose call. The parser signals that it has started, so the
+// cancel lands inside it without a sleep.
+func TestACancelDuringValidationStopsBeforeTheEnvironment(t *testing.T) {
+	for _, operation := range []Operation{OperationDeploy, OperationRecreate} {
+		t.Run(string(operation), func(t *testing.T) {
+			started := make(chan struct{})
+			var once sync.Once
+			waiting := parser.InProcess(func(ctx context.Context, _ []byte) ([]byte, error) {
+				once.Do(func() { close(started) })
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}, parser.Options{})
+			tree := newDeployTreeParsing(t, fixtureRuntime(), fixtureImage(fakeDockerfile), waiting)
+			tree.fakeDockerOnPath(t)
+			tree.plaintextConnections(t)
+			tree.writeSource(t, "src/enrich.py", "def run(message):\n    return message\n")
+			yaml := deployPipelineYAML("src-conn", "dst-conn") + customCodeSteps([]string{"enrich"}, []string{"src/enrich.py"})
+			if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(yaml), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before := sourcetest.Snapshot(t, tree.pipe)
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan struct{})
+			var report *Report
+			var err error
+			go func() {
+				defer close(done)
+				if operation == OperationRecreate {
+					report, err = tree.deploy.Recreate(ctx, tree.location())
+				} else {
+					report, err = tree.deploy.Deploy(ctx, tree.location())
+				}
+			}()
+			select {
+			case <-started:
+			case <-done:
+				t.Fatalf("the %s returned before the parser started: %+v, %v", operation, report, err)
+			}
+			cancel()
+			<-done
+			if err != nil {
+				t.Fatalf("a canceled %s answered an error, want its report: %v", operation, err)
+			}
+			if got := stepOf(t, report, StepValidation); got.Status != StatusOK {
+				t.Errorf("validation is %s, want ok (%+v)", got.Status, report.Steps)
+			}
+			if got := stepOf(t, report, StepEnvironment); got.Status != StatusFailed {
+				t.Errorf("environment is %s, want failed (%+v)", got.Status, report.Steps)
+			}
+			after := false
+			for _, step := range report.Steps {
+				if after && step.Status != StatusSkipped {
+					t.Errorf("%s is %s after the environment, want skipped", step.Step, step.Status)
+				}
+				after = after || step.Step == StepEnvironment
+			}
+			if len(report.Findings) != 1 || report.Findings[0].Level != "warning" ||
+				report.Findings[0].Kind != "syntaxUnchecked" ||
+				report.Findings[0].BlockID == nil || *report.Findings[0].BlockID != "enrich" {
+				t.Errorf("findings are %+v, want one syntaxUnchecked warning on enrich", report.Findings)
+			}
+			if p := report.Problem; p == nil || p.Kind != ProblemEnvironmentRefused || p.Paths != nil || p.Generator != "" ||
+				p.Variable != "" || p.BlockID != "" || p.Connection != "" || p.ProcessKind != "" {
+				t.Errorf("problem is %+v, want environmentRefused with no other field", report.Problem)
+			}
+			sameSnapshot(t, "a canceled "+string(operation), before, sourcetest.Snapshot(t, tree.pipe))
+			if calls := tree.dockerCalls(t); strings.Contains(calls, "compose -f") {
+				t.Errorf("a canceled %s ran compose:\n%s", operation, calls)
+			}
+		})
+	}
+}
+
+// One report with two errors and a warning, in Check's order: the
+// connection finding, then each custom-code step's in step order.
+func TestDeployReportsEveryFindingInOrder(t *testing.T) {
+	byContent := parser.InProcess(func(_ context.Context, source []byte) ([]byte, error) {
+		if strings.HasPrefix(string(source), "bad") {
+			answer, err := json.Marshal(map[string]any{
+				"contract": 1, "stages": []any{}, "status": "unparseable",
+				"unrecognized": []any{map[string]any{"range": map[string]any{"start": 0, "end": len(source)}}},
+				"warnings":     []any{map[string]any{"message": "invalid syntax"}},
+			})
+			return answer, err
+		}
+		return nil, errors.New("the parser failed")
+	}, parser.Options{})
+	tree := newDeployTreeParsing(t, fixtureRuntime(), fixtureImage(fakeDockerfile), byContent)
+	tree.fakeDockerOnPath(t)
+	tree.plaintextConnections(t)
+	tree.writeSource(t, "src/one.py", "bad")
+	tree.writeSource(t, "src/two.py", "crash")
+	yaml := deployPipelineYAML("no-such-connection", "dst-conn") +
+		customCodeSteps([]string{"one", "two"}, []string{"src/one.py", "src/two.py"})
+	if err := os.WriteFile(filepath.Join(tree.pipe, "pipeline.yaml"), []byte(yaml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := sourcetest.Snapshot(t, tree.pipe)
+
+	report, err := tree.deploy.Deploy(context.Background(), tree.location())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stepOf(t, report, StepValidation); got.Status != StatusFailed {
+		t.Errorf("validation is %s, want failed", got.Status)
+	}
+	if report.Problem == nil || report.Problem.Kind != ProblemValidationFailed {
+		t.Errorf("problem is %+v, want validationFailed", report.Problem)
+	}
+	want := []struct {
+		level, kind, block, message string
+	}{
+		{"error", "connection", "source", "this block names a connection the agent does not have"},
+		{"error", "syntax", "one", "this step's custom code does not parse"},
+		{"warning", "syntaxUnchecked", "two", "this step's custom code was not checked, because its syntax check could not run"},
+	}
+	if len(report.Findings) != len(want) {
+		t.Fatalf("findings are %+v, want %d", report.Findings, len(want))
+	}
+	for i, w := range want {
+		got := report.Findings[i]
+		if string(got.Level) != w.level || string(got.Kind) != w.kind ||
+			got.BlockID == nil || *got.BlockID != w.block || got.Message != w.message {
+			t.Errorf("finding %d is %+v, want %+v", i, got, w)
+		}
+	}
+	sameSnapshot(t, "a validation failure", before, sourcetest.Snapshot(t, tree.pipe))
+	if calls := tree.dockerCalls(t); strings.Contains(calls, "compose -f") {
+		t.Errorf("a validation failure ran compose:\n%s", calls)
+	}
 }
