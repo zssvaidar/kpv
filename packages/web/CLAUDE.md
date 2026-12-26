@@ -194,8 +194,11 @@ Rules a change can break
   save sends the pipeline the graph has now and the hash the open, or the last
   save, answered, so a `pipeline.yaml` changed on disk since it was opened is
   never written over: a `changed` answer is its own sentence, nothing was
-  written and the edits stay. Whether there is anything to save is a
-  comparison of what a save would write with what was last written
+  written and the edits stay. A save the conflict gate refuses while a tracked
+  source file does not parse (#44) is `saveFailure` `conflict`: its own
+  sentence, the edits kept unsaved, and its report in the conflict panel.
+  Whether there is anything to save is a comparison of what a save would
+  write with what was last written
   (`unsavedEdits`, `samePipeline` in `graph/edit.ts`), so an edit put back as
   it was counts as nothing to save; the baseline is the pipeline that was
   sent, not the one on screen when the answer arrives. Going back to the list
@@ -221,6 +224,8 @@ Rules a change can break
   `discardWorkcopy`, `removeSnapshot`, `listWorkcopies`), sends apply only
   when the person activates it with the revision drawn, and reads the review
   again after every action (a `changed` answer means it was out of date).
+  An apply the conflict gate refuses (#44) says nothing was applied and the
+  conflicts are under Conflicts, and its report opens the conflict panel.
   The diff model (`diff.ts`: lines with their own ending, so a CRLF or
   final-newline change shows changed lines named CRLF, LF or no final
   newline), the enabled controls (`controls.ts`; disabled while disconnected
@@ -230,6 +235,39 @@ Rules a change can break
   first where one holds typed code. Discard and removing a snapshot ask
   first. How QA stages changes for a check by hand is in
   `agent/internal/workcopy/CLAUDE.md`
+- the conflict page (`src/conflicts/`, #44): an opened pipeline shows a
+  `conflicts-summary` beside the generated summary, and its panel before the
+  review in both shell branches, whenever `conflictsEntry` (`controls.ts`)
+  says there is something to show: a file with a finding or not parsed, a
+  report that blocks the apply (the number of conflicts and that staged
+  changes are not applied until they are resolved), or a last read that failed
+  with a kind worth a sentence. `unavailable` (no parser for the pipeline's
+  language) and `notFound` are quiet, because every such pipeline would
+  otherwise carry one. A fixture pipeline has neither. The page never starts
+  tracking a file: `client.ts`'s `queryConflicts` sends no `path`, so a read
+  only rechecks what the agent already tracks, and an ordinary pipeline's
+  report has no files. Tracking a pipeline's custom code from here would make
+  every edit of it count as a conflict; what starts tracking is the tool's own
+  write-back (#97).
+  `conflicts/controller.ts` owns every request (`queryConflicts`,
+  `resolveConflicts`), one controller per opened entry. It reads the report on
+  becoming online, on show, on Check again, after a refused or unanswered
+  resolve, and after an apply or restore wrote files, and sends nothing while
+  offline or while a resolve runs. A refused apply or save carries the report
+  it was refused on, and the shell hands it to `refusedBy`, which opens the
+  panel on that report and sends nothing; the same report object is one
+  refusal. A resolve sends one stage, the one chosen in the panel. Keep the
+  source asks first (`confirm`, naming the stage and the file), because it
+  drops the version the tool held; Keep the graph does not ask, and is not
+  offered for a stage the tool holds no version of (`offeredChoices`), which
+  the agent would refuse. After Keep the source on a file with a staged change
+  the panel says to discard that change before the apply. Both versions are
+  shown setting by setting, and an unreadable version by its reason, never its
+  hash. Words are exhaustive records over the conflict enums (`words.ts`), and
+  no sentence may say the drawn graph or `pipeline.yaml` changed: "the graph"
+  in a report is the version the agent holds for this session, and a resolve
+  writes no project file. The controller, the controls and the panel rendered
+  to a string are tested without a DOM (`conflicts.test.tsx`)
 - the generated-files view (`src/generated/`, #70): an opened pipeline shows
   a `generated-summary` beside the staged summary whenever `generatedEntry`
   (`choices.ts`) says there is something to show \u2014 preview conflicts, or a
@@ -532,6 +570,21 @@ Development (`pnpm dev`, `dev/`)
   and status controllers against it: a stop, a second stop, a recreate, a
   recreate that fails before its down and one whose image does not build. It
   does not test Compose itself
+- `dev/conflicts.test.ts` (#44) starts the agent the same way, creates a Go
+  pipeline through the client and writes its `src/main.go` (one consumer, one
+  produce and a helper function the parser cannot read; the Go parser runs
+  inside the agent, so no python3 or node is needed). The page never starts
+  tracking, so the test does, with the one `GET /api/pipelines/conflicts` that
+  names a `path`. It drives the conflicts controller, the panel and the
+  pipelines controller against it: a topic changed in place, taken once
+  without blocking; a consumer inserted before the first, which shifts the
+  ordinals into conflicts with both versions, and the panel showing neither an
+  unreadable block's hash nor the helper's text; an apply refused on that
+  report; both choices until nothing blocks; and a save refused while the file
+  does not parse, sent once a source write repairs it. The inserted consumer
+  binds its client to a name: a bare `kgo.NewClient` call is code the parser
+  does not read, and shifts nothing. After every request it compares every
+  file in the project with what it last wrote there
 - `dev/graph.test.ts` starts the dev setup with the agent the same way
   (`startDev`'s `environment`, and its own Vite `cacheDir` because other dev
   tests run beside it on the same root) and opens the page in headless Chrome

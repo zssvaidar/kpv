@@ -8,6 +8,7 @@ import { useId } from 'react';
 import './review.css';
 
 import { problemWords } from '../blocks/source-buffer.ts';
+import { conflictErrorSentence } from '../conflicts/words.ts';
 import type { ReviewController, ReviewState } from './controller.ts';
 import { reviewControls } from './controls.ts';
 import type { DiffRow } from './diff.ts';
@@ -104,7 +105,15 @@ export function ReviewPanel(props: {
           {reviewWords.unreadable}
         </p>
       ) : null}
-      {state.failure === null ? null : (
+      {state.failure === null ? null : state.failure.kind === 'conflict' ? (
+        <div className="review-failure" role="alert" data-error="conflict">
+          <p>{reviewWords.conflict}</p>
+        </div>
+      ) : state.failure.kind === 'conflictError' ? (
+        <div className="review-failure" role="alert">
+          <p>{conflictErrorSentence(state.failure.error)}</p>
+        </div>
+      ) : (
         <div className="review-failure" role="alert">
           <p>{reviewErrorWords[state.failure.error.error]}</p>
           {state.failure.error.drift === undefined ? null : (

@@ -31,6 +31,10 @@
 
 import type {
   AuthorizedRoot,
+  ConflictError,
+  ConflictReport,
+  ConflictResolveRequest,
+  ConflictResolved,
   Connection,
   ConnectionDelete,
   ConnectionList,
@@ -95,6 +99,9 @@ import type {
 } from '@kpv/schema';
 import {
   authorizedRootSchema,
+  conflictErrorSchema,
+  conflictReportSchema,
+  conflictResolvedSchema,
   connectionListSchema,
   connectionNameListSchema,
   connectionSummarySchema,
@@ -339,11 +346,13 @@ export interface AgentClient {
    * which the next save sends. A `pipeline.yaml` that no longer has
    * `expectedSha256` is the `changed` error with the hash it has now, and
    * nothing is written; a pipeline the agent's schema check refuses is
-   * `invalid` with its problems. Nothing of the pipeline comes back.
+   * `invalid` with its problems. Nothing of the pipeline comes back. While
+   * a tracked source file does not parse the save is refused with the
+   * `ConflictError` `conflict` and its report (#44): `isConflictRefusal`.
    */
   savePipeline(
     save: PipelineSave,
-  ): Promise<AgentResult<PipelineSaved, PipelinesError>>;
+  ): Promise<AgentResult<PipelineSaved, PipelinesError | ConflictError>>;
   /**
    * One source file of a pipeline, its exact text and the SHA-256 of its
    * bytes: `GET /api/pipelines/source` (#87). The error's `error` is the
@@ -523,10 +532,12 @@ export interface AgentClient {
    * `POST /api/workcopies/apply` (#43). Sent only when the person activates
    * apply. `changed` means the review is out of date and nothing was
    * written; `drift` lists every file that differs, with nothing written.
+   * The conflict gate (#44) answers a `ConflictError` instead: `conflict`
+   * with the report it refused on (`isConflictRefusal`), or another kind.
    */
   applyWorkcopy(
     request: WorkcopyRevision,
-  ): Promise<AgentResult<WorkcopyReport, WorkcopyError>>;
+  ): Promise<AgentResult<WorkcopyReport, WorkcopyError | ConflictError>>;
   /** Puts a snapshot back: `POST /api/workcopies/restore` (#43). */
   restoreSnapshot(
     request: WorkcopySnapshot,
@@ -558,6 +569,24 @@ export interface AgentClient {
   resolveGenerated(
     request: GeneratedResolveRequest,
   ): Promise<AgentResult<GeneratedReport, GeneratedError>>;
+  /**
+   * What the last check made of one listed pipeline's tracked source files
+   * against the graph the agent holds for this session:
+   * `GET /api/pipelines/conflicts` (#44). Every tracked file is checked
+   * again. Never sends `path`, so it starts tracking nothing; a report with
+   * no files is the normal answer for an ordinary pipeline.
+   */
+  queryConflicts(
+    location: PipelineLocation,
+  ): Promise<AgentResult<ConflictReport, ConflictError>>;
+  /**
+   * Resolves stages by the person's choices:
+   * `POST /api/pipelines/conflicts/resolve` (#44). Every resolution is
+   * applied or none is; the answer carries the report as it now stands.
+   */
+  resolveConflicts(
+    request: ConflictResolveRequest,
+  ): Promise<AgentResult<ConflictResolved, ConflictError>>;
   /**
    * Deploys one listed pipeline: `POST /api/pipelines/deploy` (#32).
    * Answered with the final report at 200 whenever the deploy ran —
@@ -795,7 +824,7 @@ export function createAgentClient(
       return call(
         '/api/pipelines',
         pipelineSavedParser,
-        pipelinesErrorParser,
+        pipelinesOrConflictErrorParser,
         'PUT',
         body,
       );
@@ -1066,7 +1095,7 @@ export function createAgentClient(
       return call(
         '/api/workcopies/apply',
         workcopyReportParser,
-        workcopyErrorParser,
+        workcopyOrConflictErrorParser,
         'POST',
         revisionBody(request),
       );
@@ -1132,6 +1161,37 @@ export function createAgentClient(
         '/api/pipelines/generated/resolve',
         generatedReportParser,
         generatedErrorParser,
+        'POST',
+        body,
+      );
+    },
+
+    queryConflicts(location) {
+      const params = new URLSearchParams({ root: location.root });
+      if (location.directory !== undefined) {
+        params.set('directory', location.directory);
+      }
+      return call(
+        `/api/pipelines/conflicts?${params.toString()}`,
+        conflictReportParser,
+        conflictErrorParser,
+      );
+    },
+
+    resolveConflicts(request) {
+      const resolutions = request.resolutions.map((resolution) => ({
+        path: resolution.path,
+        blockId: resolution.blockId,
+        choice: resolution.choice,
+      })) as ConflictResolveRequest['resolutions'];
+      const body: ConflictResolveRequest =
+        request.directory === undefined
+          ? { root: request.root, resolutions }
+          : { root: request.root, directory: request.directory, resolutions };
+      return call(
+        '/api/pipelines/conflicts/resolve',
+        conflictResolvedParser,
+        conflictErrorParser,
         'POST',
         body,
       );
@@ -1338,6 +1398,73 @@ const importAnswerParser =
   importAnswerSchema as unknown as Parser<ImportAnswer>;
 const importErrorParser = importErrorSchema as unknown as Parser<ImportError>;
 
+// The conflict answers likewise, from schema/conflicts.schema.json (#44): a
+// report's directory, a file's hash, a finding's block ids and versions and
+// an error's reason and report are optional.
+const conflictReportParser =
+  conflictReportSchema as unknown as Parser<ConflictReport>;
+const conflictResolvedParser =
+  conflictResolvedSchema as unknown as Parser<ConflictResolved>;
+const conflictErrorParser =
+  conflictErrorSchema as unknown as Parser<ConflictError>;
+
+/**
+ * A parser that tries `first`, then `second`. For a route that answers its
+ * own error or a `ConflictError`: several kinds are in both, and those stay
+ * the route's own, so the route's parser goes first.
+ */
+function eitherParser<A, B>(
+  first: Parser<A>,
+  second: Parser<B>,
+): Parser<A | B> {
+  return {
+    safeParse(value) {
+      const one = first.safeParse(value);
+      return one.success ? one : second.safeParse(value);
+    },
+  };
+}
+
+const workcopyOrConflictErrorParser = eitherParser(
+  workcopyErrorParser,
+  conflictErrorParser,
+);
+const pipelinesOrConflictErrorParser = eitherParser(
+  pipelinesErrorParser,
+  conflictErrorParser,
+);
+
+/**
+ * Whether an error is the conflict gate's refusal: kind `conflict` with the
+ * report it refused on. What the page branches on, never the status or the
+ * message.
+ */
+export function isConflictRefusal(
+  error: unknown,
+): error is ConflictError & { error: 'conflict'; report: ConflictReport } {
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+  const candidate = error as { error?: unknown; report?: unknown };
+  return candidate.error === 'conflict' && candidate.report !== undefined;
+}
+
+/**
+ * Whether an apply's error is the route's own `WorkcopyError`, by the same
+ * parser that read it first; otherwise it is a `ConflictError`.
+ */
+export const isWorkcopyError = (
+  error: WorkcopyError | ConflictError,
+): error is WorkcopyError => workcopyErrorParser.safeParse(error).success;
+
+/**
+ * Whether a save's error is the route's own `PipelinesError`, by the same
+ * parser that read it first; otherwise it is a `ConflictError`.
+ */
+export const isPipelinesError = (
+  error: PipelinesError | ConflictError,
+): error is PipelinesError => pipelinesErrorParser.safeParse(error).success;
+
 const deployLocationBody = (location: PipelineLocation): PipelineLocation =>
   location.directory === undefined
     ? { root: location.root }
@@ -1364,7 +1491,8 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 /**
  * What a request body is: a RootRequest, a CreatePipelineRequest, a
  * connection create, update or delete, a source file write, a message set
- * save or delete (#28), an import request (#96), or a replay request (#30).
+ * save or delete (#28), an import request (#96), a replay request (#30), or
+ * a conflict resolve (#44).
  */
 type RequestBody =
   | { path: string }
@@ -1376,6 +1504,7 @@ type RequestBody =
   | WorkcopyRevisionRequest
   | WorkcopySnapshotRequest
   | GeneratedResolveRequest
+  | ConflictResolveRequest
   | DeployRequest
   | ImportRequest
   | ReplayRequest

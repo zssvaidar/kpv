@@ -257,11 +257,81 @@ describe('the review controller', () => {
   function started() {
     const agent = fakeAgent();
     const written: string[][] = [];
-    const review = createReviewController(agent.client, location, (paths) =>
-      written.push([...paths]),
+    const conflicts: unknown[] = [];
+    const review = createReviewController(
+      agent.client,
+      location,
+      (paths) => written.push([...paths]),
+      (report) => conflicts.push(report),
     );
-    return { agent, review, written };
+    return { agent, review, written, conflicts };
   }
+
+  const conflictReport = {
+    ...location,
+    files: [
+      {
+        path: 'src/main.py',
+        state: 'parsed',
+        sha256: 'd'.repeat(64),
+        findings: [
+          {
+            outcome: 'conflict',
+            reliability: 'reliable',
+            reason: 'keptGraph',
+            message: 'm',
+            blockId: 'filter-1',
+            graph: { expression: 'a' },
+            source: { expression: 'b' },
+          },
+        ],
+        messages: [],
+      },
+    ],
+    blocked: true,
+  };
+
+  it('tells its owner once of an apply the conflict gate refused, and writes nothing', async () => {
+    const { agent, review, written, conflicts } = started();
+    review.setOnline(true);
+    agent.next('GET', '/api/workcopies/review').answer(json(200, reviewOf()));
+    await agent.settle();
+    review.apply();
+    agent
+      .next('POST', '/api/workcopies/apply')
+      .answer(
+        json(409, { error: 'conflict', message: 'm', report: conflictReport }),
+      );
+    await agent.settle();
+    expect(conflicts).toEqual([conflictReport]);
+    expect(written).toEqual([]);
+    expect(review.current().failure).toEqual({
+      action: 'apply',
+      kind: 'conflict',
+    });
+    agent.next('GET', '/api/workcopies/review');
+  });
+
+  it('does not tell its owner of a drift, which is still listed', async () => {
+    const { agent, review, conflicts } = started();
+    review.setOnline(true);
+    agent.next('GET', '/api/workcopies/review').answer(json(200, reviewOf()));
+    await agent.settle();
+    review.apply();
+    const drift = {
+      error: 'drift',
+      message: 'm',
+      drift: [{ path: 'src/main.py', now: 'changed' }],
+    };
+    agent.next('POST', '/api/workcopies/apply').answer(json(409, drift));
+    await agent.settle();
+    expect(conflicts).toEqual([]);
+    expect(review.current().failure).toEqual({
+      action: 'apply',
+      kind: 'workcopy',
+      error: drift,
+    });
+  });
 
   it('reads nothing until online, then the review by root and directory', async () => {
     const { agent, review } = started();
@@ -314,7 +384,10 @@ describe('the review controller', () => {
       }),
     );
     await agent.settle();
-    expect(review.current().failure?.error.error).toBe('drift');
+    expect(review.current().failure).toMatchObject({
+      kind: 'workcopy',
+      error: { error: 'drift' },
+    });
     expect(written).toEqual([]);
     agent.next('GET', '/api/workcopies/review').answer(json(200, reviewOf()));
     await agent.settle();
@@ -421,6 +494,7 @@ describe('the review panel', () => {
       state({
         failure: {
           action: 'apply',
+          kind: 'workcopy',
           error: {
             error: 'drift',
             message: 'm',
@@ -462,11 +536,20 @@ describe('the review panel', () => {
     expect(html).toContain('Restore the snapshot');
   });
 
+  it('says an apply the conflict gate refused points to Conflicts', () => {
+    const html = draw(
+      state({ failure: { action: 'apply', kind: 'conflict' } }),
+    );
+    expect(html).toContain('data-error="conflict"');
+    expect(html).toContain(reviewWords.conflict);
+  });
+
   it("says a restore's drift against the apply, not the staging", () => {
     const html = draw(
       state({
         failure: {
           action: 'restore',
+          kind: 'workcopy',
           error: {
             error: 'drift',
             message: 'm',

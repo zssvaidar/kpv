@@ -304,6 +304,57 @@ describe('the pipelines controller', () => {
     expect(state.opened?.sha256).toBe(opened.sha256);
   });
 
+  it('keeps the edits unsaved on a conflict refusal, with its report, and a second save can be sent', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const edited = { ...openedPipeline, name: 'Edited' };
+    const report = {
+      root: '/home/user/code/app',
+      directory: 'billing',
+      files: [
+        {
+          path: 'main.py',
+          state: 'parseFailed',
+          sha256: 'd'.repeat(64),
+          findings: [],
+          messages: ['unexpected token'],
+        },
+      ],
+      blocked: true,
+    };
+    controller.save(edited);
+    agent
+      .next('PUT', '/api/pipelines')
+      .answer(json(409, { error: 'conflict', message: 'm', report }));
+    await agent.settle();
+    const state = controller.current();
+    expect(state.saveFailure).toEqual({ kind: 'conflict', report });
+    expect(state.saving).toBe(false);
+    expect(unsavedEdits(state, edited)).toBe(true);
+    expect(state.opened?.sha256).toBe(opened.sha256);
+    controller.save(edited);
+    expect(agent.next('PUT', '/api/pipelines').body).toMatchObject({
+      expectedSha256: opened.sha256,
+    });
+  });
+
+  it('reads another conflict answer as its own failure', async () => {
+    const { agent, controller } = setup();
+    controller.setOnline(true);
+    await listed(agent);
+    await openedAt(agent, controller);
+    const link = { error: 'link', message: 'm' };
+    controller.save({ ...openedPipeline, name: 'Edited' });
+    agent.next('PUT', '/api/pipelines').answer(json(409, link));
+    await agent.settle();
+    expect(controller.current().saveFailure).toEqual({
+      kind: 'conflictError',
+      error: link,
+    });
+  });
+
   it('reads another refusal as the error and an unanswered save as a problem', async () => {
     const { agent, controller } = setup();
     controller.setOnline(true);

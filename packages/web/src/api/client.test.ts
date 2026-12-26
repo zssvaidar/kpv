@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import shared from '../../../../schema/fixtures/replay-responses.json';
 import {
   createAgentClient,
+  isConflictRefusal,
   type AgentClient,
   type ClientEnvironment,
 } from './client.ts';
@@ -262,6 +263,21 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
       }),
   ],
   [
+    'queryConflicts',
+    (api) => api.queryConflicts({ root: '/home/user/code', directory: 'a' }),
+  ],
+  [
+    'resolveConflicts',
+    (api) =>
+      api.resolveConflicts({
+        root: '/home/user/code',
+        directory: 'a',
+        resolutions: [
+          { path: 'main.py', blockId: 'filter-1', choice: 'keepSource' },
+        ],
+      }),
+  ],
+  [
     'deployPipeline',
     (api) => api.deployPipeline({ root: '/home/user/code', directory: 'a' }),
   ],
@@ -349,11 +365,13 @@ describe('createAgentClient', () => {
       'previewGenerated',
       'probe',
       'probeConnection',
+      'queryConflicts',
       'readMessageSet',
       'readSource',
       'recreatePipeline',
       'removeSnapshot',
       'replayPipeline',
+      'resolveConflicts',
       'resolveGenerated',
       'restoreSnapshot',
       'reviewWorkcopy',
@@ -1702,6 +1720,210 @@ describe('the generated-files methods (#70)', () => {
         json(200, { ...preview, files: [{ path: 'x', status: 'written' }] }),
       ).api.previewGenerated({ root: '/x' }),
     ).toEqual({ kind: 'failed', status: 200 });
+  });
+});
+
+describe('the conflict methods and answers (#44)', () => {
+  const report = {
+    root: '/home/user/code',
+    directory: 'orders',
+    files: [
+      {
+        path: 'main.py',
+        state: 'parsed',
+        sha256: 'a'.repeat(64),
+        findings: [
+          {
+            outcome: 'conflict',
+            reliability: 'reliable',
+            reason: 'keptGraph',
+            message: 'm',
+            blockId: 'filter-1',
+            graph: { expression: 'a > 1' },
+            source: { expression: 'a > 2' },
+          },
+        ],
+        messages: [],
+      },
+    ],
+    blocked: true,
+  };
+  const refusal = { error: 'conflict', message: 'm', report };
+  const revision = 'a'.repeat(32);
+
+  it('queries with GET, the root and the directory only when defined, and never a path', async () => {
+    const { api, sent } = client(() => json(200, report));
+    expect(
+      await api.queryConflicts({
+        root: '/home/user/code',
+        directory: 'orders',
+      }),
+    ).toEqual({ kind: 'ok', value: report });
+    await api.queryConflicts({ root: '/home/user/single' });
+    const first = new URL(sent[0]?.url ?? '');
+    expect(first.pathname).toBe('/api/pipelines/conflicts');
+    expect(sent[0]?.init?.method).toBe('GET');
+    expect([...first.searchParams.entries()]).toEqual([
+      ['root', '/home/user/code'],
+      ['directory', 'orders'],
+    ]);
+    expect([...new URL(sent[1]?.url ?? '').searchParams.entries()]).toEqual([
+      ['root', '/home/user/single'],
+    ]);
+    for (const request of sent) {
+      expect(new URL(request.url).searchParams.has('path')).toBe(false);
+    }
+  });
+
+  it('resolves with POST and exactly the request fields, directory omitted when absent', async () => {
+    const resolved = {
+      resolved: 1,
+      report: { ...report, files: [], blocked: false },
+    };
+    const { api, sent } = client(() => json(200, resolved));
+    expect(
+      await api.resolveConflicts({
+        root: '/home/user/code',
+        directory: 'orders',
+        resolutions: [
+          {
+            path: 'main.py',
+            blockId: 'filter-1',
+            choice: 'keepGraph',
+            extra: 'dropped',
+          } as never,
+        ],
+      }),
+    ).toEqual({ kind: 'ok', value: resolved });
+    await api.resolveConflicts({
+      root: '/home/user/single',
+      resolutions: [{ path: 'a.py', blockId: 'map-2', choice: 'keepSource' }],
+    });
+    const shapes = sent.map((request) => [
+      new URL(request.url).pathname,
+      request.init?.method,
+      JSON.parse(request.init?.body as string) as unknown,
+    ]);
+    expect(shapes).toEqual([
+      [
+        '/api/pipelines/conflicts/resolve',
+        'POST',
+        {
+          root: '/home/user/code',
+          directory: 'orders',
+          resolutions: [
+            { path: 'main.py', blockId: 'filter-1', choice: 'keepGraph' },
+          ],
+        },
+      ],
+      [
+        '/api/pipelines/conflicts/resolve',
+        'POST',
+        {
+          root: '/home/user/single',
+          resolutions: [
+            { path: 'a.py', blockId: 'map-2', choice: 'keepSource' },
+          ],
+        },
+      ],
+    ]);
+  });
+
+  it('reads a ConflictError from both routes, and a body neither schema takes as failed', async () => {
+    const unavailable = { error: 'unavailable', message: 'm' };
+    expect(
+      await client(() => json(503, unavailable)).api.queryConflicts({
+        root: '/x',
+      }),
+    ).toEqual({ kind: 'error', status: 503, error: unavailable });
+    expect(
+      await client(() => json(409, refusal)).api.resolveConflicts({
+        root: '/x',
+        resolutions: [{ path: 'a.py', blockId: 'map-1', choice: 'keepSource' }],
+      }),
+    ).toEqual({ kind: 'error', status: 409, error: refusal });
+    expect(
+      await client(() => json(200, { files: [] })).api.queryConflicts({
+        root: '/x',
+      }),
+    ).toEqual({ kind: 'failed', status: 200 });
+  });
+
+  it("reads an apply's 409 conflict as a ConflictError with its report", async () => {
+    const result = await client(() => json(409, refusal)).api.applyWorkcopy({
+      root: '/r',
+      revision,
+    });
+    expect(result).toEqual({ kind: 'error', status: 409, error: refusal });
+    expect(result.kind === 'error' && isConflictRefusal(result.error)).toBe(
+      true,
+    );
+  });
+
+  it("keeps an apply's changed and drift as the WorkcopyError they are", async () => {
+    const drift = {
+      error: 'drift',
+      message: 'm',
+      drift: [{ path: 'src/a.py', now: 'changed' }],
+    };
+    const changed = { error: 'changed', message: 'm' };
+    for (const body of [drift, changed]) {
+      const result = await client(() => json(409, body)).api.applyWorkcopy({
+        root: '/r',
+        revision,
+      });
+      expect(result).toEqual({ kind: 'error', status: 409, error: body });
+      expect(result.kind === 'error' && isConflictRefusal(result.error)).toBe(
+        false,
+      );
+    }
+  });
+
+  it("reads a save's 409 conflict with its report, and keeps changed a PipelinesError", async () => {
+    const save = {
+      root: '/home/user/code',
+      directory: 'orders',
+      pipeline: { id: 'orders' } as never,
+      expectedSha256: 'a'.repeat(64),
+    };
+    const refused = await client(() => json(409, refusal)).api.savePipeline(
+      save,
+    );
+    expect(refused).toEqual({ kind: 'error', status: 409, error: refusal });
+    expect(refused.kind === 'error' && isConflictRefusal(refused.error)).toBe(
+      true,
+    );
+    const changed = { error: 'changed', message: 'm', sha256: 'c'.repeat(64) };
+    const stale = await client(() => json(409, changed)).api.savePipeline(save);
+    expect(stale).toEqual({ kind: 'error', status: 409, error: changed });
+    expect(stale.kind === 'error' && isConflictRefusal(stale.error)).toBe(
+      false,
+    );
+  });
+
+  it('answers failed for an apply or save body that matches neither error', async () => {
+    const neither = { error: 'conflict', message: 'm', drift: [] };
+    expect(
+      await client(() => json(409, neither)).api.applyWorkcopy({
+        root: '/r',
+        revision,
+      }),
+    ).toEqual({ kind: 'failed', status: 409 });
+    expect(
+      await client(() => json(409, neither)).api.savePipeline({
+        root: '/r',
+        pipeline: { id: 'p' } as never,
+        expectedSha256: 'a'.repeat(64),
+      }),
+    ).toEqual({ kind: 'failed', status: 409 });
+  });
+
+  it('calls a refusal only kind conflict with a report', () => {
+    expect(isConflictRefusal(refusal)).toBe(true);
+    expect(isConflictRefusal({ error: 'conflict', message: 'm' })).toBe(false);
+    expect(isConflictRefusal({ error: 'unavailable', message: 'm' })).toBe(
+      false,
+    );
   });
 });
 

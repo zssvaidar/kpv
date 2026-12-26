@@ -100,6 +100,8 @@ function setup(probes: AgentResult<null>[]) {
     removeSnapshot: () => Promise.reject(new Error('not used')),
     previewGenerated: () => Promise.reject(new Error('not used')),
     resolveGenerated: () => Promise.reject(new Error('not used')),
+    queryConflicts: () => Promise.reject(new Error('not used')),
+    resolveConflicts: () => Promise.reject(new Error('not used')),
     deployPipeline: () => Promise.reject(new Error('not used')),
     stopPipeline: () => Promise.reject(new Error('not used')),
     recreatePipeline: () => Promise.reject(new Error('not used')),
