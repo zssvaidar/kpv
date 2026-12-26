@@ -94,6 +94,8 @@ export const conflictsWords = {
     'Nothing was applied: these conflicts have to be resolved first.',
   refusedSave:
     'Nothing was saved: a source file does not parse. Fix the file, then save again.',
+  refusedEdit:
+    'Nothing was staged: these conflicts have to be resolved first.',
   keepGraph: 'Keep the graph version',
   keepSource: 'Keep the source version',
   inGraph: 'In the graph',

@@ -1,8 +1,9 @@
-// The conflict page of an opened pipeline (#44): every tracked source file by
-// path with what the last check found, the two versions of each conflicting
-// stage side by side, and the choices the agent takes. It draws the state its
-// controller owns and reports what the person activates; it sends nothing
-// itself. It edits no source and no configuration, and merges nothing.
+// The conflict page of an opened pipeline (#44) or of an import (#97): every
+// tracked source file by path with what the last check found, the two
+// versions of each conflicting stage side by side, and the choices the agent
+// takes. It draws the state its controller owns and reports what the person
+// activates; it sends nothing itself. It edits no source and no
+// configuration, and merges nothing.
 
 import { useId } from 'react';
 
@@ -12,7 +13,11 @@ import type { ConflictChoice, ConflictFinding } from '@kpv/schema';
 
 import { problemWords } from '../blocks/source-buffer.ts';
 import { controlWords } from '../review/controls.ts';
-import type { ConflictsController, ConflictsState } from './controller.ts';
+import type {
+  ConflictsController,
+  ConflictsState,
+  RefusedAction,
+} from './controller.ts';
 import { offeredChoices, resolveControl } from './controls.ts';
 import {
   conflictErrorSentence,
@@ -70,6 +75,15 @@ function opaqueVersion(
     reason: typeof version.reason === 'string' ? version.reason : undefined,
   };
 }
+
+/** What the panel says about the action the conflict gate refused. */
+const refusedWords: Record<RefusedAction, string> = {
+  apply: conflictsWords.refusedApply,
+  save: conflictsWords.refusedSave,
+  edit: conflictsWords.refusedEdit,
+};
+
+const noPaths: readonly string[] = [];
 
 const valueText = (value: unknown): string =>
   typeof value === 'string'
@@ -180,11 +194,18 @@ export function ConflictsPanel(props: {
   /** The connection state's words while disconnected, else null. */
   offline: string | null;
   confirm: (question: string) => boolean;
-  /** The paths the working copy has staged changes for. */
-  stagedPaths: readonly string[];
-  onOpenFile: (path: string) => void;
+  /**
+   * The paths the working copy has staged changes for, for the advice after
+   * Keep the source; an import passes none, because its resolve stages a new
+   * text itself.
+   */
+  stagedPaths?: readonly string[];
+  /** Opens a file in the code view; without it a path is plain text. */
+  onOpenFile?: (path: string) => void;
 }) {
-  const { state, actions, offline, confirm, stagedPaths } = props;
+  const { state, actions, offline, confirm } = props;
+  const stagedPaths = props.stagedPaths ?? noPaths;
+  const onOpenFile = props.onOpenFile;
   const reasonId = useId();
   const control = resolveControl(offline, state.busy !== null);
   const report = state.report;
@@ -213,9 +234,7 @@ export function ConflictsPanel(props: {
       </div>
       {state.refused === null ? null : (
         <p className="conflicts-refusal" role="alert">
-          {state.refused === 'apply'
-            ? conflictsWords.refusedApply
-            : conflictsWords.refusedSave}
+          {refusedWords[state.refused]}
         </p>
       )}
       {offline === null ? null : (
@@ -267,13 +286,13 @@ export function ConflictsPanel(props: {
           {files.map((file) => (
             <li key={file.path} data-state={file.state}>
               <h3>
-                {file.state === 'missing' ? (
+                {file.state === 'missing' || onOpenFile === undefined ? (
                   <code>{file.path}</code>
                 ) : (
                   <button
                     type="button"
                     className="conflicts-open"
-                    onClick={() => props.onOpenFile(file.path)}
+                    onClick={() => onOpenFile(file.path)}
                   >
                     {file.path}
                   </button>

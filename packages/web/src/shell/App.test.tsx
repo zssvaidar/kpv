@@ -48,6 +48,9 @@ import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
 import { createSourcesController } from './sources.ts';
 import { createStatusController } from '../status/controller.ts';
+import { createImportController } from '../import/controller.ts';
+import { createImportEditing } from '../import/editing.ts';
+import { answerGraph, fixtureDetection } from '../import/fixtures.ts';
 
 // What a person reads, without the markup: React escapes quotes in text.
 const text = (html: string) =>
@@ -1943,5 +1946,153 @@ describe('the runtime status in the pipeline list (#35)', () => {
     expect(text(html)).toContain(
       'Unknown: another pipeline has this id, so its status cannot be told apart.',
     );
+  });
+});
+
+describe('the staged changes and conflicts of an import (#97)', () => {
+  const location = { root: '/home/user/code/app', directory: 'legacy-worker' };
+  const staged = {
+    ...location,
+    revision: 'a'.repeat(32),
+    files: [
+      {
+        path: 'main.py',
+        change: 'modified',
+        state: 'ready',
+        baseText: 'a\n',
+        stagedText: 'b\n',
+      },
+    ],
+    unreadable: false,
+    snapshots: [],
+  };
+  const blocked = {
+    ...location,
+    files: [
+      {
+        path: 'main.py',
+        state: 'parsed',
+        sha256: 'a'.repeat(64),
+        findings: [
+          {
+            outcome: 'conflict',
+            reliability: 'reliable',
+            reason: 'keptGraph',
+            message: 'm',
+            blockId: 'kafkaDestination-1',
+            graph: { topic: 'billing.v2' },
+            source: { topic: 'billing.v3' },
+          },
+        ],
+        messages: [],
+      },
+    ],
+    blocked: true,
+  };
+
+  /** A drawn import with something staged and a blocking conflict. */
+  async function drawnImport(options: { open?: boolean } = {}) {
+    const agent = fakeAgent();
+    const imports = createImportController(agent.client);
+    imports.setOnline(true);
+    agent.next('GET', '/api/imports').answer(json(200, { roots: [] }));
+    await agent.settle();
+    imports.start(location);
+    agent
+      .next('GET', '/api/imports/detect')
+      .answer(json(200, fixtureDetection('candidates found')));
+    await agent.settle();
+    imports.choose('main.py');
+    imports.confirm();
+    agent
+      .next('POST', '/api/imports/graph')
+      .answer(json(200, answerGraph('a mapped python import')));
+    await agent.settle();
+    const imported = imports.current().imported;
+    if (imported === null) throw new Error('nothing was drawn');
+    const editing = createImportEditing(agent.client, imported);
+    editing.setOnline(true);
+    agent.next('GET', '/api/workcopies/review').answer(json(200, staged));
+    agent.next('GET', '/api/pipelines/conflicts').answer(json(200, blocked));
+    await agent.settle();
+    if (options.open === true) {
+      editing.review.show();
+      editing.conflicts.show();
+      agent.next('GET', '/api/workcopies/review').answer(json(200, staged));
+      agent.next('GET', '/api/pipelines/conflicts').answer(json(200, blocked));
+      await agent.settle();
+    }
+    const render = (connected = true) =>
+      renderToStaticMarkup(
+        <Shell
+          state={
+            connected
+              ? { status: 'connected' }
+              : { status: 'unreachable', retryInMs: 1000 }
+          }
+          client={null}
+          imports={imports}
+          importEditing={editing}
+        />,
+      );
+    return { agent, editing, render };
+  }
+
+  it('shows the staged and the conflicts summaries above the graph, connected and not', async () => {
+    const { render } = await drawnImport();
+    for (const connected of [true, false]) {
+      const html = render(connected);
+      expect(html).toContain('class="staged-summary"');
+      expect(text(html)).toContain(reviewWords.staged(1));
+      expect(html).toContain('class="conflicts-summary"');
+      expect(text(html)).toContain(conflictsEntry.count(1));
+      expect(html.indexOf('class="conflicts-summary"')).toBeLessThan(
+        html.indexOf('data-imported="true"'),
+      );
+    }
+  });
+
+  it('draws the conflicts panel before the review once opened, connected and not', async () => {
+    const { render } = await drawnImport({ open: true });
+    for (const connected of [true, false]) {
+      const html = render(connected);
+      expect(html).toContain('class="conflicts"');
+      expect(html).toContain(conflictsWords.keepGraph);
+      expect(text(html)).toContain(reviewWords.title);
+      expect(html.indexOf('class="conflicts"')).toBeLessThan(
+        html.indexOf(reviewWords.title),
+      );
+      expect(html.indexOf('class="conflicts"')).toBeLessThan(
+        html.indexOf('data-imported="true"'),
+      );
+    }
+  });
+
+  it('opens no file from the conflicts panel: the path is plain text', async () => {
+    const { render } = await drawnImport({ open: true });
+    const html = render();
+    expect(html).not.toContain('class="conflicts-open"');
+    expect(html).toContain('<code>main.py</code>');
+  });
+
+  it('says nothing was staged when an edit was refused on conflicts', async () => {
+    const { editing, render } = await drawnImport();
+    editing.conflicts.refusedBy('edit', blocked as never);
+    expect(text(render())).toContain(conflictsWords.refusedEdit);
+  });
+
+  it('shows none of what belongs to a pipeline', async () => {
+    const { render } = await drawnImport({ open: true });
+    const html = render();
+    for (const name of [
+      'pipeline-save',
+      'generated-summary',
+      'deploy-summary',
+      'sample-summary',
+      'messages-summary',
+      'replay-summary',
+    ]) {
+      expect(html).not.toContain(`class="${name}"`);
+    }
   });
 });
