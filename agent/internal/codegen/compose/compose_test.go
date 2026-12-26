@@ -267,63 +267,115 @@ func TestARunWritesComposeYAMLAndTouchesNothingElse(t *testing.T) {
 	sameSnapshot(t, "everything outside generated/", before, p.outside(t))
 }
 
+// hostPipeline is fullPipeline in host network mode.
+var hostPipeline = strings.Replace(fullPipeline, `"networkMode": "docker"`, `"networkMode": "host"`, 1)
+
 // TestTheEmittedYAMLIsExactlyTheBriefedShape parses the emitted bytes and
-// holds them to the one structure #21 briefs: one service, the fixed build
-// reference, the pipeline-root env file, a named bridge network, and no
-// ports, no environment values and no version key anywhere.
+// holds them to the one structure #21 briefs for each network mode: one
+// service, the fixed build reference and the pipeline-root env file; in
+// docker mode a named bridge network and the host as host.docker.internal,
+// in host mode the host's network and no network or extra host anywhere;
+// and in both no ports, no environment values and no version key anywhere.
 func TestTheEmittedYAMLIsExactlyTheBriefedShape(t *testing.T) {
 	t.Parallel()
-	p := newProject(t, "orders", []byte(fullPipeline), userFiles)
-	p.runOK(t, parse(t, []byte(fullPipeline)), fixtureRuntime, p.generatorFor())
-	data := composeYAML(t, p)
-	project := ProjectName(p.root, p.directory, "orders")
-
-	var raw map[string]any
-	if err := yaml.Unmarshal(data, &raw); err != nil {
-		t.Fatalf("the emitted YAML does not parse: %v", err)
-	}
-	want := map[string]any{
-		"name": project,
-		"services": map[string]any{
-			project: map[string]any{
-				"build": map[string]any{
-					"context":    "..",
-					"dockerfile": "generated/Dockerfile",
-				},
-				"image":          project + ":latest",
-				"env_file":       "../.env",
-				"container_name": project + "-container",
-				"networks":       []any{project + "-net"},
+	service := func(project string) map[string]any {
+		return map[string]any{
+			"build": map[string]any{
+				"context":    "..",
+				"dockerfile": "generated/Dockerfile",
 			},
-		},
-		"networks": map[string]any{
-			project + "-net": map[string]any{
-				"name":   project + "-net",
-				"driver": "bridge",
-			},
-		},
-	}
-	if !reflect.DeepEqual(raw, want) {
-		t.Fatalf("the emitted YAML is\n%s\nwant exactly the structure %+v", data, want)
-	}
-	for _, forbidden := range []string{"ports:", "environment:", "version:"} {
-		if strings.Contains(string(data), forbidden) {
-			t.Errorf("the emitted YAML holds %q:\n%s", forbidden, data)
+			"image":          project + ":latest",
+			"env_file":       "../.env",
+			"container_name": project + "-container",
 		}
 	}
-	assertNoKey(t, raw, "ports")
-	assertNoKey(t, raw, "environment")
-	assertNoKey(t, raw, "version")
+	for _, mode := range []struct {
+		name, document, golden string
+		want                   func(project string) map[string]any
+		absent                 []string
+	}{
+		{
+			name: "docker", document: fullPipeline, golden: "compose.yaml",
+			want: func(project string) map[string]any {
+				one := service(project)
+				one["networks"] = []any{project + "-net"}
+				one["extra_hosts"] = []any{"host.docker.internal:host-gateway"}
+				return map[string]any{
+					"name":     project,
+					"services": map[string]any{project: one},
+					"networks": map[string]any{
+						project + "-net": map[string]any{
+							"name":   project + "-net",
+							"driver": "bridge",
+						},
+					},
+				}
+			},
+		},
+		{
+			name: "host", document: hostPipeline, golden: "compose.host.yaml",
+			want: func(project string) map[string]any {
+				one := service(project)
+				one["network_mode"] = "host"
+				return map[string]any{
+					"name":     project,
+					"services": map[string]any{project: one},
+				}
+			},
+			absent: []string{"networks", "extra_hosts"},
+		},
+	} {
+		t.Run(mode.name, func(t *testing.T) {
+			t.Parallel()
+			p := newProject(t, "orders", []byte(mode.document), userFiles)
+			p.runOK(t, parse(t, []byte(mode.document)), fixtureRuntime, p.generatorFor())
+			data := composeYAML(t, p)
+			project := ProjectName(p.root, p.directory, "orders")
 
-	// The golden bytes for fixed inputs, held independently of the template.
-	golden, err := os.ReadFile(filepath.Join("testdata", "golden", "compose.yaml"))
-	if err != nil {
-		t.Fatal(err)
+			var raw map[string]any
+			if err := yaml.Unmarshal(data, &raw); err != nil {
+				t.Fatalf("the emitted YAML does not parse: %v", err)
+			}
+			if want := mode.want(project); !reflect.DeepEqual(raw, want) {
+				t.Fatalf("the emitted YAML is\n%s\nwant exactly the structure %+v", data, want)
+			}
+			for _, forbidden := range []string{"ports:", "environment:", "version:"} {
+				if strings.Contains(string(data), forbidden) {
+					t.Errorf("the emitted YAML holds %q:\n%s", forbidden, data)
+				}
+			}
+			for _, key := range append([]string{"ports", "environment", "version"}, mode.absent...) {
+				assertNoKey(t, raw, key)
+			}
+
+			// The golden bytes for fixed inputs, held independently of the template.
+			golden, err := os.ReadFile(filepath.Join("testdata", "golden", mode.golden))
+			if err != nil {
+				t.Fatal(err)
+			}
+			document := strings.Replace(mode.document, `"id": "orders"`, `"id": "orders-to-billing"`, 1)
+			got := generateOne(t, NewFor("/home/example/code", "orders"), parse(t, []byte(document)))
+			if !bytes.Equal(got, golden) {
+				t.Errorf("the golden inputs emit\n%s\nwant the golden\n%s", got, golden)
+			}
+		})
 	}
-	document := strings.Replace(fullPipeline, `"id": "orders"`, `"id": "orders-to-billing"`, 1)
-	got := generateOne(t, NewFor("/home/example/code", "orders"), parse(t, []byte(document)))
-	if !bytes.Equal(got, golden) {
-		t.Errorf("the golden inputs emit\n%s\nwant the golden\n%s", got, golden)
+}
+
+// TestANetworkModeThatIsNeitherIsRefused holds that a mode the schema does
+// not name answers an error and no file.
+func TestANetworkModeThatIsNeitherIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []pipeline.RuntimeConfigurationNetworkMode{"", "bridge", "Docker"} {
+		model := parse(t, []byte(fullPipeline))
+		model.RuntimeConfiguration.NetworkMode = mode
+		files, err := NewFor("/home/example/code", "orders").Generate(model)
+		if err == nil || !strings.Contains(err.Error(), "compose generator: unknown network mode") {
+			t.Errorf("network mode %q: err %v, want the unknown network mode error", mode, err)
+		}
+		if files != nil {
+			t.Errorf("network mode %q: the generator emits %+v, want no file", mode, files)
+		}
 	}
 }
 
@@ -344,21 +396,32 @@ func assertNoKey(t *testing.T, value any, key string) {
 	}
 }
 
-// TestOutputVariesOnlyWithRootDirectoryAndID holds the purity contract:
-// topics, steps, connections and language — and the rest of the model —
-// change no byte; (root, directory, ID) each do.
-func TestOutputVariesOnlyWithRootDirectoryAndID(t *testing.T) {
+// TestOutputVariesOnlyWithTheNetworkModeRootDirectoryAndID holds the purity
+// contract: topics, steps, connections and language — and the rest of the
+// model — change no byte in either network mode; the mode and (root,
+// directory, ID) each do.
+func TestOutputVariesOnlyWithTheNetworkModeRootDirectoryAndID(t *testing.T) {
 	t.Parallel()
 	p := newProject(t, "orders", []byte(fullPipeline), userFiles)
 	generator := p.generatorFor()
 	base := generateOne(t, generator, parse(t, []byte(fullPipeline)))
+	hostBase := generateOne(t, generator, parse(t, []byte(hostPipeline)))
+	if bytes.Equal(hostBase, base) {
+		t.Error("host network mode emits the same bytes as docker")
+	}
 
 	variant := func(name string, mutate func(*pipeline.Pipeline)) {
 		t.Helper()
-		model := parse(t, []byte(fullPipeline))
-		mutate(model)
-		if got := generateOne(t, generator, model); !bytes.Equal(got, base) {
-			t.Errorf("%s: the bytes changed:\n%s\nwant:\n%s", name, got, base)
+		for _, mode := range []struct {
+			document string
+			base     []byte
+		}{{fullPipeline, base}, {hostPipeline, hostBase}} {
+			model := parse(t, []byte(mode.document))
+			mutate(model)
+			if got := generateOne(t, generator, model); !bytes.Equal(got, mode.base) {
+				t.Errorf("%s in %s mode: the bytes changed:\n%s\nwant:\n%s",
+					name, model.RuntimeConfiguration.NetworkMode, got, mode.base)
+			}
 		}
 	}
 	variant("language typescript", func(m *pipeline.Pipeline) { m.Language = pipeline.LanguageTypescript })
@@ -385,7 +448,6 @@ func TestOutputVariesOnlyWithRootDirectoryAndID(t *testing.T) {
 		envFile := "elsewhere/.env"
 		m.RuntimeConfiguration.EnvFile = &envFile
 		m.RuntimeConfiguration.EnvironmentVariableNames = []string{"SOMETHING_ELSE"}
-		m.RuntimeConfiguration.NetworkMode = pipeline.RuntimeConfigurationNetworkModeHost
 		group := "someone-elses-group"
 		m.Source.ConsumerGroupID = &group
 	})
@@ -411,25 +473,32 @@ func TestOutputVariesOnlyWithRootDirectoryAndID(t *testing.T) {
 	}
 
 	// No credential-adjacent string the model can name reaches a byte.
-	for _, leak := range []string{
-		"canary-connection", "canary-topic", "canary-out-topic", "canary-step",
-		"canary-literal", "CANARY_ENV_NAME", "config/.env.local", "Canary Name",
-	} {
-		if strings.Contains(strings.ToLower(string(base)), strings.ToLower(leak)) {
-			t.Errorf("the emitted bytes hold %q:\n%s", leak, base)
+	for _, emitted := range [][]byte{base, hostBase} {
+		for _, leak := range []string{
+			"canary-connection", "canary-topic", "canary-out-topic", "canary-step",
+			"canary-literal", "CANARY_ENV_NAME", "config/.env.local", "Canary Name",
+		} {
+			if strings.Contains(strings.ToLower(string(emitted)), strings.ToLower(leak)) {
+				t.Errorf("the emitted bytes hold %q:\n%s", leak, emitted)
+			}
 		}
 	}
 
-	// Each input does vary the bytes.
-	otherID := parse(t, []byte(strings.Replace(fullPipeline, `"id": "orders"`, `"id": "billing"`, 1)))
-	if got := generateOne(t, generator, otherID); bytes.Equal(got, base) {
-		t.Error("a different ID emits the same bytes")
-	}
-	if got := generateOne(t, NewFor(p.root, "billing"), parse(t, []byte(fullPipeline))); bytes.Equal(got, base) {
-		t.Error("a different directory emits the same bytes")
-	}
-	if got := generateOne(t, NewFor("/elsewhere", p.directory), parse(t, []byte(fullPipeline))); bytes.Equal(got, base) {
-		t.Error("a different root emits the same bytes")
+	// Each input does vary the bytes, in either mode.
+	for _, mode := range []struct {
+		document string
+		base     []byte
+	}{{fullPipeline, base}, {hostPipeline, hostBase}} {
+		otherID := parse(t, []byte(strings.Replace(mode.document, `"id": "orders"`, `"id": "billing"`, 1)))
+		if got := generateOne(t, generator, otherID); bytes.Equal(got, mode.base) {
+			t.Error("a different ID emits the same bytes")
+		}
+		if got := generateOne(t, NewFor(p.root, "billing"), parse(t, []byte(mode.document))); bytes.Equal(got, mode.base) {
+			t.Error("a different directory emits the same bytes")
+		}
+		if got := generateOne(t, NewFor("/elsewhere", p.directory), parse(t, []byte(mode.document))); bytes.Equal(got, mode.base) {
+			t.Error("a different root emits the same bytes")
+		}
 	}
 }
 
