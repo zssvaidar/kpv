@@ -288,7 +288,18 @@ connections, as an environment variable$`), and present on every other
   `import-fixtures.test.ts` and `httpapi/import_fixtures_test.go` with
   `pairingViolations`. Its answer's `pipeline` is a plain object, because
   a `$ref` cannot reach `pipeline.schema.json`: both fixture halves also
-  check each answer's pipeline against `$defs/mappedPipeline`
+  check each answer's pipeline against `$defs/mappedPipeline`. #97 adds the
+  graph and edit shapes: `importEditRequest`, `importGraph` (with
+  `importStagedState`), `importEditRefusal` (its `importEditRefusalReason`
+  words are `internal/writeback`'s reasons) and `importEditError` (its
+  `importEditErrorKind` words are `internal/importedit`'s kinds without
+  `conflict`, which answers `conflicts.schema.json`'s `ConflictError`);
+  `internal/importedit/reasons_test.go` holds both lists to the Go ones.
+  `importEditBlockId` copies `pipeline.schema.json`'s identifier rule, and
+  generation fails when they differ. An edit error's `reason` is there
+  exactly with `rootUnavailable` and its `refusal` exactly with `refused`,
+  held by `pairingViolations.editErrors`, and a graph's and a refusal's
+  `pipeline` are checked against `$defs/mappedPipeline` as an answer's is
 - `messages.schema.json` (#28) is the shape of a pipeline's
   `kpv-messages.json` (`MessagesFile`) and of the messages routes. It copies
   four rules: `$defs/messagesSha256` is `source.schema.json`'s `sourceSha256`

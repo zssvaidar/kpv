@@ -40,6 +40,12 @@ package imports no parser package, and httpapi imports none either.
   Only then is the file read (below), parsed with the parser its
   language wires, and mapped. A language with no wired parser is
   `unavailable` before anything is read beyond detection.
+- `Import` is `Open` and then `Map`, and both are exported for
+  `internal/importedit` (#97). `Open(location, entryPoint)` is the pin, the
+  fresh detection, the candidate check and the read, and answers the
+  language and the text: it is the check that only an offered entry point is
+  edited. `Map(ctx, language, text)` parses and maps a text with `Import`'s
+  own kinds, which is how an edit's staged text is drawn.
 - An unparseable file is an import that ran: the harness answers it as
   a result, mapping gives it no blocks and its warnings, and that is
   the answer. Harness refusals are the errors: `sourceTooLarge` is

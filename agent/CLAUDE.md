@@ -7,8 +7,9 @@ package under `internal/` has its own `CLAUDE.md`.
 
 These rules are tests that read the non-test source, so breaking one fails
 `go test ./...` rather than review. `cmd/agent` wires `httpapi`, `catalog`,
-`connections`, `connectionenv`, `deploy`, `probe`, `workcopy`, `generated`
-and `projectfs` together.
+`connections`, `connectionenv`, `deploy`, `probe`, `workcopy`, `generated`,
+`importer`, `conflicts`, `importedit` and `projectfs` together, with the
+parsers as values.
 
 - `internal/httpapi` may not import `os`, `io/fs`, `io/ioutil`,
   `path/filepath`, `embed`, `os/exec` or `internal/pipeline`, and uses only the
@@ -124,8 +125,25 @@ and `projectfs` together.
 - `internal/workcopy` (#43) imports `internal/catalog` and
   `internal/projectfs` and nothing else in the agent, nor `os` or
   `path/filepath`; no lower package imports it, and `internal/httpapi`, which
-  holds a `*workcopy.Store`, names no staging method
-  (`internal/workcopy/source_test.go`)
+  holds a `*workcopy.Store`, names no staging method: staging is in process,
+  and `internal/importedit` is the only other package that names
+  `StageImported` (`internal/workcopy/source_test.go`,
+  `internal/importedit/source_test.go`)
+- `internal/writeback` (#97) imports `internal/mapping`, `internal/parser`
+  and `internal/pipeline` and nothing else in the agent, nor `os`, `io/fs`,
+  `path/filepath`, `embed`, `os/exec`, `syscall`, `net`, `plugin`,
+  `go/build` or `go/importer` (`internal/writeback/source_test.go`): a pure
+  transform that writes one graph edit back into a source text, running
+  only the parser it is handed and never the user's code
+- `internal/importedit` (#97) imports `internal/catalog`,
+  `internal/conflicts`, `internal/importer`, `internal/parser`,
+  `internal/pipeline`, `internal/workcopy`, `internal/writeback` and
+  `internal/projectfs` (the root's reason kind only) and nothing else in the
+  agent, no package outside the standard library, nor `os`, `io/fs`,
+  `path/filepath`, `embed`, `os/exec`, `syscall`, `net` or `net/http`; only
+  `internal/httpapi` and `cmd/agent` import it
+  (`internal/importedit/source_test.go`). It edits an imported graph into
+  staged source text; its parsers arrive as values from `cmd/agent`
 - `internal/generated` (#70) imports `internal/catalog`, `internal/codegen`,
   `internal/pipeline` and `internal/projectfs` and nothing else in the agent,
   nor `os` or `path/filepath`; no lower package imports it, and

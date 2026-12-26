@@ -97,9 +97,7 @@ What this package may import is held by `source_test.go`;
 - restore (`POST /api/workcopies/restore`) is not gated: it writes a
   snapshot back over the project files, and #43's own drift check is what
   protects an external edit made since
-- unwired until #97: the staged-edit trigger, graph-side edits, and the
-  staged-text half of keepGraph (today it records the standing version only).
-  `Forget` has no production caller, so closing a pipeline does not drop its
+- `Forget` has no production caller, so closing a pipeline does not drop its
   snapshots; an agent restart does
 - a pipeline save (`PUT /api/pipelines`) runs `Precheck` first and is
   refused with the report (`conflict` 409, nothing written) while a tracked
@@ -123,6 +121,62 @@ What this package may import is held by `source_test.go`;
   harness and deadline (`parser.InProcess`) as the Python and TypeScript
   sidecars
 
+An imported file (#97, `staged.go`)
+
+- an importable directory holds no `pipeline.yaml`, so its files are derived
+  with `DeriveImported`, told the language by `internal/importedit`; `Check`,
+  `Precheck` and `Resolve` find the kind of the location themselves. A
+  location is either kind, and deriving it as the other drops what was
+  derived before. `DeriveImported` takes no update, as `Precheck` takes none:
+  its caller does not show its report. The query route's `path` form runs
+  `Derive`, which opens a pipeline, so for an import it answers `notFound`;
+  the recheck without a path serves an import
+- the rule behind the rest: the graph side of an imported file is what its
+  staged text maps to, or the source when nothing is staged. A file's
+  `edit` holds the SHA-256 of the project text the staged text was derived
+  from (`base`), the staged text's own (`sha`), its stages, the inserted
+  destinations' versions and whether what was edited is `known`. Each stage
+  keeps its source version from when the edit was made (`base`), and a
+  deleted stage is marked `deleted` with no graph side. Inserted stages stay
+  out of the stage list, so `sameIDs` and `movedIDs` still compare source
+  with source
+- `Staged` records a staged text and reads nothing. The block id is the
+  graph's, found among the stages that are not deleted and then the inserted
+  ones. The first edit needs an established, parsed file whose hash is the
+  text's base; a later one needs the previous staged text and the same base.
+  When that does not hold, or the kind is `""` (after a restart only the
+  staged text is left), the graph sides are kept and the edit is not
+  `known`. A text equal to its base puts the graph back
+- the compare, before anything else, for a file with an `edit`: the staged
+  text on disk is the apply (the staged stages become the file's, no
+  finding); the base on disk with the file staged is nothing changed outside
+  (no finding, the user's own edit is never one); the file no longer staged is
+  a discard (graph sides back to their `base`, then compared as usual);
+  anything else with the file staged is a change outside, where a stage whose
+  source still reads as its `base` is no finding and a deleted stage whose
+  source changed is a `stagedChange` conflict with no graph side. `Applied`,
+  which the apply route calls with the written paths, does what the first row
+  does without a trigger
+- a resolve in an imported file plans the edits that make its graph side true
+  of the source and hands them to a `Writer`, once, with a plan for every file
+  touched: an edit with the whole graph version for each typed stage whose
+  sides differ and which is no longer in conflict, then an insert per inserted
+  destination (its topic only), then the deletes, last in the file first.
+  `Final` is set when no conflict is left in the file, and only a final plan's
+  text is staged. A writer's error records nothing, so the same resolve can be
+  sent again. The writer runs under the store's mutex, as the parser runs do
+- keepGraph in an imported file needs a typed version on both sides, or a
+  deleted stage whose source is typed; otherwise it is `invalid`: an opaque
+  block is never rewritten and a stage gone from the source is not put back
+  on a guess. It is settled once the file's text is final. keepSource takes
+  the source and drops a stage gone from it. A nil writer is `unavailable`,
+  and an edit that is not `known` is `invalid`: discarding the staged change
+  is the way out
+- `Refresh` plans the edits again, with no resolution, for a file with a
+  known edit, no conflict and a source that is no longer the edit's base, so
+  an outside change that touched no stage does not leave a staged text that
+  can only be discarded. `internal/importedit` calls it when it draws a graph
+
 What each refusal answers
 
 | Case                                                 | Query, resolve                             | Apply gate                     | Pipeline save                                     |
@@ -136,6 +190,10 @@ What each refusal answers
 | an unresolved conflict, a lost file                  | in the report, `blocked` true              | `conflict` 409 with the report | saved                                             |
 | a resolve of no standing conflict                    | `notFound` 404                             |                                |                                                   |
 | a malformed resolve, or keepGraph with no graph side | `invalid` 400                              |                                |                                                   |
+| an import: keepGraph whose version cannot be written | `invalid` 400, nothing staged              |                                |                                                   |
+| an import: a staged edit not known after a restart   | `invalid` 400 on a resolve                 | `conflict` 409 with the report |                                                   |
+| an import: the file changed since the check          | `changed` 409 on a resolve, nothing staged |                                |                                                   |
+| an import: no edit service wired                     | `unavailable` 503 on a resolve             |                                |                                                   |
 
 Which test holds which criterion of #44 (all in `internal/httpapi/conflicts_test.go`)
 
