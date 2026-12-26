@@ -291,6 +291,32 @@ Rules a change can break
   (a malformed frame or a throwing handler reaches nobody else), and the
   controller unregisters and releases its hold on dispose, which the
   shell calls when the controller is replaced.
+- what the last run's validation found (#36) is the report's `findings`,
+  however the report came (finished event, POST answer or status query);
+  nothing else is asked for. `deploy/findings.ts` is pure: errors before
+  warnings, each in the agent's order (`orderedFindings`), and the blocks a
+  finding can be about (`findingBlocks`) by an exhaustive record of roles
+  per kind — schema any block, connection the source or destination, the
+  rest a processing step — and its bare `blockId`. Source, destination and
+  step ids may be equal, so every block of an allowed role with that id is
+  returned and the panel shows one button per block, its type before its id;
+  the page does not guess. No `blockId` is "The whole pipeline", an id the
+  pipeline shown lacks is text. The list (`DeployPanel.tsx`) sits after the
+  `role="status"` report, outside it, because a live region holds no
+  buttons, and is the same for a refused deploy and one that completed with
+  warnings. It says "from the last run": the status query brings the last
+  report back after a Save or a reopen, so the findings are about the files
+  as they were then, not the edits shown; a new run's started event clears
+  them. The deploy summary counts them ("Last run: 2 errors, 1 warning")
+  when nothing runs, so a refusal with the panel closed is seen. The graph
+  marks each block (`findingMarks`, by node id) through a context in
+  `graph/PipelineGraph.tsx`, as the status badge does, so new findings
+  redraw nodes without a new layout. The mark is a span positioned
+  absolutely above the node's top right edge, outside the card, its status
+  slot, the selection outline and a custom-code card's code panel, so no
+  node changes size; a click on it selects the node. A finding's button
+  selects its node and switches the area to the graph, so the selection is
+  seen from the code view too
 - the log viewer (`src/deploy/`, #34, slice 2) is the "Container log"
   section inside the deploy panel. `logs.ts` is the pure model (merge by
   `seq`, generations, gaps, severity, filter), `logs-controller.ts` decides
@@ -511,7 +537,12 @@ Development (`pnpm dev`, `dev/`)
   tests run beside it on the same root) and opens the page in headless Chrome
   at 1600x1000 through `dev/chrome.ts`, which speaks the DevTools protocol
   over Node's own WebSocket: a saved pipeline opened from the list (6 blocks)
-  and an imported one (4 blocks). It measures React Flow's root
+  and an imported one (4 blocks), and a deploy of the saved one that
+  validation refuses (#36): its two findings on `apply-discounts` listed,
+  that node alone marked "2 errors", and the list's button selecting it.
+  A stand-in `docker` first on the agent's `PATH`, in the scratch home,
+  answers only `info` and `compose version` and fails anything else, so no
+  real Docker is reached. It measures React Flow's root
   (`.react-flow`), not `.pipeline-graph`: with no definite height above it
   that root is 0 px high and nothing is drawn, while `.pipeline-graph` keeps
   its size and every node keeps a box and computed visibility. Every node must
