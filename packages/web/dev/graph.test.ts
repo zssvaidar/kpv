@@ -12,6 +12,9 @@
 // root's box and the graph area's, and to be what the browser hits at its
 // centre.
 //
+// It also measures the shell in a small window: the page itself must not
+// scroll, only its panels.
+//
 // The agent gets a scratch HOME and XDG_CONFIG_HOME, as in import.test.ts,
 // and the project, Vite's cache and Chrome's profile are inside that home too.
 // Without Chrome the cases are skipped, except under CI, where they fail.
@@ -29,7 +32,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterAll, beforeAll, describe, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import type { IncomingMessage, ServerResponse } from 'node:http';
 
@@ -303,12 +306,39 @@ async function loadOnce(page: ChromePage, url: string): Promise<void> {
   );
 }
 
+/**
+ * Measures the shell around the directory picker in a window too small for
+ * the side panel's content. Only the panel may scroll. A `.visually-hidden`
+ * span is absolutely positioned, so the panel clips it only when its
+ * containing block is the panel or inside it. That a hidden span lies below
+ * the window is checked first: otherwise the page would have the right height
+ * with the defect too.
+ */
+const measureSidePanel = `(() => {
+  const problems = [];
+  const panel = document.querySelector('.side-panel');
+  const hidden = [...document.querySelectorAll('.side-panel .picker-root .visually-hidden')];
+  if (!panel || hidden.length !== 2) {
+    return { problems: ['no side panel, or ' + hidden.length + ' hidden spans in it, not 2'] };
+  }
+  const page = document.documentElement;
+  const panelBottom = Math.round(panel.getBoundingClientRect().bottom);
+  const hiddenBottoms = hidden.map((span) => Math.round(span.getBoundingClientRect().bottom));
+  if (panel.scrollTop !== 0 || Math.max(...hiddenBottoms) <= innerHeight) {
+    problems.push('no hidden span is below the window, so this proves nothing');
+  }
+  if (page.scrollHeight > page.clientHeight) {
+    problems.push('the page is ' + page.scrollHeight + ' px high in a window of ' + page.clientHeight + ' px');
+  }
+  return { problems, view: [innerWidth, innerHeight], pageHeight: page.scrollHeight, panelBottom, hiddenBottoms };
+})()`;
+
 let home: string | null = null;
 let dev: DevSetup | null = null;
 let chrome: ChromePage | null = null;
 
 describe.skipIf(chromeBinary === null && !inCI)(
-  'the pipeline graph in Chrome',
+  'the pipeline graph and the shell in Chrome',
   () => {
     beforeAll(async () => {
       if (chromeBinary === null) {
@@ -430,6 +460,24 @@ describe.skipIf(chromeBinary === null && !inCI)(
           appearTimeout,
         );
         await expectGraphDrawn(page, '.pipeline-graph.imported-graph', 4);
+      },
+      caseTimeout,
+    );
+
+    it(
+      'keeps the page as high as a small window, and scrolls the side panel',
+      async () => {
+        const page = chrome!;
+        await page.resize(1024, 500);
+        await page.navigate(dev!.openUrl);
+        await waitFor(
+          page,
+          `document.querySelectorAll('.side-panel .picker-root .visually-hidden').length === 2`,
+          'the authorized directory in the side panel',
+          appearTimeout,
+        );
+        const measured = await page.evaluate<Measurement>(measureSidePanel);
+        expect(measured.problems, JSON.stringify(measured)).toEqual([]);
       },
       caseTimeout,
     );
