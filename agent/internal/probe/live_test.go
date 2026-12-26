@@ -11,17 +11,31 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"fmt"
 	"io"
 	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/process"
+	"github.com/zssvaidar/kpv/agent/internal/projectfs"
+	"github.com/zssvaidar/kpv/agent/internal/secrets"
 )
 
 func requireProbeDocker(t *testing.T) {
@@ -263,4 +277,413 @@ func streamContains(r io.Reader, needle []byte) (bool, error) {
 			return false, err
 		}
 	}
+}
+
+// kafkaImage is the broker the advertised-address cases start. A test never
+// pulls it: with the image missing they skip.
+const kafkaImage = "apache/kafka:4.0.0@sha256:3f7b939115cd4872e9cee9369d80bd69712fde55f9902f46d793f64848dedc75"
+
+func requireKafkaImage(t *testing.T) {
+	t.Helper()
+	if err := exec.Command("docker", "image", "inspect", kafkaImage).Run(); err != nil {
+		t.Skipf("the Kafka image %s is not on this machine, and these tests never pull it", kafkaImage)
+	}
+}
+
+// startKafka starts one single-node KRaft broker on Docker's default bridge
+// that advertises advertised:9092, or its own bridge IP when advertised is
+// "". It answers the broker's bridge IP; the container is removed in
+// t.Cleanup.
+func startKafka(advertised string) (name, ip string, err error) {
+	name, err = kafkaContainerName()
+	if err != nil {
+		return "", "", err
+	}
+	host := advertised
+	if host == "" {
+		host = "$(hostname -i)"
+	}
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull", "never", "--name", name, "--entrypoint", "sh",
+		"-e", "KAFKA_NODE_ID=1",
+		"-e", "KAFKA_PROCESS_ROLES=broker,controller",
+		"-e", "KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093",
+		"-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+		"-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+		"-e", "KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093",
+		"-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
+		kafkaImage,
+		"-c", "export KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://"+host+":9092; exec /__cacert_entrypoint.sh /etc/kafka/docker/run",
+	).CombinedOutput()
+	if err != nil {
+		return name, "", fmt.Errorf("docker run: %v: %s", err, out)
+	}
+	ip, err = bridgeIP(name)
+	return name, ip, err
+}
+
+// kafkaContainerName is a fresh name for a broker a test starts.
+func kafkaContainerName() (string, error) {
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		return "", err
+	}
+	return "kpv-probe-test-" + hex.EncodeToString(raw), nil
+}
+
+// bridgeIP answers a running container's IP on Docker's default bridge.
+func bridgeIP(name string) (string, error) {
+	out, err := exec.Command("docker", "inspect", "--format", "{{.NetworkSettings.Networks.bridge.IPAddress}}", name).CombinedOutput()
+	ip := strings.TrimSpace(string(out))
+	if err != nil || net.ParseIP(ip) == nil {
+		return "", fmt.Errorf("docker inspect: %v: %s", err, out)
+	}
+	return ip, nil
+}
+
+// waitForPort dials address until it connects or the deadline passes.
+func waitForPort(address string, deadline time.Duration) error {
+	until := time.Now().Add(deadline)
+	for {
+		connection, err := net.DialTimeout("tcp", address, time.Second)
+		if err == nil {
+			return connection.Close()
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("%s did not open within %v: %v", address, deadline, err)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func plaintextConnection(server string) connections.Connection {
+	return connections.Connection{Name: "orders-kafka", BootstrapServers: []string{server}, SecurityProtocol: "PLAINTEXT"}
+}
+
+// liveScratch is a private scratch directory with the probe image built, so
+// parallel checks never build it twice.
+func liveScratch(t *testing.T) *projectfs.PrivateScratch {
+	t.Helper()
+	scratch, _ := testScratchTree(t)
+	if _, err := New(nil, scratch, Options{Check: availableCheck}).ensureImage(context.Background()); err != nil {
+		t.Fatalf("the probe image could not be built: %v", err)
+	}
+	return scratch
+}
+
+// liveCheck runs one real check and logs its result and how long it took.
+func liveCheck(t *testing.T, scratch *projectfs.PrivateScratch, connection connections.Connection, topic string) Result {
+	t.Helper()
+	runner := New(nil, scratch, Options{Check: availableCheck})
+	runner.store = fakeStore{"orders-kafka": connection}
+	started := time.Now()
+	result, err := runner.Probe(context.Background(), "orders-kafka", topic)
+	took := time.Since(started)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	document, _ := json.Marshal(result)
+	t.Logf("result %s in %v", document, took.Round(10*time.Millisecond))
+	return result
+}
+
+func wantFailure(t *testing.T, result Result, kind FailureKind) {
+	t.Helper()
+	if result.Failure == nil || result.Failure.Kind != kind {
+		t.Fatalf("result = %+v, want %s", result, kind)
+	}
+}
+
+// TestLiveTheCheckNamesTheAdvertisedAddress starts three brokers at once:
+// one that advertises localhost, which the probe container reaches as
+// itself; one that advertises an address that drops packets, so the
+// metadata request itself fails; and one that advertises its own bridge IP.
+func TestLiveTheCheckNamesTheAdvertisedAddress(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	requireKafkaImage(t)
+
+	advertised := map[string]string{"localhost": "localhost", "dropped": "10.255.255.1", "own": ""}
+	ips := map[string]string{}
+	var mutex sync.Mutex
+	var started sync.WaitGroup
+	var failures []error
+	for role, host := range advertised {
+		started.Add(1)
+		go func() {
+			defer started.Done()
+			name, ip, err := startKafka(host)
+			if err == nil {
+				err = waitForPort(ip+":9092", 90*time.Second)
+			}
+			mutex.Lock()
+			defer mutex.Unlock()
+			if name != "" {
+				t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+			}
+			if err != nil {
+				failures = append(failures, err)
+			}
+			ips[role] = ip
+		}()
+	}
+	started.Wait()
+	if len(failures) != 0 {
+		t.Fatalf("the brokers did not start: %v", failures)
+	}
+
+	scratch := liveScratch(t)
+	t.Run("metadata answered", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["localhost"]+":9092"), "")
+		wantFailure(t, result, FailureAdvertisedListener)
+		if !reflect.DeepEqual(result.Advertised, []string{"localhost:9092"}) || result.ReachableFromHost != nil {
+			t.Fatalf("result = %+v, want advertised [localhost:9092]", result)
+		}
+	})
+	t.Run("metadata failed", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["dropped"]+":9092"), "")
+		wantFailure(t, result, FailureAdvertisedListener)
+		if !reflect.DeepEqual(result.Advertised, []string{"10.255.255.1:9092"}) || result.ReachableFromHost != nil {
+			t.Fatalf("result = %+v, want advertised [10.255.255.1:9092]", result)
+		}
+	})
+	t.Run("healthy", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(ips["own"]+":9092"), "")
+		if result.Failure != nil || !result.Reachable || !result.Authenticated || result.Advertised != nil {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+		result = liveCheck(t, scratch, plaintextConnection(ips["own"]+":9092"), "kpv-probe-test-missing")
+		wantFailure(t, result, FailureTopicMissing)
+		if result.Topic != TopicMissing || result.Advertised != nil {
+			t.Fatalf("result = %+v, want topicMissing", result)
+		}
+	})
+}
+
+// TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap: a listener on the
+// host's 127.0.0.1 is the container's own loopback inside it, so the check
+// times out there and the host reaches it; an address neither reaches says
+// false.
+func TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listener.Close() })
+	go func() {
+		for {
+			connection, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			_ = connection.Close()
+		}
+	}()
+
+	scratch := liveScratch(t)
+	for _, test := range []struct {
+		name   string
+		server string
+		kind   FailureKind
+		host   bool
+	}{
+		{"host only", listener.Addr().String(), FailureTimeout, true},
+		{"neither, a closed port", "127.0.0.1:1", FailureTimeout, false},
+		{"neither, a name that does not resolve", "unresolvable.invalid:9092", FailureDNS, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			result := liveCheck(t, scratch, plaintextConnection(test.server), "")
+			wantFailure(t, result, test.kind)
+			if result.ReachableFromHost == nil || *result.ReachableFromHost != test.host || result.Reachable {
+				t.Fatalf("result = %+v, want reachableFromHost %v", result, test.host)
+			}
+		})
+	}
+}
+
+// saslSSLServerConfig is a single-node KRaft broker whose only client
+// listener is SASL_SSL with PLAIN, one user u, and its key and certificate
+// in /k/ks.pem. The brokers talk to each other on a loopback listener.
+const saslSSLServerConfig = `node.id=1
+process.roles=broker,controller
+listeners=SASL_SSL://:9092,CONTROLLER://:9093,INT://127.0.0.1:9094
+advertised.listeners=SASL_SSL://%[1]s:9092,INT://127.0.0.1:9094
+inter.broker.listener.name=INT
+controller.listener.names=CONTROLLER
+listener.security.protocol.map=CONTROLLER:PLAINTEXT,INT:PLAINTEXT,SASL_SSL:SASL_SSL
+controller.quorum.voters=1@localhost:9093
+offsets.topic.replication.factor=1
+log.dirs=/tmp/kd
+ssl.keystore.type=PEM
+ssl.keystore.location=/k/ks.pem
+sasl.enabled.mechanisms=PLAIN
+listener.name.sasl_ssl.plain.sasl.jaas.config=org.apache.kafka.common.security.plain.PlainLoginModule required user_u="%[2]s";
+`
+
+// saslSSLStart waits for the test to write /k/ready, formats the storage and
+// starts the broker. The test writes the files only once it knows the
+// container's bridge IP, which the broker's certificate has to name.
+const saslSSLStart = `while [ ! -f /k/ready ]; do sleep 0.1; done
+sed "s/@IP@/$(hostname -i)/" /k/server.properties > /tmp/server.properties
+/opt/kafka/bin/kafka-storage.sh format -t MkU3OEVBNTcwNTJENDM2Qg -c /tmp/server.properties
+exec /opt/kafka/bin/kafka-server-start.sh /tmp/server.properties
+`
+
+// testCertificates makes a CA valid for one hour and a broker certificate it
+// signed for ip. It answers the CA as PEM and the broker's PKCS#8 key
+// followed by its certificate, which is what a PEM keystore holds.
+func testCertificates(ip net.IP) (caPEM, keystore []byte, err error) {
+	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	now := time.Now()
+	caTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "kpv-probe-test-ca"},
+		NotBefore:             now.Add(-time.Minute),
+		NotAfter:              now.Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	caDER, err := x509.CreateCertificate(rand.Reader, caTemplate, caTemplate, &caKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	brokerKey, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		return nil, nil, err
+	}
+	brokerTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(2),
+		Subject:      pkix.Name{CommonName: ip.String()},
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{ip},
+	}
+	brokerDER, err := x509.CreateCertificate(rand.Reader, brokerTemplate, caTemplate, &brokerKey.PublicKey, caKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(brokerKey)
+	if err != nil {
+		return nil, nil, err
+	}
+	caPEM = pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caDER})
+	keystore = append(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}),
+		pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: brokerDER})...)
+	return caPEM, keystore, nil
+}
+
+// startSASLSSLKafka starts a SASL_SSL broker that accepts user u with
+// password and answers its bridge IP and the CA that signed its certificate.
+// The container is removed in t.Cleanup.
+func startSASLSSLKafka(t *testing.T, password string) (ip string, caPEM []byte) {
+	t.Helper()
+	directory := t.TempDir()
+	// The broker's user is not this one, so it reads through "other".
+	if err := os.Chmod(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	name, err := kafkaContainerName()
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull", "never", "--name", name,
+		"-v", directory+":/k:ro", "--entrypoint", "sh", kafkaImage, "-c", saslSSLStart).CombinedOutput()
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	if err != nil {
+		t.Fatalf("docker run: %v: %s", err, out)
+	}
+	ip, err = bridgeIP(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caPEM, keystore, err := testCertificates(net.ParseIP(ip))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []struct {
+		name    string
+		content []byte
+	}{
+		{"ks.pem", keystore},
+		{"server.properties", []byte(fmt.Sprintf(saslSSLServerConfig, "@IP@", password))},
+		{"ready", nil},
+	} {
+		path := filepath.Join(directory, file.name)
+		if err := os.WriteFile(path, file.content, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		// WriteFile's mode passes through the umask.
+		if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := waitForPort(ip+":9092", 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return ip, caPEM
+}
+
+// TestLiveTheCheckTellsAWrongPasswordFromATLSFailure: on SASL_SSL every log
+// line's thread and broker names say "ssl", so only what librdkafka says
+// happened may decide between auth and tls.
+func TestLiveTheCheckTellsAWrongPasswordFromATLSFailure(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	requireKafkaImage(t)
+
+	raw := make([]byte, 12)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	password := hex.EncodeToString(raw)
+	ip, caPEM := startSASLSSLKafka(t, password)
+	scratch := liveScratch(t)
+
+	connection := func(password string, ca []byte) connections.Connection {
+		secret := secrets.NewSecret(password)
+		return connections.Connection{
+			Name:             "orders-kafka",
+			BootstrapServers: []string{ip + ":9092"},
+			SecurityProtocol: "SASL_SSL",
+			SASLMechanism:    "PLAIN",
+			SASLUsername:     "u",
+			SASLPassword:     &secret,
+			TLSCACertificate: string(ca),
+		}
+	}
+	t.Run("the right password and the CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(password, caPEM), "")
+		if result.Failure != nil || !result.Reachable || !result.Authenticated {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+	})
+	t.Run("a wrong password and the CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(marker, caPEM), "")
+		wantFailure(t, result, FailureAuth)
+		encoded, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(encoded, []byte(marker)) {
+			t.Fatalf("the result carries the password: %s", encoded)
+		}
+	})
+	t.Run("the right password and no CA", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, connection(password, nil), "")
+		wantFailure(t, result, FailureTLS)
+	})
 }

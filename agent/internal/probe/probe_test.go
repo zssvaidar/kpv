@@ -14,7 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -164,6 +164,8 @@ func newRunner(t *testing.T, docker *fakeDocker, store connectionStore, random i
 	}
 	runner := New(nil, testScratch(t), Options{
 		Logger: logger, Docker: docker, Check: availableCheck, Random: random,
+		// No unit test dials from the host unless it says so.
+		HostReach: func(context.Context, []string) bool { return false },
 	})
 	runner.store = store
 	return runner
@@ -683,44 +685,13 @@ func TestTheScriptClassifierMatchesRecordedLibrdkafkaFailures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	codes := map[string]int{
-		"SASL_AUTHENTICATION_FAILED":   -150,
-		"CLUSTER_AUTHORIZATION_FAILED": -152,
-		"TOPIC_AUTHORIZATION_FAILED":   -153,
-		"GROUP_AUTHORIZATION_FAILED":   -154,
-		"_AUTHENTICATION":              -169,
-		"_SSL":                         -181,
-		"_RESOLVE":                     -193,
-		"_TRANSPORT":                   -195,
-		"_ALL_BROKERS_DOWN":            -187,
-		"_TIMED_OUT":                   -185,
-		"_TIMED_OUT_QUEUE":             -184,
-		"_INVALID_ARG":                 -186,
-		"INVALID_CONFIG":               -198,
-	}
+	codes := standInCodes()
 	for _, recorded := range fixture.Outcomes {
 		if recorded.LibrdkafkaName != "" && recorded.LibrdkafkaCode != nil {
 			codes[recorded.LibrdkafkaName] = *recorded.LibrdkafkaCode
 		}
 	}
-
-	fakeRoot := t.TempDir()
-	packageDirectory := filepath.Join(fakeRoot, "confluent_kafka")
-	if err := os.MkdirAll(packageDirectory, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var module strings.Builder
-	module.WriteString("class KafkaError:\n")
-	for name, code := range codes {
-		module.WriteString("    " + name + " = " + strconv.Itoa(code) + "\n")
-	}
-	module.WriteString("class KafkaException(Exception):\n    pass\n")
-	if err := os.WriteFile(filepath.Join(packageDirectory, "__init__.py"), []byte(module.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(packageDirectory, "admin.py"), []byte("class AdminClient:\n    def __init__(self, config):\n        self.config = config\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	fakeRoot := standInKafka(t, codes)
 
 	type classified struct {
 		Name     string `json:"name"`
@@ -780,6 +751,96 @@ print(json.dumps({c["name"]: probe.classify(Error(c["code"]), c["captured"].lowe
 	for _, c := range cases {
 		if got[c.Name] != c.Outcome {
 			t.Errorf("%s classified as %q, recorded %q (captured %q)", c.Name, got[c.Name], c.Outcome, c.Captured)
+		}
+	}
+}
+
+// TestTheRecordedLogsGiveTheRecordedAnswer runs probe.py's own log readers
+// and classifier, through the stand-in confluent_kafka module, against each
+// recorded entry that keeps the client's deciding log line: the advertised
+// addresses read from that line, and the outcome classify() gives once the
+// debug lines, thread names and broker names are removed. The error is the
+// generic _TRANSPORT failure every such entry recorded. It makes no
+// connection: neither main() nor unreachable() is called.
+func TestTheRecordedLogsGiveTheRecordedAnswer(t *testing.T) {
+	requirePython(t)
+	raw, err := os.ReadFile("testdata/recorded-outcomes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Outcomes []struct {
+			Name       string   `json:"name"`
+			Log        string   `json:"log"`
+			Outcome    string   `json:"outcome"`
+			Advertised []string `json:"advertised"`
+		} `json:"outcomes"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	type logged struct {
+		Name string `json:"name"`
+		Log  string `json:"log"`
+	}
+	var cases []logged
+	for _, recorded := range fixture.Outcomes {
+		if recorded.Log != "" {
+			cases = append(cases, logged{Name: recorded.Name, Log: recorded.Log})
+		}
+	}
+	if len(cases) < 4 {
+		t.Fatalf("only %d recorded entries keep a log, so this test is looking at the wrong fixture", len(cases))
+	}
+	input, err := json.Marshal(cases)
+	if err != nil {
+		t.Fatal(err)
+	}
+	harness := `import json, sys
+import probe
+
+class Error:
+    def code(self):
+        return -195
+    def __str__(self):
+        return "Failed to get metadata: Local: Broker transport failure"
+
+answers = {}
+for c in json.load(sys.stdin):
+    answers[c["name"]] = {
+        "advertised": probe.advertised_list(probe.endpoints_from_log(c["log"])),
+        "outcome": probe.classify(Error(), probe.for_classify(c["log"]).lower()),
+    }
+print(json.dumps(answers))
+`
+	command := exec.Command("python3", "-c", harness)
+	command.Env = append(os.Environ(), "PYTHONPATH="+standInKafka(t, standInCodes()), "PYTHONDONTWRITEBYTECODE=1")
+	command.Stdin = bytes.NewReader(input)
+	output, err := command.CombinedOutput()
+	if err != nil {
+		t.Fatalf("running probe.py's log readers: %v\n%s", err, output)
+	}
+	var got map[string]struct {
+		Advertised []string `json:"advertised"`
+		Outcome    string   `json:"outcome"`
+	}
+	if err := json.Unmarshal(output, &got); err != nil {
+		t.Fatalf("output %q: %v", output, err)
+	}
+	for _, recorded := range fixture.Outcomes {
+		if recorded.Log == "" {
+			continue
+		}
+		answer, found := got[recorded.Name]
+		if !found {
+			t.Errorf("%s: no answer", recorded.Name)
+			continue
+		}
+		if !slices.Equal(answer.Advertised, recorded.Advertised) {
+			t.Errorf("%s: advertised %q, recorded %q", recorded.Name, answer.Advertised, recorded.Advertised)
+		}
+		if answer.Outcome != recorded.Outcome {
+			t.Errorf("%s: classified as %q, recorded %q", recorded.Name, answer.Outcome, recorded.Outcome)
 		}
 	}
 }

@@ -693,7 +693,7 @@ export const connectionJsonSchema: Readonly<Record<string, unknown>> = {
     probeResult: {
       title: 'ProbeResult',
       description:
-        "The answer to a connectivity check that ran (whether or not it reached a broker). reachable says a broker answered at the transport level; authenticated says the connection's credentials, or no credentials when the protocol needs none, were accepted. topic is present exactly when the request named one and the broker metadata could be read. failure is present exactly when the check did not fully succeed; a reachable and authenticated check with a missing requested topic carries topicMissing as its failure and topic missing. checkedWith names the client that made the check, because a Python and TypeScript deploy share librdkafka while a Go deploy uses franz-go.",
+        "The answer to a connectivity check that ran (whether or not it reached a broker). reachable says a broker answered at the transport level; authenticated says the connection's credentials, or no credentials when the protocol needs none, were accepted. topic is present exactly when the request named one and the broker metadata could be read. failure is present exactly when the check did not fully succeed; a reachable and authenticated check with a missing requested topic carries topicMissing as its failure and topic missing. checkedWith names the client that made the check, because a Python and TypeScript deploy share librdkafka while a Go deploy uses franz-go. advertised is present only with the kind advertisedListener, when the addresses the broker advertised could be read: the ones the container could not reach. reachableFromHost is present only with dns and timeout: whether a bootstrap address that no broker answered inside the container accepted a TCP connection from the computer the agent runs on. The failure sentence stays fixed and never holds an address; these two fields carry the facts beside it.",
       type: 'object',
       additionalProperties: false,
       required: ['reachable', 'authenticated', 'checkedWith'],
@@ -716,7 +716,31 @@ export const connectionJsonSchema: Readonly<Record<string, unknown>> = {
           description:
             'The client and versions the check used, for example confluent-kafka 2.16.2 (librdkafka 2.16.0), Python. It never claims the check predicts the Go runtime, which uses franz-go.',
         },
+        advertised: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            $ref: '#/$defs/advertisedAddress',
+          },
+          description:
+            'Only with the kind advertisedListener: the addresses the broker told the client to use and the container could not reach, in broker id order. Absent when they could not be read.',
+        },
+        reachableFromHost: {
+          type: 'boolean',
+          description:
+            "Only with the kinds dns and timeout, when no bootstrap address answered inside the container: whether one of them accepted a TCP connection from the computer the agent runs on. true does not prove that a Kafka broker is there, only that something listens at that address outside Docker's network.",
+        },
       },
+    },
+    advertisedAddress: {
+      title: 'AdvertisedAddress',
+      description:
+        'One address a broker advertised in its metadata, as host:port. The host is a name, an IPv4 address, or an IPv6 address in brackets; the port is 1 to 65535 with no leading zero. Unlike bootstrapServer it allows an underscore, because Docker Compose service names, which brokers often advertise, may hold one.',
+      type: 'string',
+      maxLength: 261,
+      pattern:
+        '^(?:\\[[0-9A-Fa-f:.]+\\]|[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_])?):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$',
     },
   },
 };

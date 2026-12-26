@@ -319,6 +319,13 @@ func probeResultOf(result probe.Result) ProbeResult {
 			Kind: ProbeFailureKind(result.Failure.Kind), Message: result.Failure.Message,
 		}
 	}
+	for _, address := range result.Advertised {
+		out.Advertised = append(out.Advertised, AdvertisedAddress(address))
+	}
+	if result.ReachableFromHost != nil {
+		reached := *result.ReachableFromHost
+		out.ReachableFromHost = &reached
+	}
 	return out
 }
 

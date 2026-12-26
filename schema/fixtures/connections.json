@@ -1448,6 +1448,62 @@
           }
         },
         {
+          "name": "advertised-listener-with-address",
+          "why": "An advertisedListener failure names the address the broker advertised that the container could not reach.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": ["localhost:9092"]
+          }
+        },
+        {
+          "name": "advertised-listener-with-several-addresses",
+          "why": "Every unreachable advertised address is listed, an IPv6 host in brackets and a Compose service name with an underscore among them.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": ["kafka_1:9092", "[fd00::5]:9093", "10.0.0.7:29092"]
+          }
+        },
+        {
+          "name": "timeout-reachable-from-host",
+          "why": "A bootstrap address no broker answered inside the container may still accept a connection from the agent's computer.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "timeout",
+              "message": "No broker answered within the check's time limit."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "reachableFromHost": true
+          }
+        },
+        {
+          "name": "dns-not-reachable-from-host",
+          "why": "A bootstrap address that the agent's computer cannot reach either says so.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "dns",
+              "message": "A bootstrap host name could not be resolved."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "reachableFromHost": false
+          }
+        },
+        {
           "name": "connection-values",
           "why": "A stored record the mapping refuses never reaches a container.",
           "body": {
@@ -1515,12 +1571,106 @@
         },
         {
           "name": "unknown-field",
-          "why": "A result carries exactly the five fields.",
+          "why": "A result carries no field beyond the seven the schema names.",
           "body": {
             "reachable": true,
             "authenticated": true,
             "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
             "brokers": ["b:1"]
+          }
+        },
+        {
+          "name": "empty-advertised",
+          "why": "An advertised list is absent rather than empty.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": []
+          }
+        },
+        {
+          "name": "too-many-advertised",
+          "why": "At most eight advertised addresses are answered.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": [
+              "b1:9092",
+              "b2:9092",
+              "b3:9092",
+              "b4:9092",
+              "b5:9092",
+              "b6:9092",
+              "b7:9092",
+              "b8:9092",
+              "b9:9092"
+            ]
+          }
+        },
+        {
+          "name": "advertised-without-port",
+          "why": "An advertised address always has a port.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": ["broker"]
+          }
+        },
+        {
+          "name": "advertised-with-space",
+          "why": "An advertised address holds no space.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": ["bro ker:9092"]
+          }
+        },
+        {
+          "name": "advertised-with-slash",
+          "why": "An advertised address holds no slash.",
+          "body": {
+            "reachable": true,
+            "authenticated": false,
+            "failure": {
+              "kind": "advertisedListener",
+              "message": "The broker advertised a listener that could not be reached."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "advertised": ["broker/x:9092"]
+          }
+        },
+        {
+          "name": "reachable-from-host-not-boolean",
+          "why": "reachableFromHost is a boolean.",
+          "body": {
+            "reachable": false,
+            "authenticated": false,
+            "failure": {
+              "kind": "timeout",
+              "message": "No broker answered within the check's time limit."
+            },
+            "checkedWith": "confluent-kafka 2.16.2 (librdkafka 2.16.0), Python",
+            "reachableFromHost": "true"
           }
         }
       ]

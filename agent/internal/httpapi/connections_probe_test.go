@@ -98,6 +98,49 @@ func TestAProbeResultCanCarryEveryFailureKind(t *testing.T) {
 	}
 }
 
+func TestAProbeResultCarriesTheAdvertisedAddressesAndTheHostReach(t *testing.T) {
+	reached := false
+	for _, test := range []struct {
+		name   string
+		result probe.Result
+		want   string
+	}{
+		{"advertised", probe.Result{
+			Reachable:   true,
+			Failure:     &probe.Failure{Kind: probe.FailureAdvertisedListener, Message: "a fixed sentence"},
+			CheckedWith: probe.CheckedWith,
+			Advertised:  []string{"localhost:9092", "[fd00::5]:9093"},
+		}, `"advertised":["localhost:9092","[fd00::5]:9093"]`},
+		{"reachableFromHost", probe.Result{
+			Failure:           &probe.Failure{Kind: probe.FailureTimeout, Message: "a fixed sentence"},
+			CheckedWith:       probe.CheckedWith,
+			ReachableFromHost: &reached,
+		}, `"reachableFromHost":false`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			answer := postProbe(t, probeServer(t, &fakeProber{result: test.result}), `{"name":"orders-kafka"}`)
+			if answer.Status != http.StatusOK {
+				t.Fatalf("want 200, got %s", answer)
+			}
+			if err := connectionsSchemas(t).probeResult.Validate(decodeDocument(t, []byte(answer.Body))); err != nil {
+				t.Fatalf("not a probe result: %v\n%s", err, answer.Body)
+			}
+			if !strings.Contains(answer.Body, test.want) {
+				t.Fatalf("the answer %s does not hold %s", answer.Body, test.want)
+			}
+		})
+	}
+	t.Run("absent when nil", func(t *testing.T) {
+		answer := postProbe(t, probeServer(t, &fakeProber{result: probe.Result{
+			Failure:     &probe.Failure{Kind: probe.FailureAdvertisedListener, Message: "a fixed sentence"},
+			CheckedWith: probe.CheckedWith,
+		}}), `{"name":"orders-kafka"}`)
+		if answer.Status != http.StatusOK || strings.Contains(answer.Body, `"advertised"`) || strings.Contains(answer.Body, `"reachableFromHost"`) {
+			t.Fatalf("got %s", answer)
+		}
+	})
+}
+
 func TestAProbeOfAnUnknownConnectionIsNotFound(t *testing.T) {
 	prober := &fakeProber{err: &probe.Error{Kind: probe.KindNotFound}}
 	answer := postProbe(t, probeServer(t, prober), `{"name":"orders-kafka"}`)

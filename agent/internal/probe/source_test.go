@@ -35,8 +35,10 @@ func TestThisPackageImportsOnlyItsServices(t *testing.T) {
 			t.Errorf("internal/probe imports %s, which is not the standard library", path)
 		}
 		switch path {
-		case "os", "path/filepath", "io/fs", "io/ioutil", "os/exec", "syscall", "net", "net/http":
+		case "os", "path/filepath", "io/fs", "io/ioutil", "os/exec", "syscall":
 			t.Errorf("internal/probe imports %s; it reaches files only through projectfs and processes only through internal/process", path)
+		case "net/http":
+			t.Errorf("internal/probe imports %s; its only network use is hostreach.go's TCP dial to the stored bootstrap addresses", path)
 		}
 	}
 	for path := range allowed {
@@ -46,6 +48,49 @@ func TestThisPackageImportsOnlyItsServices(t *testing.T) {
 	}
 	if !found["embed"] {
 		t.Error("internal/probe no longer embeds the Dockerfile and script, so this test is looking at the wrong thing")
+	}
+}
+
+// TestOnlyHostReachUsesTheNetworkAndOnlyItsDialer: the one network call this
+// package makes from the host is hostreach.go's net.Dialer, to the stored
+// bootstrap addresses. No other file may import net, and hostreach.go may
+// not listen, look a name up or dial any other way.
+func TestOnlyHostReachUsesTheNetworkAndOnlyItsDialer(t *testing.T) {
+	t.Parallel()
+	_, files := sourcetest.Files(t, ".")
+	dialers := 0
+	for name, file := range files {
+		for _, spec := range file.Imports {
+			if strings.Trim(spec.Path.Value, "`\"") != "net" {
+				continue
+			}
+			if name != "hostreach.go" {
+				t.Errorf("%s imports net; only hostreach.go may, for its net.Dialer", name)
+			}
+			if spec.Name != nil {
+				t.Errorf("%s imports net as %s; it may not be renamed", name, spec.Name.Name)
+			}
+		}
+		if name != "hostreach.go" {
+			continue
+		}
+		ast.Inspect(file, func(node ast.Node) bool {
+			selector, ok := node.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			if ident, ok := selector.X.(*ast.Ident); ok && ident.Name == "net" {
+				if selector.Sel.Name == "Dialer" {
+					dialers++
+				} else {
+					t.Errorf("hostreach.go uses net.%s; it may use net.Dialer alone", selector.Sel.Name)
+				}
+			}
+			return true
+		})
+	}
+	if dialers == 0 {
+		t.Fatal("hostreach.go names no net.Dialer, so this test is looking at the wrong thing")
 	}
 }
 
