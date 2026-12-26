@@ -26,6 +26,11 @@ import {
   statusTargets,
 } from './App.tsx';
 import { createGeneratedController } from '../generated/controller.ts';
+import { createConflictsController } from '../conflicts/controller.ts';
+import {
+  conflictsWords,
+  entryWords as conflictsEntry,
+} from '../conflicts/words.ts';
 import { generatedWords } from '../generated/words.ts';
 import { createDeployController } from '../deploy/controller.ts';
 import { deployWords } from '../deploy/words.ts';
@@ -679,6 +684,118 @@ describe('the generated files of an opened pipeline (#70)', () => {
     );
     expect(html).not.toContain('generated-summary');
     expect(html).not.toContain('generated/preview');
+  });
+});
+
+describe('the conflicts of an opened pipeline (#44)', () => {
+  const location = { root: '/home/user/code/app', directory: 'billing' };
+  const blocked = {
+    ...location,
+    files: [
+      {
+        path: 'main.py',
+        state: 'parsed',
+        sha256: 'a'.repeat(64),
+        findings: [
+          {
+            outcome: 'conflict',
+            reliability: 'reliable',
+            reason: 'keptGraph',
+            message: 'm',
+            blockId: 'filter-1',
+            graph: { expression: 'a' },
+            source: { expression: 'b' },
+          },
+        ],
+        messages: [],
+      },
+    ],
+    blocked: true,
+  };
+  const clean = { ...location, files: [], blocked: false };
+
+  async function openedWithConflicts(
+    report: unknown,
+    options: { open?: boolean; connected?: boolean } = {},
+  ) {
+    const agent = fakeAgent();
+    const controller = createPipelinesController(agent.client);
+    controller.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    controller.open(location);
+    const document = pipelinesFixtures.documents.valid[0]?.body;
+    agent.next('GET', '/api/pipelines/open').answer(
+      json(200, {
+        ...(document as object),
+        pipeline: graphFixtures['every-block-type'],
+      }),
+    );
+    await agent.settle();
+    const conflicts = createConflictsController(agent.client, location);
+    conflicts.setOnline(true);
+    agent.next('GET', '/api/pipelines/conflicts').answer(json(200, report));
+    await agent.settle();
+    if (options.open === true) conflicts.show();
+    const sources = createSourcesController(agent.client, location);
+    return renderToStaticMarkup(
+      <Shell
+        state={
+          options.connected === false
+            ? { status: 'unreachable', retryInMs: 1000 }
+            : { status: 'connected' }
+        }
+        client={null}
+        pipelines={controller}
+        sources={sources}
+        conflicts={conflicts}
+      />,
+    );
+  }
+
+  it('shows how many conflicts there are and that apply is blocked, with a control that opens the panel', async () => {
+    for (const connected of [true, false]) {
+      const html = await openedWithConflicts(blocked, { connected });
+      expect(html).toContain('class="conflicts-summary"');
+      expect(text(html)).toContain(conflictsEntry.count(1));
+      expect(text(html)).toContain(conflictsEntry.blocking);
+      expect(html).toContain(conflictsEntry.resolve);
+      expect(html).not.toContain('class="conflicts"');
+    }
+  });
+
+  it('draws the panel before the review in both branches once opened', async () => {
+    for (const connected of [true, false]) {
+      const html = await openedWithConflicts(blocked, {
+        open: true,
+        connected,
+      });
+      expect(html).toContain('class="conflicts"');
+      expect(html).toContain(conflictsWords.keepGraph);
+      expect(html.indexOf('class="conflicts-summary"')).toBeLessThan(
+        html.indexOf('class="conflicts"'),
+      );
+    }
+  });
+
+  it('shows neither summary nor panel for a clean report', async () => {
+    const html = await openedWithConflicts(clean);
+    expect(html).not.toContain('conflicts-summary');
+    expect(html).not.toContain('class="conflicts"');
+  });
+
+  it('shows nothing for a fixture pipeline with no opened entry', () => {
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipeline={graphFixtures['every-block-type']}
+      />,
+    );
+    expect(html).not.toContain('conflicts-summary');
+    expect(html).not.toContain('class="conflicts"');
   });
 });
 

@@ -151,6 +151,16 @@ import {
 } from '../import/controller.ts';
 import { ImportedView, ImportFlowView } from '../import/ImportFlow.tsx';
 import { generatedEntry } from '../generated/choices.ts';
+import {
+  createConflictsController,
+  type ConflictsController,
+} from '../conflicts/controller.ts';
+import { conflictsEntry } from '../conflicts/controls.ts';
+import { ConflictsPanel } from '../conflicts/ConflictsPanel.tsx';
+import {
+  conflictErrorSentence,
+  entryWords as conflictsEntryWords,
+} from '../conflicts/words.ts';
 import { GeneratedPanel } from '../generated/GeneratedPanel.tsx';
 import { generatedErrorSentence, generatedWords } from '../generated/words.ts';
 import {
@@ -382,6 +392,8 @@ export function Shell(props: {
   codeTree?: CodeTreeController;
   /** The generated-files view (#70); by default one per opened pipeline. */
   generated?: GeneratedController;
+  /** The conflict page (#44); by default one per opened pipeline. */
+  conflicts?: ConflictsController;
   /** The channel's socket owner; the deploy controller registers on it
    * (#32, slice 2). By default the deploy controller is one per opened
    * pipeline over it, and none without it. */
@@ -538,6 +550,11 @@ export function Shell(props: {
   const showCodeView = () => {
     setViewState({ entry: openedEntry, view: 'code', opened: true });
   };
+  // Opens a pipeline file in its code view tab, as a custom-code node's
+  // "Open in code view" does; the conflict page's file buttons use it too.
+  const openInCodeView = (path: string) => {
+    if (codeTree?.openTab(path) === true) showCodeView();
+  };
   const unsavedCode = useSyncExternalStore(
     sources?.subscribe ?? noSubscription,
     () => sources?.current().unsaved ?? noPaths,
@@ -548,14 +565,49 @@ export function Shell(props: {
     () => confirmQuestion ?? ((question: string) => window.confirm(question)),
     [confirmQuestion],
   );
+  // The conflicts between the opened pipeline's source files and the graph
+  // the agent holds for this session (#44): one controller per opened
+  // entry, like the generated files below, read when it is drawn. Made
+  // before the review, whose refused apply hands it its report.
+  const conflicts = useMemo(
+    () =>
+      props.conflicts ??
+      (openedEntry === null
+        ? null
+        : createConflictsController(client, openedEntry.location)),
+    [props.conflicts, openedEntry, client],
+  );
+  useEffect(() => {
+    conflicts?.setOnline(connectedNow);
+  }, [conflicts, connectedNow]);
+  const conflictsState = useSyncExternalStore(
+    conflicts?.subscribe ?? noSubscription,
+    () => conflicts?.current() ?? null,
+    () => conflicts?.current() ?? null,
+  );
+  // The review reaches it through a ref, so a new conflicts controller does
+  // not rebuild the review.
+  const conflictsRef = useRef(conflicts);
+  conflictsRef.current = conflicts;
+  // A save the conflict gate refused shows its report. The report object
+  // marks one refusal: the controller takes the same object once, so a
+  // second run of this effect is nothing.
+  const saveFailure = listed.saveFailure;
+  useEffect(() => {
+    if (saveFailure?.kind === 'conflict') {
+      conflicts?.refusedBy('save', saveFailure.report);
+    }
+  }, [conflicts, saveFailure]);
   // After an apply or restore wrote these paths, every buffer held for one
   // is read again, so no editor shows the text from before as read. Typed
   // code in one is dropped only after asking; a buffer kept is then saved
-  // against a hash the file no longer has, which the save reports.
+  // against a hash the file no longer has, which the save reports. The
+  // tracked source files changed too, so the conflicts are checked again.
   const rereadWritten = useRef((paths: readonly string[]) => {
     void paths;
   });
   rereadWritten.current = (paths) => {
+    conflicts?.load();
     if (sources === null) return;
     const held = paths.filter(
       (path) => sources.current().buffers[path] !== undefined,
@@ -575,9 +627,16 @@ export function Shell(props: {
       props.review ??
       (openedEntry === null
         ? null
-        : createReviewController(client, openedEntry.location, (paths) => {
-            rereadWritten.current(paths);
-          })),
+        : createReviewController(
+            client,
+            openedEntry.location,
+            (paths) => {
+              rereadWritten.current(paths);
+            },
+            (report) => {
+              conflictsRef.current?.refusedBy('apply', report);
+            },
+          )),
     [props.review, openedEntry, client],
   );
   useEffect(() => {
@@ -981,9 +1040,7 @@ export function Shell(props: {
       ...(codeTree === null || listed.opened === null
         ? {}
         : {
-            onOpenInCodeView: (path: string) => {
-              if (codeTree.openTab(path)) showCodeView();
-            },
+            onOpenInCodeView: openInCodeView,
           }),
     };
   }, [
@@ -1126,6 +1183,49 @@ export function Shell(props: {
           {genEntry.label}
         </button>
       </div>
+    );
+  // The conflict page (#44), beside the generated summary: shown when a
+  // file has a finding or is not parsed, when the apply is blocked, or when
+  // the last read failed with a kind worth saying (conflictsEntry).
+  const conflictEntry = conflictsEntry(
+    conflictsState?.report ?? null,
+    conflictsState?.readFailure ?? null,
+  );
+  const conflictsSummary =
+    conflicts === null || !conflictEntry.shown ? null : (
+      <div className="conflicts-summary" role="status">
+        {conflictEntry.conflicts === 0 ? null : (
+          <span>{conflictsEntryWords.count(conflictEntry.conflicts)}</span>
+        )}
+        {conflictEntry.blocking ? (
+          <span>{conflictsEntryWords.blocking}</span>
+        ) : null}
+        {conflictsState?.report != null ||
+        conflictsState?.readFailure == null ? null : (
+          <span>{conflictErrorSentence(conflictsState.readFailure)}</span>
+        )}{' '}
+        <button
+          type="button"
+          onClick={() => {
+            conflicts.show();
+          }}
+        >
+          {conflictEntry.label}
+        </button>
+      </div>
+    );
+  const conflictsPanel =
+    conflicts === null ||
+    conflictsState === null ||
+    !conflictsState.open ? null : (
+      <ConflictsPanel
+        state={conflictsState}
+        actions={conflicts}
+        offline={offline}
+        confirm={ask}
+        stagedPaths={stagedPaths}
+        onOpenFile={openInCodeView}
+      />
     );
   const generatedPanel =
     generated === null ||
@@ -1373,11 +1473,13 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {generatedSummary}
+            {conflictsSummary}
             {deploySummary}
             {statusLine}
             {sampleSummary}
             {messagesSummary}
             {replaySummary}
+            {conflictsPanel}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
@@ -1408,11 +1510,13 @@ export function Shell(props: {
             {envNotice}
             {stagedSummary}
             {generatedSummary}
+            {conflictsSummary}
             {deploySummary}
             {statusLine}
             {sampleSummary}
             {messagesSummary}
             {replaySummary}
+            {conflictsPanel}
             {reviewPanel}
             {generatedPanel}
             {deployPanel}
