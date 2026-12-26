@@ -25,6 +25,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/generated"
 	"github.com/zssvaidar/kpv/agent/internal/goparser"
 	"github.com/zssvaidar/kpv/agent/internal/httpapi"
+	"github.com/zssvaidar/kpv/agent/internal/importedit"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/parser"
 	"github.com/zssvaidar/kpv/agent/internal/pipeline"
@@ -97,8 +98,9 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 	prober := probe.New(store, probeScratch, probe.Options{Logger: logger})
 	// The working copies and snapshots (#43) are files of a private tree
 	// beside the roots store, outside every root; with no store there,
-	// staging and apply answer unavailable. Nothing here stages: #77 and #97
-	// call workcopy.Store.Stage in process.
+	// staging and apply answer unavailable. No route stages: the import
+	// edit service below (#97) calls workcopy.Store.StageImported in
+	// process, and nothing calls Stage yet (#77).
 	workcopiesTree, err := projectfs.OpenPrivateTree(roots, workcopy.TreeName)
 	if err != nil {
 		_ = browser.Close()
@@ -193,10 +195,23 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 		_ = browser.Close()
 		return nil, err
 	}
+	// Import edits (#97) write a graph edit of an imported entry point back
+	// into its source text and stage it, over the same catalog, importer,
+	// working copies and conflict store, with one parser per pipeline
+	// language for the write-back's reparse, built as the others are.
+	importEdits, err := importedit.New(pipelines, importerStore, workcopies, conflictStore, []importedit.LanguageParser{
+		{Language: pipeline.LanguagePython, Parser: pythonparser.New(parser.Options{})},
+		{Language: pipeline.LanguageTypescript, Parser: tsparser.New(parser.Options{})},
+		{Language: pipeline.LanguageGo, Parser: goparser.New(parser.Options{})},
+	}, logger)
+	if err != nil {
+		_ = browser.Close()
+		return nil, err
+	}
 	// Sample (#26, slice 1) runs through the same connection store, reading
 	// the stored credentials in-process so no HTTP handler ever holds them.
 	sampler := sample.New(store, logger, sample.Options{})
-	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, Sampler: sampler, Replay: replayer, Probe: prober, Conflicts: conflictStore})
+	server, err := httpapi.New(httpapi.Options{Logger: logger, Browser: browser, Roots: roots, Pipelines: pipelines, Connections: store, Workcopies: workcopies, Generated: generatedFiles, Deploy: deployer, Import: importerStore, ImportEdits: importEdits, Sampler: sampler, Replay: replayer, Probe: prober, Conflicts: conflictStore})
 	if err != nil {
 		_ = browser.Close()
 		return nil, err

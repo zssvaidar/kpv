@@ -4,7 +4,7 @@
 // browser parses and sends are held to the same cases. An answer's
 // pipeline is also checked against pipeline.schema.json's
 // $defs/mappedPipeline, because a $ref cannot reach that file from the
-// import schema.
+// import schema, and so are a graph's pipeline and a refusal's (#97).
 
 package httpapi
 
@@ -35,16 +35,21 @@ type importFixtureFile struct {
 	Detections        directoryFixtureSet `json:"detections"`
 	Answers           directoryFixtureSet `json:"answers"`
 	Errors            directoryFixtureSet `json:"errors"`
+	EditRequests      directoryFixtureSet `json:"editRequests"`
+	Graphs            directoryFixtureSet `json:"graphs"`
+	EditErrors        directoryFixtureSet `json:"editErrors"`
 	PairingViolations struct {
 		Lists      []directoryFixtureCase `json:"lists"`
 		Detections []directoryFixtureCase `json:"detections"`
 		Errors     []directoryFixtureCase `json:"errors"`
+		EditErrors []directoryFixtureCase `json:"editErrors"`
 	} `json:"pairingViolations"`
 }
 
 // importSchemaSet is every shape in the import schema, compiled.
 type importSchemaSet struct {
 	request, list, detection, answer, failure *jsonschema.Schema
+	editRequest, graph, editFailure           *jsonschema.Schema
 	mapped                                    *jsonschema.Schema
 }
 
@@ -89,6 +94,10 @@ func importSchemas(t *testing.T) importSchemaSet {
 		answer:    compile("#/$defs/importAnswer"),
 		failure:   compile("#/$defs/importError"),
 		mapped:    mapped,
+
+		editRequest: compile("#/$defs/importEditRequest"),
+		graph:       compile("#/$defs/importGraph"),
+		editFailure: compile("#/$defs/importEditError"),
 	}
 }
 
@@ -105,12 +114,14 @@ func loadImportFixtures(t *testing.T) importFixtureFile {
 	for name, set := range map[string]directoryFixtureSet{
 		"requests": loaded.Requests, "lists": loaded.Lists, "detections": loaded.Detections,
 		"answers": loaded.Answers, "errors": loaded.Errors,
+		"editRequests": loaded.EditRequests, "graphs": loaded.Graphs, "editErrors": loaded.EditErrors,
 	} {
 		if len(set.Valid) == 0 || len(set.Invalid) == 0 {
 			t.Fatalf("the %s fixtures have %d valid and %d invalid cases, want some of each", name, len(set.Valid), len(set.Invalid))
 		}
 	}
-	if len(loaded.PairingViolations.Lists) == 0 || len(loaded.PairingViolations.Detections) == 0 || len(loaded.PairingViolations.Errors) == 0 {
+	if len(loaded.PairingViolations.Lists) == 0 || len(loaded.PairingViolations.Detections) == 0 || len(loaded.PairingViolations.Errors) == 0 ||
+		len(loaded.PairingViolations.EditErrors) == 0 {
 		t.Fatal("there are no pairing violations, so the pairings are not tested")
 	}
 	return loaded
@@ -120,7 +131,8 @@ func loadImportFixtures(t *testing.T) importFixtureFile {
 // schema states in words: a list root's reason exactly when it is
 // unavailable (and then no directories), a detection's message exactly
 // when its outcome is not found (and candidates exactly when found),
-// and an error's reason exactly when rootUnavailable.
+// an error's reason exactly when rootUnavailable, and an edit error's
+// reason exactly when rootUnavailable and refusal exactly when refused.
 func importPairingsHold(value any) bool {
 	switch typed := value.(type) {
 	case *ImportableList:
@@ -140,6 +152,9 @@ func importPairingsHold(value any) bool {
 		return (typed.Outcome == ImportOutcomeFound) == (typed.Message == nil)
 	case *ImportError:
 		return (typed.Error == ImportErrorKindRootUnavailable) == (typed.Reason != nil)
+	case *ImportEditError:
+		return (typed.Error == ImportEditErrorKindRootUnavailable) == (typed.Reason != nil) &&
+			(typed.Error == ImportEditErrorKindRefused) == (typed.Refusal != nil)
 	}
 	return true
 }
@@ -159,6 +174,9 @@ func TestTheImportFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{"detection", fixtures.Detections, schemas.detection, func() any { return &ImportDetection{} }},
 		{"answer", fixtures.Answers, schemas.answer, func() any { return &ImportAnswer{} }},
 		{"error", fixtures.Errors, schemas.failure, func() any { return &ImportError{} }},
+		{"editRequest", fixtures.EditRequests, schemas.editRequest, func() any { return &ImportEditRequest{} }},
+		{"graph", fixtures.Graphs, schemas.graph, func() any { return &ImportGraph{} }},
+		{"editError", fixtures.EditErrors, schemas.editFailure, func() any { return &ImportEditError{} }},
 	} {
 		for _, fixture := range group.set.Valid {
 			t.Run(group.name+"/"+fixture.Name, func(t *testing.T) {
@@ -188,6 +206,17 @@ func TestTheImportFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 						t.Errorf("the answer's pipeline is not a mappedPipeline (%s): %v", fixture.Why, err)
 					}
 				}
+				if graph, ok := into.(*ImportGraph); ok {
+					holdsMapped(t, schemas, graph.Pipeline, fixture.Why)
+				}
+				if failure, ok := into.(*ImportEditError); ok {
+					if failure.Refusal != nil && failure.Refusal.Pipeline != nil {
+						holdsMapped(t, schemas, failure.Refusal.Pipeline, fixture.Why)
+					}
+					if failure.Message != importEditFailures[failure.Error].message {
+						t.Errorf("the %s message %q is not the handler table's sentence", failure.Error, failure.Message)
+					}
+				}
 				if failure, ok := into.(*ImportError); ok && !importMessageMatches(failure) {
 					t.Errorf("the %s message %q is not the handler table's or the missing program's sentence", failure.Error, failure.Message)
 				}
@@ -207,6 +236,7 @@ func TestTheImportFixturesHoldTheSchemaAndTheGeneratedStructs(t *testing.T) {
 		{fixtures.PairingViolations.Lists, schemas.list, func() any { return &ImportableList{} }},
 		{fixtures.PairingViolations.Detections, schemas.detection, func() any { return &ImportDetection{} }},
 		{fixtures.PairingViolations.Errors, schemas.failure, func() any { return &ImportError{} }},
+		{fixtures.PairingViolations.EditErrors, schemas.editFailure, func() any { return &ImportEditError{} }},
 	} {
 		for _, fixture := range group.cases {
 			if err := group.schema.Validate(decodeDocument(t, fixture.Body)); err != nil {
@@ -235,4 +265,17 @@ func importMessageMatches(failure *ImportError) bool {
 		return false
 	}
 	return failure.Message == "python3 is not installed." || failure.Message == "node is not installed."
+}
+
+// holdsMapped fails t when a graph's or a refusal's pipeline is not a
+// mappedPipeline.
+func holdsMapped(t *testing.T, schemas importSchemaSet, pipeline any, why string) {
+	t.Helper()
+	encoded, err := json.Marshal(pipeline)
+	if err != nil {
+		t.Fatalf("the pipeline does not marshal: %v", err)
+	}
+	if err := schemas.mapped.Validate(decodeDocument(t, encoded)); err != nil {
+		t.Errorf("the pipeline is not a mappedPipeline (%s): %v", why, err)
+	}
 }

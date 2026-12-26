@@ -361,7 +361,7 @@ func (s *Store) Edit(ctx context.Context, location catalog.Location, request Req
 		var refusal *writeback.Refusal
 		if errors.As(err, &refusal) {
 			s.logger.Debug("an edit was refused", "kind", string(KindRefused), "reason", string(refusal.Reason))
-			return nil, &Error{Kind: KindRefused, Refusal: refusal}
+			return nil, &Error{Kind: KindRefused, Refusal: refusalOf(refusal)}
 		}
 		s.logger.Debug("an edit could not be written back", "kind", string(KindParseFailed))
 		return nil, &Error{Kind: KindParseFailed}

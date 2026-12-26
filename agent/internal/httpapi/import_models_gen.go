@@ -5,6 +5,7 @@ package httpapi
 import "encoding/json"
 import "fmt"
 import "reflect"
+import "regexp"
 import "unicode/utf8"
 
 // The answer to an import request that ran: the entry point's language and the
@@ -170,6 +171,352 @@ func (j *ImportDetection) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+type ImportEditAction string
+
+const ImportEditActionDelete ImportEditAction = "delete"
+const ImportEditActionEdit ImportEditAction = "edit"
+const ImportEditActionInsert ImportEditAction = "insert"
+
+var enumValues_ImportEditAction = []interface{}{
+	"edit",
+	"insert",
+	"delete",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditAction) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ImportEditAction {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ImportEditAction, v)
+	}
+	*j = ImportEditAction(v)
+	return nil
+}
+
+// A mapped block's id in the graph the edit was made on, the mapping's <type>-<n>.
+// The same rule as pipeline.schema.json's identifier.
+type ImportEditBlockID string
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditBlockID) UnmarshalJSON(value []byte) error {
+	type Plain ImportEditBlockID
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if matched, _ := regexp.MatchString(`^[A-Za-z][A-Za-z0-9_-]{0,62}$`, string(plain)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "", `^[A-Za-z][A-Za-z0-9_-]{0,62}$`)
+	}
+	*j = ImportEditBlockID(plain)
+	return nil
+}
+
+// The answer to a graph or edit request that never ran: a kind and a fixed message
+// for that kind, and nothing from the underlying error and no path beyond the
+// root, directory and entry point the request named. reason is present exactly
+// when error is rootUnavailable, and refusal exactly when error is refused.
+// Nothing was staged.
+type ImportEditError struct {
+	// Error corresponds to the JSON schema field "error".
+	Error ImportEditErrorKind `json:"error" yaml:"error"`
+
+	// A sentence for a person, the same for every request with this kind, except
+	// unavailable, whose message is the unavailable parser program's own sentence
+	// when the request names why it is unavailable. A refusal's own sentence is in
+	// refusal.message.
+	Message string `json:"message" yaml:"message"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason *ImportRootReason `json:"reason,omitempty,omitzero" yaml:"reason,omitempty"`
+
+	// Refusal corresponds to the JSON schema field "refusal".
+	Refusal *ImportEditRefusal `json:"refusal,omitempty,omitzero" yaml:"refusal,omitempty"`
+}
+
+type ImportEditErrorKind string
+
+const ImportEditErrorKindAlreadyPipeline ImportEditErrorKind = "alreadyPipeline"
+const ImportEditErrorKindChanged ImportEditErrorKind = "changed"
+const ImportEditErrorKindGenerated ImportEditErrorKind = "generated"
+const ImportEditErrorKindInvalid ImportEditErrorKind = "invalid"
+const ImportEditErrorKindIo ImportEditErrorKind = "io"
+const ImportEditErrorKindLink ImportEditErrorKind = "link"
+const ImportEditErrorKindNoCandidate ImportEditErrorKind = "noCandidate"
+const ImportEditErrorKindNoSupportedLanguage ImportEditErrorKind = "noSupportedLanguage"
+const ImportEditErrorKindNotAuthorized ImportEditErrorKind = "notAuthorized"
+const ImportEditErrorKindNotCandidate ImportEditErrorKind = "notCandidate"
+const ImportEditErrorKindNotFound ImportEditErrorKind = "notFound"
+const ImportEditErrorKindNotRegularFile ImportEditErrorKind = "notRegularFile"
+const ImportEditErrorKindNotText ImportEditErrorKind = "notText"
+const ImportEditErrorKindParseFailed ImportEditErrorKind = "parseFailed"
+const ImportEditErrorKindRefused ImportEditErrorKind = "refused"
+const ImportEditErrorKindReserved ImportEditErrorKind = "reserved"
+const ImportEditErrorKindRootUnavailable ImportEditErrorKind = "rootUnavailable"
+const ImportEditErrorKindTooLarge ImportEditErrorKind = "tooLarge"
+const ImportEditErrorKindTooMany ImportEditErrorKind = "tooMany"
+const ImportEditErrorKindUnavailable ImportEditErrorKind = "unavailable"
+const ImportEditErrorKindUnreadable ImportEditErrorKind = "unreadable"
+
+var enumValues_ImportEditErrorKind = []interface{}{
+	"invalid",
+	"notAuthorized",
+	"rootUnavailable",
+	"notFound",
+	"alreadyPipeline",
+	"noCandidate",
+	"noSupportedLanguage",
+	"notCandidate",
+	"tooLarge",
+	"notText",
+	"unavailable",
+	"parseFailed",
+	"io",
+	"changed",
+	"refused",
+	"link",
+	"generated",
+	"reserved",
+	"notRegularFile",
+	"unreadable",
+	"tooMany",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditErrorKind) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ImportEditErrorKind {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ImportEditErrorKind, v)
+	}
+	*j = ImportEditErrorKind(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditError) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["error"]; raw != nil && !ok {
+		return fmt.Errorf("field error in ImportEditError: required")
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in ImportEditError: required")
+	}
+	type Plain ImportEditError
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = ImportEditError(plain)
+	return nil
+}
+
+// Why the write-back did not write an edit back into the source text.
+type ImportEditRefusal struct {
+	// One sentence for a person. It may name a setting or a block id, never a line of
+	// the file.
+	Message string `json:"message" yaml:"message"`
+
+	// The new text mapped, present when it was parsed but did not read back as the
+	// wanted change: $defs/mappedPipeline of pipeline.schema.json.
+	Pipeline ImportEditRefusalPipeline `json:"pipeline,omitempty,omitzero" yaml:"pipeline,omitempty"`
+
+	// Reason corresponds to the JSON schema field "reason".
+	Reason ImportEditRefusalReason `json:"reason" yaml:"reason"`
+}
+
+// The new text mapped, present when it was parsed but did not read back as the
+// wanted change: $defs/mappedPipeline of pipeline.schema.json.
+type ImportEditRefusalPipeline map[string]interface{}
+
+type ImportEditRefusalReason string
+
+const ImportEditRefusalReasonGoSource ImportEditRefusalReason = "goSource"
+const ImportEditRefusalReasonLiteral ImportEditRefusalReason = "literal"
+const ImportEditRefusalReasonMapsBack ImportEditRefusalReason = "mapsBack"
+const ImportEditRefusalReasonNothingToCopy ImportEditRefusalReason = "nothingToCopy"
+const ImportEditRefusalReasonOpaqueBlock ImportEditRefusalReason = "opaqueBlock"
+const ImportEditRefusalReasonPlacement ImportEditRefusalReason = "placement"
+const ImportEditRefusalReasonSetting ImportEditRefusalReason = "setting"
+const ImportEditRefusalReasonStepType ImportEditRefusalReason = "stepType"
+const ImportEditRefusalReasonTopic ImportEditRefusalReason = "topic"
+const ImportEditRefusalReasonUnknownBlock ImportEditRefusalReason = "unknownBlock"
+const ImportEditRefusalReasonUnparseable ImportEditRefusalReason = "unparseable"
+const ImportEditRefusalReasonUnused ImportEditRefusalReason = "unused"
+
+var enumValues_ImportEditRefusalReason = []interface{}{
+	"unparseable",
+	"unknownBlock",
+	"opaqueBlock",
+	"setting",
+	"topic",
+	"literal",
+	"stepType",
+	"nothingToCopy",
+	"placement",
+	"goSource",
+	"unused",
+	"mapsBack",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditRefusalReason) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ImportEditRefusalReason {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ImportEditRefusalReason, v)
+	}
+	*j = ImportEditRefusalReason(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditRefusal) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["message"]; raw != nil && !ok {
+		return fmt.Errorf("field message in ImportEditRefusal: required")
+	}
+	if _, ok := raw["reason"]; raw != nil && !ok {
+		return fmt.Errorf("field reason in ImportEditRefusal: required")
+	}
+	type Plain ImportEditRefusal
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.Message)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
+	}
+	*j = ImportEditRefusal(plain)
+	return nil
+}
+
+// One graph edit of an imported entry point (#97): POST /api/imports/edit takes it
+// and answers an ImportGraph. The edit is written back into the text the graph was
+// drawn from (the staged text when one is staged, else the project's) and staged
+// in the import's working copy; nothing is written into the project before the
+// user applies the working copy. sha256 is the ImportGraph's sha256 the edit was
+// made on; another text there answers changed. An edit names blockId and settings,
+// an insert type and settings, a delete blockId, and nothing else; anything else
+// is invalid. type and every settings key start with a letter and hold only
+// letters and digits. An edit the file's conflict report stops (the file does not
+// parse, or it has an unresolved conflict) answers conflicts.schema.json's
+// ConflictError conflict with the report, as an apply does; any other edit that
+// never ran answers an ImportEditError.
+type ImportEditRequest struct {
+	// Action corresponds to the JSON schema field "action".
+	Action ImportEditAction `json:"action" yaml:"action"`
+
+	// BlockID corresponds to the JSON schema field "blockId".
+	BlockID *ImportEditBlockID `json:"blockId,omitempty,omitzero" yaml:"blockId,omitempty"`
+
+	// The directory inside the root. Absent when the root itself is the import.
+	Directory *string `json:"directory,omitempty,omitzero" yaml:"directory,omitempty"`
+
+	// The entry point the graph is of, one a fresh detection of this directory
+	// offers.
+	EntryPoint string `json:"entryPoint" yaml:"entryPoint"`
+
+	// The root the directory is in, as listed.
+	Root string `json:"root" yaml:"root"`
+
+	// An edit's settings are all of the block's settings after the edit, without id
+	// and type; only the topic may differ from the graph's. An insert's are the topic
+	// alone. Every key starts with a letter and holds only letters and digits.
+	Settings ImportEditRequestSettings `json:"settings,omitempty,omitzero" yaml:"settings,omitempty"`
+
+	// The SHA-256 of the text the graph was drawn from, the ImportGraph's sha256.
+	Sha256 string `json:"sha256" yaml:"sha256"`
+
+	// The step type an insert adds; only kafkaDestination is written back.
+	Type *string `json:"type,omitempty,omitzero" yaml:"type,omitempty"`
+}
+
+// An edit's settings are all of the block's settings after the edit, without id
+// and type; only the topic may differ from the graph's. An insert's are the topic
+// alone. Every key starts with a letter and holds only letters and digits.
+type ImportEditRequestSettings map[string]interface{}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportEditRequest) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["action"]; raw != nil && !ok {
+		return fmt.Errorf("field action in ImportEditRequest: required")
+	}
+	if _, ok := raw["entryPoint"]; raw != nil && !ok {
+		return fmt.Errorf("field entryPoint in ImportEditRequest: required")
+	}
+	if _, ok := raw["root"]; raw != nil && !ok {
+		return fmt.Errorf("field root in ImportEditRequest: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in ImportEditRequest: required")
+	}
+	type Plain ImportEditRequest
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if plain.Directory != nil && utf8.RuneCountInString(string(*plain.Directory)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "directory", 1)
+	}
+	if utf8.RuneCountInString(string(plain.EntryPoint)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "entryPoint", 1)
+	}
+	if utf8.RuneCountInString(string(plain.Root)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "root", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	if plain.Type != nil {
+		if matched, _ := regexp.MatchString(`^[A-Za-z][A-Za-z0-9]{0,62}$`, string(*plain.Type)); !matched {
+			return fmt.Errorf("field %s pattern match: must match %s", "Type", `^[A-Za-z][A-Za-z0-9]{0,62}$`)
+		}
+	}
+	*j = ImportEditRequest(plain)
+	return nil
+}
+
 // The answer to an import request that never ran: a kind and a fixed message for
 // that kind, and nothing from the underlying error and no path beyond the root,
 // directory and entry point the request named. reason is present exactly when
@@ -263,6 +610,76 @@ func (j *ImportError) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s length: must be >= %d", "message", 1)
 	}
 	*j = ImportError(plain)
+	return nil
+}
+
+// An imported entry point's graph (#97), the answer of POST /api/imports/graph
+// (which takes an ImportRequest) and of POST /api/imports/edit. The pipeline is
+// drawn from the text the import's working copy stages for the entry point when
+// one is staged and the project file is still what it was derived from (staged),
+// else from the project's own text (none, or outdated when a staged text was
+// derived from a project file that changed since). Nothing was written into the
+// project to draw it.
+type ImportGraph struct {
+	// The entry point, as the request named it.
+	EntryPoint string `json:"entryPoint" yaml:"entryPoint"`
+
+	// Language corresponds to the JSON schema field "language".
+	Language ImportLanguage `json:"language" yaml:"language"`
+
+	// A sentence for a person about the edit just made; after an insert it says what
+	// the new destination copied.
+	Note *string `json:"note,omitempty,omitzero" yaml:"note,omitempty"`
+
+	// The mapped pipeline: $defs/mappedPipeline of pipeline.schema.json.
+	Pipeline ImportGraphPipeline `json:"pipeline" yaml:"pipeline"`
+
+	// The SHA-256 of the text the pipeline was drawn from; the next edit names it.
+	Sha256 string `json:"sha256" yaml:"sha256"`
+
+	// Staged corresponds to the JSON schema field "staged".
+	Staged ImportStagedState `json:"staged" yaml:"staged"`
+}
+
+// The mapped pipeline: $defs/mappedPipeline of pipeline.schema.json.
+type ImportGraphPipeline map[string]interface{}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportGraph) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["entryPoint"]; raw != nil && !ok {
+		return fmt.Errorf("field entryPoint in ImportGraph: required")
+	}
+	if _, ok := raw["language"]; raw != nil && !ok {
+		return fmt.Errorf("field language in ImportGraph: required")
+	}
+	if _, ok := raw["pipeline"]; raw != nil && !ok {
+		return fmt.Errorf("field pipeline in ImportGraph: required")
+	}
+	if _, ok := raw["sha256"]; raw != nil && !ok {
+		return fmt.Errorf("field sha256 in ImportGraph: required")
+	}
+	if _, ok := raw["staged"]; raw != nil && !ok {
+		return fmt.Errorf("field staged in ImportGraph: required")
+	}
+	type Plain ImportGraph
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.EntryPoint)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "entryPoint", 1)
+	}
+	if plain.Note != nil && utf8.RuneCountInString(string(*plain.Note)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "note", 1)
+	}
+	if matched, _ := regexp.MatchString(`^[0-9a-f]{64}$`, string(plain.Sha256)); !matched {
+		return fmt.Errorf("field %s pattern match: must match %s", "Sha256", `^[0-9a-f]{64}$`)
+	}
+	*j = ImportGraph(plain)
 	return nil
 }
 
@@ -533,6 +950,38 @@ func (j *ImportRoot) UnmarshalJSON(value []byte) error {
 		return fmt.Errorf("field %s: must be >= %v", "skippedLinks", 0)
 	}
 	*j = ImportRoot(plain)
+	return nil
+}
+
+type ImportStagedState string
+
+const ImportStagedStateNone ImportStagedState = "none"
+const ImportStagedStateOutdated ImportStagedState = "outdated"
+const ImportStagedStateStaged ImportStagedState = "staged"
+
+var enumValues_ImportStagedState = []interface{}{
+	"none",
+	"staged",
+	"outdated",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *ImportStagedState) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_ImportStagedState {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_ImportStagedState, v)
+	}
+	*j = ImportStagedState(v)
 	return nil
 }
 

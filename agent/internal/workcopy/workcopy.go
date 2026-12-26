@@ -502,7 +502,7 @@ func (s *Store) saveCopy(location catalog.Location, stored *storedCopy) error {
 }
 
 // Stage stages changes to the pipeline at location and answers the new
-// revision. It is an in-process method, never an HTTP route: #77 and #97
+// revision. It is an in-process method, never an HTTP route: #77 will
 // call it. Nothing in the project is written.
 //
 // Every path keeps catalog.CheckStagedPath's rules (KindInvalid,

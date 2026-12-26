@@ -237,6 +237,188 @@ export const importErrorSchema = z
     'The answer to an import request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root, directory and entry point the request named. reason is present exactly when error is rootUnavailable. An import that ran — including one whose file no parser could read, which answers an ImportAnswer whose mapped pipeline carries the warnings and no blocks — is never answered with this shape.',
   );
 
+export const importEditActionSchema = z
+  .enum(['edit', 'insert', 'delete'])
+  .describe(
+    "What an edit does: edit changes a stage's settings (only the topic can change), insert adds a Kafka destination after the last one in the file, a copy of it with the new topic, and delete removes a stage.",
+  );
+
+export const importEditBlockIdSchema = z
+  .string()
+  .regex(new RegExp('^[A-Za-z][A-Za-z0-9_-]{0,62}$'))
+  .describe(
+    "A mapped block's id in the graph the edit was made on, the mapping's <type>-<n>. The same rule as pipeline.schema.json's identifier.",
+  );
+
+export const importEditRequestSchema = z
+  .object({
+    root: z
+      .string()
+      .min(1)
+      .describe('The root the directory is in, as listed.'),
+    directory: z
+      .string()
+      .min(1)
+      .describe(
+        'The directory inside the root. Absent when the root itself is the import.',
+      )
+      .optional(),
+    entryPoint: z
+      .string()
+      .min(1)
+      .describe(
+        'The entry point the graph is of, one a fresh detection of this directory offers.',
+      ),
+    sha256: z
+      .string()
+      .regex(new RegExp('^[0-9a-f]{64}$'))
+      .describe(
+        "The SHA-256 of the text the graph was drawn from, the ImportGraph's sha256.",
+      ),
+    action: importEditActionSchema,
+    blockId: importEditBlockIdSchema.optional(),
+    type: z
+      .string()
+      .regex(new RegExp('^[A-Za-z][A-Za-z0-9]{0,62}$'))
+      .describe(
+        'The step type an insert adds; only kafkaDestination is written back.',
+      )
+      .optional(),
+    settings: z
+      .record(z.string(), z.any())
+      .describe(
+        "An edit's settings are all of the block's settings after the edit, without id and type; only the topic may differ from the graph's. An insert's are the topic alone. Every key starts with a letter and holds only letters and digits.",
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "One graph edit of an imported entry point (#97): POST /api/imports/edit takes it and answers an ImportGraph. The edit is written back into the text the graph was drawn from (the staged text when one is staged, else the project's) and staged in the import's working copy; nothing is written into the project before the user applies the working copy. sha256 is the ImportGraph's sha256 the edit was made on; another text there answers changed. An edit names blockId and settings, an insert type and settings, a delete blockId, and nothing else; anything else is invalid. type and every settings key start with a letter and hold only letters and digits. An edit the file's conflict report stops (the file does not parse, or it has an unresolved conflict) answers conflicts.schema.json's ConflictError conflict with the report, as an apply does; any other edit that never ran answers an ImportEditError.",
+  );
+
+export const importStagedStateSchema = z
+  .enum(['none', 'staged', 'outdated'])
+  .describe(
+    "none: nothing is staged for the entry point, so the graph is the project's. staged: the graph is drawn from the staged text. outdated: a staged text was derived from a project file that has changed since, so the graph is the project's and an edit answers changed until the staged change is discarded or a conflict resolve stages it again.",
+  );
+
+export const importGraphSchema = z
+  .object({
+    language: importLanguageSchema,
+    entryPoint: z
+      .string()
+      .min(1)
+      .describe('The entry point, as the request named it.'),
+    pipeline: z
+      .record(z.string(), z.any())
+      .describe(
+        'The mapped pipeline: $defs/mappedPipeline of pipeline.schema.json.',
+      ),
+    sha256: z
+      .string()
+      .regex(new RegExp('^[0-9a-f]{64}$'))
+      .describe(
+        'The SHA-256 of the text the pipeline was drawn from; the next edit names it.',
+      ),
+    staged: importStagedStateSchema,
+    note: z
+      .string()
+      .min(1)
+      .describe(
+        'A sentence for a person about the edit just made; after an insert it says what the new destination copied.',
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    "An imported entry point's graph (#97), the answer of POST /api/imports/graph (which takes an ImportRequest) and of POST /api/imports/edit. The pipeline is drawn from the text the import's working copy stages for the entry point when one is staged and the project file is still what it was derived from (staged), else from the project's own text (none, or outdated when a staged text was derived from a project file that changed since). Nothing was written into the project to draw it.",
+  );
+
+export const importEditRefusalReasonSchema = z
+  .enum([
+    'unparseable',
+    'unknownBlock',
+    'opaqueBlock',
+    'setting',
+    'topic',
+    'literal',
+    'stepType',
+    'nothingToCopy',
+    'placement',
+    'goSource',
+    'unused',
+    'mapsBack',
+  ])
+  .describe(
+    "unparseable: the file does not parse as it is now. unknownBlock: the block id is not in the file's mapping. opaqueBlock: the block is one the tool cannot read, which is never rewritten. setting: the edit changes another setting than the topic. topic: the topic is not one Kafka accepts. literal: the topic is not a plain literal that can be replaced. stepType: the step type is not written back. nothingToCopy: an insert into a file with no Kafka destination to copy. placement: the statement is not alone on its lines, or is a body without braces. goSource: a Go Kafka source, whose statement also creates the client, is not deleted. unused: a Go delete would leave a variable or an import unused, so the rest of the file would no longer compile. mapsBack: the new text does not read back as the wanted change.",
+  );
+
+export const importEditRefusalSchema = z
+  .object({
+    reason: importEditRefusalReasonSchema,
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        'One sentence for a person. It may name a setting or a block id, never a line of the file.',
+      ),
+    pipeline: z
+      .record(z.string(), z.any())
+      .describe(
+        'The new text mapped, present when it was parsed but did not read back as the wanted change: $defs/mappedPipeline of pipeline.schema.json.',
+      )
+      .optional(),
+  })
+  .strict()
+  .describe(
+    'Why the write-back did not write an edit back into the source text.',
+  );
+
+export const importEditErrorKindSchema = z
+  .enum([
+    'invalid',
+    'notAuthorized',
+    'rootUnavailable',
+    'notFound',
+    'alreadyPipeline',
+    'noCandidate',
+    'noSupportedLanguage',
+    'notCandidate',
+    'tooLarge',
+    'notText',
+    'unavailable',
+    'parseFailed',
+    'io',
+    'changed',
+    'refused',
+    'link',
+    'generated',
+    'reserved',
+    'notRegularFile',
+    'unreadable',
+    'tooMany',
+  ])
+  .describe(
+    "Why a graph or an edit never ran; a client branches on this, not on the message. Every ImportErrorKind means here what it means for an import. changed: the text the edit names by sha256 is no longer the graph's, the staged text is outdated, or the project file or the staged text changed while the edit was being staged. refused: the write-back does not write this edit back; refusal says why. link: a symbolic link on the way to the file, or the file itself. generated: the entry point is under generated/, which belongs to the tool. reserved: the entry point is a path the tool reserves. notRegularFile: the path names something that is not a file. unreadable: the agent may not read the file or a directory on its path. tooMany: the working copy would stage more files than it holds.",
+  );
+
+export const importEditErrorSchema = z
+  .object({
+    error: importEditErrorKindSchema,
+    message: z
+      .string()
+      .min(1)
+      .describe(
+        "A sentence for a person, the same for every request with this kind, except unavailable, whose message is the unavailable parser program's own sentence when the request names why it is unavailable. A refusal's own sentence is in refusal.message.",
+      ),
+    reason: importRootReasonSchema.optional(),
+    refusal: importEditRefusalSchema.optional(),
+  })
+  .strict()
+  .describe(
+    'The answer to a graph or edit request that never ran: a kind and a fixed message for that kind, and nothing from the underlying error and no path beyond the root, directory and entry point the request named. reason is present exactly when error is rootUnavailable, and refusal exactly when error is refused. Nothing was staged.',
+  );
+
 export const importRequestSchema = z
   .object({
     root: z

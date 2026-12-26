@@ -796,8 +796,9 @@ const assertTheStatusCopiesMatch = (byFile) => {
 
 /**
  * The import endpoints (#96) say why a root is unavailable in the open
- * route's words, and the files cannot share a `$ref`; this keeps the copy
- * the same.
+ * route's words, and the edit route (#97) names a block by the pipeline
+ * model's identifier rule; the files cannot share a `$ref`, so this keeps
+ * both copies the same.
  */
 const assertTheImportCopiesMatch = (byFile) => {
   const opened =
@@ -814,6 +815,33 @@ const assertTheImportCopiesMatch = (byFile) => {
         'the import endpoints and the open route disagree about why a root is unavailable:',
         `  schema/pipelines.schema.json $defs/pipelineRootReason/enum  ${JSON.stringify(opened)}`,
         `  schema/import.schema.json     $defs/importRootReason/enum    ${JSON.stringify(copied)}`,
+      ].join('\n'),
+    );
+  }
+  const rule = (node) =>
+    node === undefined
+      ? undefined
+      : JSON.stringify({
+          type: node.type,
+          minLength: node.minLength,
+          maxLength: node.maxLength,
+          pattern: node.pattern,
+        });
+  const identifier = rule(byFile['pipeline.schema.json']?.$defs?.identifier);
+  const editBlockId = rule(
+    byFile['import.schema.json']?.$defs?.importEditBlockId,
+  );
+  if (identifier === undefined || editBlockId === undefined) {
+    throw new Error(
+      'the pipeline identifier or the import importEditBlockId is gone, so nothing is holding the copies to the same rule',
+    );
+  }
+  if (identifier !== editBlockId) {
+    throw new Error(
+      [
+        'the import edit route and the pipeline model disagree about what a block id is:',
+        `  schema/pipeline.schema.json $defs/identifier         ${identifier}`,
+        `  schema/import.schema.json   $defs/importEditBlockId  ${editBlockId}`,
       ].join('\n'),
     );
   }

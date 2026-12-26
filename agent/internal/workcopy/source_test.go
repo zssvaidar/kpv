@@ -47,8 +47,9 @@ func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	}
 }
 
-// Staging is an in-process method that #77 and #97 call; no HTTP route
-// stages. internal/httpapi may hold a *workcopy.Store to list, review,
+// Staging is an in-process method that internal/importedit calls (#97) and
+// #77 will; no HTTP route stages, the import edit route included, which
+// calls that service. internal/httpapi may hold a *workcopy.Store to list, review,
 // apply, restore and discard, but no selector in it names Stage or
 // StageImported.
 func TestHttpapiCallsNoStagingMethod(t *testing.T) {

@@ -744,7 +744,8 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 	// held to it in deploy_test.go, the down and recreate patterns are
 	// #33's, held to it in deploy_down_test.go, and the logs pattern is
 	// #34's, held to it in logs_test.go. The three import patterns are #96's, held
-	// to it in imports_test.go. The replay pattern is #29's, held to it in
+	// to it in imports_test.go, and the import graph and edit patterns are
+	// #97's, held to it in importedit_test.go. The replay pattern is #29's, held to it in
 	// replay_test.go. The two conflict patterns are #44's, held to it in
 	// conflicts_test.go, and the four saved message set patterns are #28's,
 	// held to it in messages_test.go.
@@ -760,6 +761,7 @@ func TestNewHandlerRegistersTheTableAndTheChannelAndNothingElse(t *testing.T) {
 		"deployStatusPattern": true, "deployCancelPattern": true,
 		"deployDownPattern": true, "deployRecreatePattern": true, "logsPattern": true, "replayPattern": true,
 		"importsListPattern": true, "importsDetectPattern": true, "importsPattern": true,
+		"importsGraphPattern": true, "importsEditPattern": true,
 		"workcopiesListPattern": true, "workcopyReviewPattern": true, "workcopyApplyPattern": true,
 		"workcopyRestorePattern": true, "workcopyDiscardPattern": true, "workcopySnapshotPattern": true,
 		"conflictsQueryPattern": true, "conflictsResolvePattern": true,

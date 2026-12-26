@@ -506,7 +506,10 @@ func (j *ConflictReport) UnmarshalJSON(value []byte) error {
 // One stage's resolution. There are two choices and no field-level merge: two
 // edits to the same stage are never merged by the tool. keepGraph needs a graph
 // version of the stage to keep, so keepGraph on a stage only the source has is
-// invalid.
+// invalid. In an imported file keepGraph also needs a version that can be written
+// back into the source (no opaque block, no stage gone from the source), and a
+// file whose staged edit is not known any more (the agent started again) takes no
+// resolution: discarding the staged change is the way out.
 type ConflictResolution struct {
 	// BlockID corresponds to the JSON schema field "blockId".
 	BlockID ConflictBlockID `json:"blockId" yaml:"blockId"`

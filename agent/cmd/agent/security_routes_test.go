@@ -337,6 +337,12 @@ var (
 		"generated", "reserved", "notRegularFile", "tooLarge", "notText", "tooMany", "drift", "snapshot", "io"}
 	conflictKinds = []string{"invalid", "notAuthorized", "rootUnavailable", "notFound", "reserved", "generated", "link", "changed",
 		"notRegularFile", "tooLarge", "notText", "unreadable", "unavailable", "conflict", "io"}
+	// The import graph and edit routes (#97) answer every import kind and
+	// the write-back's and staging's own; an edit the file's conflict
+	// report stops answers the conflicts schema's kind conflict.
+	importGraphKinds = append(append([]string{}, importKinds...), "changed", "refused", "link", "generated", "reserved",
+		"notRegularFile", "unreadable", "tooMany")
+	importEditKinds = append(append([]string{}, importGraphKinds...), "conflict")
 	// The apply route answers either shape: the working-copy kinds for its
 	// own refusals, and the conflict gate's (#44), which runs before
 	// workcopy.Apply is called: conflict when an unresolved conflict stops
@@ -357,6 +363,7 @@ const (
 	deployCap      = 8192
 	sampleCap      = 8192
 	importCap      = 8192
+	importEditCap  = 65536
 	// The replay body carries the messages themselves: at most 100 of at
 	// most 128 KiB each, plus 65536 bytes for the location and JSON's
 	// punctuation (maxReplayRequestBytes in internal/httpapi/replay.go).
@@ -551,6 +558,27 @@ var routeTable = map[string]routeRow{
 		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "entryPoint"}, kinds: importKinds, text: "entryPoint",
 		valid: func(f *fixture) map[string]any {
 			return map[string]any{"root": f.root, "entryPoint": "src/main.go"}
+		},
+	},
+	// The import graph and edit routes (#97) take the same location and
+	// entry point, so their valid requests stop at the same detection:
+	// noCandidate, nothing parsed, nothing staged, nothing written.
+	"POST /api/imports/graph": {
+		body: []string{"root", "directory", "entryPoint"}, cap: importCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "entryPoint"}, kinds: importGraphKinds, text: "entryPoint",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{"root": f.root, "entryPoint": "src/main.go"}
+		},
+	},
+	"POST /api/imports/edit": {
+		body: []string{"root", "directory", "entryPoint", "sha256", "action", "blockId", "type", "settings"}, cap: importEditCap,
+		paths: []string{"root", "directory"}, strs: []string{"root", "directory", "entryPoint", "sha256", "action", "blockId"},
+		kinds: importEditKinds, text: "entryPoint",
+		valid: func(f *fixture) map[string]any {
+			return map[string]any{
+				"root": f.root, "entryPoint": "src/main.go", "sha256": strings.Repeat("0", 64),
+				"action": "delete", "blockId": "kafkaDestination-1",
+			}
 		},
 	},
 	// The conflict query (#44, slice 1). The fixture pipeline is Python, a

@@ -483,6 +483,443 @@
       }
     ]
   },
+  "editRequests": {
+    "valid": [
+      {
+        "name": "an edit",
+        "why": "A block id and all its settings, only the topic changed.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "edit",
+          "blockId": "kafkaDestination-1",
+          "settings": { "topic": "paid.v2" }
+        }
+      },
+      {
+        "name": "an insert",
+        "why": "A step type and the topic alone; the root itself is the import.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.py",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "insert",
+          "type": "kafkaDestination",
+          "settings": { "topic": "audit" }
+        }
+      },
+      {
+        "name": "a delete",
+        "why": "A block id and nothing else.",
+        "body": {
+          "root": "/home/user/code",
+          "directory": "orders",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "delete",
+          "blockId": "kafkaDestination-2"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no sha256",
+        "why": "An edit names the text it was made on.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "action": "delete",
+          "blockId": "kafkaDestination-1"
+        }
+      },
+      {
+        "name": "an uppercase sha256",
+        "why": "A SHA-256 is lowercase hex.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "sha256": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "action": "delete",
+          "blockId": "kafkaDestination-1"
+        }
+      },
+      {
+        "name": "an unknown action",
+        "why": "Only edit, insert and delete.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "move",
+          "blockId": "kafkaDestination-1"
+        }
+      },
+      {
+        "name": "a block id that is not an identifier",
+        "why": "The pipeline model's identifier rule.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "delete",
+          "blockId": "1-kafkaDestination"
+        }
+      },
+      {
+        "name": "a type with a hyphen",
+        "why": "A type is letters and digits.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "insert",
+          "type": "kafka-destination",
+          "settings": { "topic": "a" }
+        }
+      },
+      {
+        "name": "an unknown field",
+        "why": "Nothing but the request's fields.",
+        "body": {
+          "root": "/home/user/code",
+          "entryPoint": "main.go",
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "action": "delete",
+          "blockId": "kafkaDestination-1",
+          "force": true
+        }
+      }
+    ]
+  },
+  "graphs": {
+    "valid": [
+      {
+        "name": "a staged graph",
+        "why": "Drawn from the staged text, the hash of that text.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "staged"
+        }
+      },
+      {
+        "name": "after an insert",
+        "why": "The note says what the new destination copied.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "staged",
+          "note": "The new Kafka destination is a copy of the last one in this file with your topic. It keeps that one's key, value and options."
+        }
+      },
+      {
+        "name": "nothing staged",
+        "why": "The project's own text.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "none"
+        }
+      },
+      {
+        "name": "an outdated staged text",
+        "why": "The project's text, while the staged one waits.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "outdated"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "no sha256",
+        "why": "The next edit names it.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "staged": "none"
+        }
+      },
+      {
+        "name": "an unknown state",
+        "why": "Only none, staged and outdated.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "applied"
+        }
+      },
+      {
+        "name": "an empty note",
+        "why": "A note is a sentence.",
+        "body": {
+          "language": "go",
+          "entryPoint": "main.go",
+          "pipeline": {
+            "language": "go",
+            "blocks": [
+              {
+                "block": {
+                  "type": "kafkaSource",
+                  "id": "kafkaSource-1",
+                  "topic": "orders"
+                },
+                "range": { "start": 0, "end": 15 }
+              },
+              {
+                "block": {
+                  "type": "kafkaDestination",
+                  "id": "kafkaDestination-1",
+                  "topic": "paid.v2"
+                },
+                "range": { "start": 20, "end": 40 }
+              }
+            ],
+            "warnings": []
+          },
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "staged": "staged",
+          "note": ""
+        }
+      }
+    ]
+  },
+  "editErrors": {
+    "valid": [
+      {
+        "name": "changed",
+        "why": "The text named is no longer the graph's.",
+        "body": {
+          "error": "changed",
+          "message": "the text this edit was made on is no longer the graph's, so nothing was staged"
+        }
+      },
+      {
+        "name": "refused",
+        "why": "The write-back's reason and sentence ride in refusal.",
+        "body": {
+          "error": "refused",
+          "message": "this edit cannot be written back into the source, so nothing was staged",
+          "refusal": {
+            "reason": "setting",
+            "message": "Only the topic of kafkaDestination-1 can be changed; key is written back as it is."
+          }
+        }
+      },
+      {
+        "name": "refused with the new text mapped",
+        "why": "The new text did not read back as the edit.",
+        "body": {
+          "error": "refused",
+          "message": "this edit cannot be written back into the source, so nothing was staged",
+          "refusal": {
+            "reason": "mapsBack",
+            "message": "The new text does not read back as this edit, so nothing is written back.",
+            "pipeline": {
+              "language": "go",
+              "blocks": [
+                {
+                  "block": {
+                    "type": "kafkaSource",
+                    "id": "kafkaSource-1",
+                    "topic": "orders"
+                  },
+                  "range": { "start": 0, "end": 15 }
+                },
+                {
+                  "block": {
+                    "type": "kafkaDestination",
+                    "id": "kafkaDestination-1",
+                    "topic": "paid.v2"
+                  },
+                  "range": { "start": 20, "end": 40 }
+                }
+              ],
+              "warnings": []
+            }
+          }
+        }
+      },
+      {
+        "name": "root unavailable",
+        "why": "The one kind that carries a reason.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable",
+          "reason": "notFound"
+        }
+      },
+      {
+        "name": "too many",
+        "why": "The working copy is full.",
+        "body": {
+          "error": "tooMany",
+          "message": "the working copy would hold too many files, so nothing was staged"
+        }
+      }
+    ],
+    "invalid": [
+      {
+        "name": "conflict",
+        "why": "An edit a conflict stops answers the conflicts schema's ConflictError.",
+        "body": { "error": "conflict", "message": "an unresolved conflict" }
+      },
+      {
+        "name": "an unknown refusal reason",
+        "why": "The twelve reasons of the write-back.",
+        "body": {
+          "error": "refused",
+          "message": "x",
+          "refusal": { "reason": "other", "message": "x" }
+        }
+      },
+      {
+        "name": "no message",
+        "why": "Every error carries its sentence.",
+        "body": { "error": "changed" }
+      }
+    ]
+  },
   "pairingViolations": {
     "lists": [
       {
@@ -609,6 +1046,42 @@
         "body": {
           "error": "rootUnavailable",
           "message": "this project directory is unavailable"
+        }
+      }
+    ],
+    "editErrors": [
+      {
+        "name": "refused without its refusal",
+        "why": "Passes the schema and breaks the pairing a refusal rides exactly with refused.",
+        "body": {
+          "error": "refused",
+          "message": "this edit cannot be written back into the source, so nothing was staged"
+        }
+      },
+      {
+        "name": "a refusal on another kind",
+        "why": "Passes the schema and breaks the same pairing.",
+        "body": {
+          "error": "changed",
+          "message": "the text this edit was made on is no longer the graph's, so nothing was staged",
+          "refusal": { "reason": "topic", "message": "x" }
+        }
+      },
+      {
+        "name": "rootUnavailable without its reason",
+        "why": "Passes the schema and breaks the pairing a reason rides exactly with rootUnavailable.",
+        "body": {
+          "error": "rootUnavailable",
+          "message": "this project directory is unavailable"
+        }
+      },
+      {
+        "name": "a reason on another kind",
+        "why": "Passes the schema and breaks the same pairing.",
+        "body": {
+          "error": "changed",
+          "message": "the text this edit was made on is no longer the graph's, so nothing was staged",
+          "reason": "notFound"
         }
       }
     ]

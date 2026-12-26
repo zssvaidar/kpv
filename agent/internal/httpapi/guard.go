@@ -12,6 +12,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
+	"github.com/zssvaidar/kpv/agent/internal/importedit"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/replay"
@@ -92,6 +93,11 @@ type guard struct {
 	// imports is what the import endpoints (#96) run through. A nil
 	// imports answers those routes with the uniform rejection.
 	imports *importer.Store
+	// importEdits is what the import graph and edit endpoints (#97) run
+	// through, and the writer a conflict resolve in an import stages its
+	// text through. A nil importEdits answers those routes with the
+	// uniform rejection, and such a resolve answers unavailable.
+	importEdits *importedit.Store
 	// sampler is what the sample endpoints (#26) run through. A nil
 	// sampler answers those routes with the uniform rejection.
 	sampler *sample.Sampler

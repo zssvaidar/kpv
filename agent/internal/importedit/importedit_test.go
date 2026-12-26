@@ -405,7 +405,7 @@ func TestWhatStopsAnEditStagesNothing(t *testing.T) {
 			if test.want == KindConflict && (!asError(err, &fault) || fault.Report == nil || !fault.Report.Blocked) {
 				t.Fatalf("a conflict carries no blocked report: %+v", err)
 			}
-			if test.want == KindRefused && (!asError(err, &fault) || fault.Refusal == nil || fault.Refusal.Reason != writeback.ReasonGoSource) {
+			if test.want == KindRefused && (!asError(err, &fault) || fault.Refusal == nil || fault.Refusal.Reason != string(writeback.ReasonGoSource)) {
 				t.Fatalf("a refusal carries no reason: %+v", err)
 			}
 			if w.staged("main.go") != "" {

@@ -1,6 +1,7 @@
 package importedit
 
 import (
+	"encoding/json"
 	"errors"
 
 	"github.com/zssvaidar/kpv/agent/internal/catalog"
@@ -80,10 +81,30 @@ type Error struct {
 	// installed, with KindUnavailable.
 	Sentence string
 	// Refusal is why the write-back refused the edit, with KindRefused.
-	Refusal *writeback.Refusal
+	Refusal *Refusal
 	// Report is the conflict report that stopped the edit, with
 	// KindConflict.
 	Report *conflicts.Report
+}
+
+// Refusal is the write-back's refusal as the route answers it: its reason,
+// its own sentence, and the new text mapped as JSON when it was parsed but
+// did not read back as the edit.
+type Refusal struct {
+	Reason       string
+	Message      string
+	PipelineJSON []byte
+}
+
+// refusalOf is a write-back refusal as a Refusal.
+func refusalOf(refusal *writeback.Refusal) *Refusal {
+	out := &Refusal{Reason: string(refusal.Reason), Message: refusal.Message}
+	if refusal.Mapped != nil {
+		if encoded, err := json.Marshal(refusal.Mapped); err == nil {
+			out.PipelineJSON = encoded
+		}
+	}
+	return out
 }
 
 func (e *Error) Error() string {
