@@ -118,6 +118,39 @@ describe('the save controls', () => {
     expect(html).toContain('data-unsaved="true"');
   });
 
+  it('says a save the conflict gate refused in its own sentence, with the edits still unsaved', async () => {
+    const { agent, controller } = await openedController();
+    const pipeline = edited(opened.pipeline as Pipeline);
+    controller.save(pipeline);
+    agent.next('PUT', '/api/pipelines').answer(
+      json(409, {
+        error: 'conflict',
+        message: 'the agent sentence',
+        report: {
+          root: '/home/user/code/app',
+          directory: 'billing',
+          files: [
+            {
+              path: 'main.py',
+              state: 'parseFailed',
+              sha256: 'd'.repeat(64),
+              findings: [],
+              messages: ['unexpected token'],
+            },
+          ],
+          blocked: true,
+        },
+      }),
+    );
+    await agent.settle();
+    const html = shown(controller, pipeline);
+    expect(html).toContain('data-error="conflict"');
+    expect(text(html)).toContain(saveWords.conflict);
+    expect(html).not.toContain('the agent sentence');
+    expect(html).toContain('data-unsaved="true"');
+    expect(html).not.toMatch(/<button[^>]*class="save-pipeline"[^>]*disabled/);
+  });
+
   it("says another refusal in the agent's words for its kind", async () => {
     const { agent, controller } = await openedController();
     const pipeline = edited(opened.pipeline as Pipeline);

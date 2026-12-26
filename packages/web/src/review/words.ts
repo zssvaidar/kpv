@@ -94,6 +94,8 @@ export const reviewWords = {
   restoredPartly:
     'The restore stopped partway. Restore again once the reason is fixed.',
   driftTitle: 'Nothing was written. These files differ:',
+  conflict:
+    'Nothing was applied: this pipeline has unresolved conflicts. They are listed under Conflicts.',
   snapshots: 'Snapshots',
   noSnapshots: 'No snapshots yet; each apply takes one before it writes.',
   emptyDirectories:

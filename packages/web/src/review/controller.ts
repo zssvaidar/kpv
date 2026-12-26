@@ -5,10 +5,12 @@
 // the person activates them. A `changed` answer, which means the review is
 // out of date, draws it again. After an apply or restore it tells its owner
 // which paths were written, so the shell re-reads the buffers it holds for
-// them (shell/sources.ts).
+// them (shell/sources.ts). An apply the conflict gate refuses (#44) is its
+// own failure, and its report goes to the owner, who shows the conflicts.
 
 import type {
   ConflictError,
+  ConflictReport,
   PipelineLocation,
   WorkcopyError,
   WorkcopyReport,
@@ -16,6 +18,7 @@ import type {
 } from '@kpv/schema';
 
 import {
+  isConflictRefusal,
   isWorkcopyError,
   type AgentClient,
   type AgentResult,
@@ -23,6 +26,16 @@ import {
 import type { RequestProblem } from '../connection/describe.ts';
 
 export type ReviewAction = 'apply' | 'restore' | 'discard' | 'remove';
+
+/**
+ * Why the agent refused an action: the working copy's own error, the
+ * conflict gate's refusal (its report is shown under Conflicts), or another
+ * conflict answer.
+ */
+export type ReviewFailure =
+  | { action: ReviewAction; kind: 'workcopy'; error: WorkcopyError }
+  | { action: ReviewAction; kind: 'conflict' }
+  | { action: ReviewAction; kind: 'conflictError'; error: ConflictError };
 
 export interface ReviewState {
   online: boolean;
@@ -36,7 +49,7 @@ export interface ReviewState {
   problem: RequestProblem | null;
   busy: ReviewAction | null;
   /** The last action the agent refused, and why. */
-  failure: { action: ReviewAction; error: WorkcopyError } | null;
+  failure: ReviewFailure | null;
   /** The last apply's or restore's report. */
   report: { action: 'apply' | 'restore'; report: WorkcopyReport } | null;
 }
@@ -73,6 +86,7 @@ export function createReviewController(
   client: AgentClient | null,
   location: PipelineLocation,
   onWritten: (paths: readonly string[]) => void = () => undefined,
+  onConflict: (report: ConflictReport) => void = () => undefined,
 ): ReviewController {
   let state: ReviewState = {
     online: false,
@@ -133,12 +147,19 @@ export function createReviewController(
       if (result.kind === 'ok') {
         set({ busy: null });
         done(result.value);
-      } else if (result.kind === 'error' && isWorkcopyError(result.error)) {
-        set({ busy: null, failure: { action, error: result.error } });
       } else if (result.kind === 'error') {
-        // A conflict gate's answer (#44) has no words here yet: it stays
-        // the general failure it was before the client could read it.
-        set({ busy: null, problem: { kind: 'failed', status: result.status } });
+        const error = result.error;
+        if (isWorkcopyError(error)) {
+          set({ busy: null, failure: { action, kind: 'workcopy', error } });
+        } else if (isConflictRefusal(error)) {
+          set({ busy: null, failure: { action, kind: 'conflict' } });
+          onConflict(error.report);
+        } else {
+          set({
+            busy: null,
+            failure: { action, kind: 'conflictError', error },
+          });
+        }
       } else {
         set({ busy: null, problem: problemOf(result) });
       }

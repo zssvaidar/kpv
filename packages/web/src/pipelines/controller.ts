@@ -22,6 +22,8 @@
 //     flight stays unsaved.
 
 import type {
+  ConflictError,
+  ConflictReport,
   EnvTracking,
   Pipeline,
   PipelineDocument,
@@ -32,6 +34,7 @@ import type {
 } from '@kpv/schema';
 
 import {
+  isConflictRefusal,
   isPipelinesError,
   type AgentClient,
   type AgentResult,
@@ -57,11 +60,16 @@ export interface OpenedPipeline {
 /**
  * Why a save failed. `changed` is the agent's `changed` error with the hash
  * the file has now: pipeline.yaml was written since it was opened, and
- * nothing was written, which is its own sentence on the page.
+ * nothing was written, which is its own sentence on the page. `conflict` is
+ * the conflict gate's refusal while a tracked source file does not parse
+ * (#44), with the report it came with: the object itself, so its identity
+ * marks one refusal. `conflictError` is any other conflict answer.
  */
 export type SaveFailure =
   | { kind: 'changed' }
   | { kind: 'error'; error: PipelinesError }
+  | { kind: 'conflict'; report: ConflictReport }
+  | { kind: 'conflictError'; error: ConflictError }
   | { kind: 'problem'; problem: RequestProblem };
 
 /** Why an entry did not open. */
@@ -381,21 +389,20 @@ export function createPipelinesController(
           });
           return;
         }
-        if (result.kind === 'error' && isPipelinesError(result.error)) {
+        if (result.kind === 'error') {
+          // Nothing was written: `saved` and the hash stay, so the edits
+          // stay unsaved.
+          const error = result.error;
           set({
             saving: false,
-            saveFailure:
-              result.error.error === 'changed'
+            saveFailure: isPipelinesError(error)
+              ? error.error === 'changed'
                 ? { kind: 'changed' }
-                : { kind: 'error', error: result.error },
+                : { kind: 'error', error }
+              : isConflictRefusal(error)
+                ? { kind: 'conflict', report: error.report }
+                : { kind: 'conflictError', error },
           });
-          return;
-        }
-        if (result.kind === 'error') {
-          // A conflict gate's answer (#44) has no words here yet: it stays
-          // the general failure it was before the client could read it.
-          const problem = { kind: 'failed' as const, status: result.status };
-          set({ saving: false, saveFailure: { kind: 'problem', problem } });
           return;
         }
         const problem = problemOf(result) ?? { kind: 'unreachable' as const };

@@ -89,6 +89,8 @@ export const saveWords = {
   changed:
     'This pipeline.yaml changed on disk since it was opened, so nothing was written. Go back to the pipelines and open it again to see what is there now; the edits here stay until then.',
   offline: (reason: string) => `Not saved: ${reason}.`,
+  conflict:
+    'Not saved: a source file of this pipeline does not parse. Your edits are still here.',
   /** Asked before edits that were not saved are left behind. */
   discard:
     'Discard the unsaved changes to this pipeline? pipeline.yaml on disk stays as last saved.',

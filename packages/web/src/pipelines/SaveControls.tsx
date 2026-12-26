@@ -5,10 +5,12 @@
 // renders it and hands the shell's pipeline to `save`. The sentence for each
 // kind is in words.ts, and the page branches on the kind the agent sent,
 // never on its message: `changed` is its own sentence, because the agent's
-// covers a failed create too.
+// covers a failed create too. A save the conflict gate refuses (#44) says so
+// in its own sentence; the conflicts themselves are shown under Conflicts.
 
 import type { Pipeline } from '@kpv/schema';
 
+import { conflictErrorSentence } from '../conflicts/words.ts';
 import { describeRequestProblem } from '../connection/describe.ts';
 import type { PipelinesActions, PipelinesState } from './controller.ts';
 import { unsavedEdits } from './controller.ts';
@@ -65,6 +67,18 @@ function SaveFailureNotice(props: {
       );
     case 'error':
       return <ErrorNotice error={failure.error} />;
+    case 'conflict':
+      return (
+        <div className="pipelines-error" role="alert" data-error="conflict">
+          {saveWords.conflict}
+        </div>
+      );
+    case 'conflictError':
+      return (
+        <div className="pipelines-error" role="alert">
+          {conflictErrorSentence(failure.error)}
+        </div>
+      );
     case 'problem': {
       const described = describeRequestProblem(failure.problem);
       return (
