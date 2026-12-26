@@ -210,7 +210,11 @@ export function createImportEditing(
         };
 
   /** Draws a graph; another text clears what was meant on the old one. */
-  const draw = (graph: ImportGraph, pipeline: MappedPipeline, keep: boolean) => {
+  const draw = (
+    graph: ImportGraph,
+    pipeline: MappedPipeline,
+    keep: boolean,
+  ) => {
     const moved = graph.sha256 !== state.graph.sha256;
     set({
       graph,

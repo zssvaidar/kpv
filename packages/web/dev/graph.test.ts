@@ -580,6 +580,24 @@ describe.skipIf(chromeBinary === null && !inCI)(
           appearTimeout,
         );
         await expectGraphDrawn(page, '.pipeline-graph.imported-graph', 4);
+        // Selecting the Kafka destination fills the topic input above the
+        // graph (#97), and the graph is still drawn whole below the
+        // controls. No edit is sent.
+        await waitFor(
+          page,
+          clickWhenReady(
+            `document.querySelector('.imported-graph .react-flow__node[data-id^="mapped:kafkaDestination-1:"]')`,
+          ),
+          'the Kafka destination node',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          `document.querySelector('.import-block input')?.value === 'billing'`,
+          'the topic input holding the destination topic',
+          appearTimeout,
+        );
+        await expectGraphDrawn(page, '.pipeline-graph.imported-graph', 4);
       },
       caseTimeout,
     );

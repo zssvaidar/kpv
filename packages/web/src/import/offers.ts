@@ -110,9 +110,10 @@ export function insertOffer(
 ): Control {
   const before = blockedBy(context);
   if (before !== null) return before;
-  if (!pipeline.blocks.some((entry) => entry.block.type === 'kafkaDestination')) {
-    return disabled(offerWords.noDestination);
-  }
+  const copyable = pipeline.blocks.some(
+    (entry) => entry.block.type === 'kafkaDestination',
+  );
+  if (!copyable) return disabled(offerWords.noDestination);
   if (topic.trim() === '') return disabled(offerWords.noInsertTopic);
   return enabled;
 }

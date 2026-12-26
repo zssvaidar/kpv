@@ -2405,9 +2405,9 @@ describe('the import graph and edit methods (#97)', () => {
           isImportEditError(edited.error) &&
           !isConflictRefusal(edited.error),
       ).toBe(true);
-      expect(await client(() => json(422, body)).api.importGraph(where)).toEqual(
-        { kind: 'error', status: 422, error: body },
-      );
+      expect(
+        await client(() => json(422, body)).api.importGraph(where),
+      ).toEqual({ kind: 'error', status: 422, error: body });
     },
   );
 

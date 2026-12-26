@@ -3,7 +3,12 @@
 // disk. What it holds is the criterion no stand-in can hold — that opening,
 // detecting, importing and drawing writes nothing into the project — by
 // comparing the whole root byte for byte before and after every request the
-// flow makes, the refusals included.
+// flow makes, the refusals included. An import is drawn through
+// `POST /api/imports/graph` (#97), which reads the import's working copy as
+// well as the project; editing it is dev/import-edit.test.ts's.
+//
+// Every wait is on what the case needs: the list read, the detection
+// answered, the import answered or failed.
 //
 // The agent is started with a scratch HOME and XDG_CONFIG_HOME, so the
 // developer's own roots and connections are never read or written, and the
@@ -133,7 +138,7 @@ async function start(): Promise<Setup> {
   expect(authorized.kind).toBe('ok');
   const controller = createImportController(client);
   controller.setOnline(true);
-  await settle();
+  await listRead(controller);
   const before = await snapshot(project);
   return {
     agent,
@@ -149,12 +154,54 @@ async function start(): Promise<Setup> {
   };
 }
 
-/** Lets the controller's request chains run. */
-const settle = async () => {
-  for (let i = 0; i < 20; i++) {
+/** Polls a condition until a deadline, failing with what was waited for. */
+async function until(condition: () => boolean, what: string) {
+  for (let i = 0; i < 4000 && !condition(); i++) {
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
-};
+  expect(condition(), what).toBe(true);
+}
+
+/** Waits until the importable list was read, or its read failed. */
+const listRead = (controller: ImportController) =>
+  until(() => {
+    const state = controller.current();
+    return (
+      !state.loading &&
+      (state.list !== null ||
+        state.listError !== null ||
+        state.problem !== null)
+    );
+  }, 'the importable list');
+
+/** Waits until the detection of the flow's directory was answered. */
+const detected = (controller: ImportController) =>
+  until(() => {
+    const flow = controller.current().flow;
+    return (
+      flow !== null &&
+      !flow.detecting &&
+      (flow.detection !== null || flow.failure !== null)
+    );
+  }, 'the detection');
+
+/** Waits until the import was answered: drawn, or refused. */
+const answered = (controller: ImportController) =>
+  until(() => {
+    const state = controller.current();
+    return (
+      state.imported !== null ||
+      (state.flow !== null &&
+        !state.flow.importing &&
+        state.flow.failure !== null)
+    );
+  }, 'the import');
+
+/** Leaves the flow, which reads the list again, and waits for that read. */
+async function leave(controller: ImportController) {
+  controller.cancel();
+  await listRead(controller);
+}
 
 let setup: Setup | null = null;
 
@@ -189,7 +236,7 @@ describe('importing an existing project through the page client', () => {
     const context = setup!;
     const where = { root: context.project, directory: 'orders' };
     context.controller.start(where);
-    await settle();
+    await detected(context.controller);
     const flow = context.controller.current().flow;
     expect(flow?.detection?.outcome).toBe('found');
     expect(flow?.detection?.languages.map((found) => found.language)).toEqual([
@@ -206,7 +253,7 @@ describe('importing an existing project through the page client', () => {
 
     context.controller.choose('main.py');
     context.controller.confirm();
-    await settle();
+    await answered(context.controller);
     const imported = context.controller.current().imported;
     expect(imported?.entryPoint).toBe('main.py');
     expect(imported?.language).toBe('python');
@@ -221,22 +268,20 @@ describe('importing an existing project through the page client', () => {
     expect(types).toContain('unsupportedCode');
     // And the whole root is still what it was, byte for byte.
     expect(await snapshot(context.project)).toEqual(context.before);
-    context.controller.cancel();
-    await settle();
+    await leave(context.controller);
   });
 
   it('keeps the model nowhere: the same import detects and parses again', async () => {
     const context = setup!;
     const where = { root: context.project, directory: 'orders' };
     context.controller.start(where);
-    await settle();
+    await detected(context.controller);
     expect(context.controller.current().flow?.chosen).toBeNull();
     context.controller.choose('main.py');
     context.controller.confirm();
-    await settle();
+    await answered(context.controller);
     expect(context.controller.current().imported).not.toBeNull();
-    context.controller.cancel();
-    await settle();
+    await leave(context.controller);
     // Nothing of it survives leaving, and nothing was written to keep it.
     expect(context.controller.current().imported).toBeNull();
     expect(context.controller.current().flow).toBeNull();
@@ -246,36 +291,34 @@ describe('importing an existing project through the page client', () => {
   it('stops at a directory whose supported source imports no Kafka client', async () => {
     const context = setup!;
     context.controller.start({ root: context.project, directory: 'plain' });
-    await settle();
+    await detected(context.controller);
     const detection = context.controller.current().flow?.detection;
     expect(detection?.outcome).toBe('noCandidate');
     expect(detection?.message).toBeTruthy();
     expect(detection?.candidates).toEqual([]);
     expect(context.controller.current().imported).toBeNull();
-    context.controller.cancel();
-    await settle();
+    await leave(context.controller);
   });
 
   it('stops at a directory with no supported source at all', async () => {
     const context = setup!;
     context.controller.start({ root: context.project, directory: 'javaish' });
-    await settle();
+    await detected(context.controller);
     const detection = context.controller.current().flow?.detection;
     expect(detection?.outcome).toBe('noSupportedLanguage');
     expect(detection?.message).toBeTruthy();
     expect(context.controller.current().imported).toBeNull();
-    context.controller.cancel();
-    await settle();
+    await leave(context.controller);
   });
 
   it('draws no block for a file the parser could not read, only its warnings', async () => {
     const context = setup!;
     context.controller.start({ root: context.project, directory: 'broken' });
-    await settle();
+    await detected(context.controller);
     expect(context.controller.current().flow?.detection?.outcome).toBe('found');
     context.controller.choose('main.py');
     context.controller.confirm();
-    await settle();
+    await answered(context.controller);
     const imported = context.controller.current().imported;
     const failure = context.controller.current().flow?.failure;
     // Either answer is honest here: the parser says it cannot read the file
@@ -288,8 +331,7 @@ describe('importing an existing project through the page client', () => {
     } else {
       expect(failure?.kind).toBe('error');
     }
-    context.controller.cancel();
-    await settle();
+    await leave(context.controller);
   });
 
   it('refuses an entry point detection did not offer, parsing nothing', async () => {

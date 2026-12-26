@@ -562,7 +562,10 @@ describe('the conflicts panel', () => {
   });
 
   it('shows a reliable finding setting by setting, even with a sha256 key', () => {
-    const html = unreadable({ sha256: 'plain', expression: 'a > 2' }, 'reliable');
+    const html = unreadable(
+      { sha256: 'plain', expression: 'a > 2' },
+      'reliable',
+    );
     expect(html).toContain('<dt>expression</dt><dd><code>a &gt; 2</code></dd>');
     expect(html).toContain('<dt>sha256</dt>');
   });

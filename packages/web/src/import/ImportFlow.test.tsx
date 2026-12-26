@@ -360,9 +360,9 @@ describe('the drawn import', () => {
     );
     expect(buttons).toHaveLength(6);
     expect(buttons.every((button) => button.includes('disabled'))).toBe(true);
-    expect(buttons.every((button) => button.includes('aria-describedby='))).toBe(
-      true,
-    );
+    expect(
+      buttons.every((button) => button.includes('aria-describedby=')),
+    ).toBe(true);
     expect(text(otherArea)).toContain(offerWords.notWrittenBack);
     // And no node of the graph is draggable; they are only selectable.
     const nodeClasses = [
@@ -396,7 +396,9 @@ describe('the drawn import', () => {
     expect(html).toContain('imported-pipeline');
     expect(text(html)).toContain(importEditWords.staging);
     // Its controls say why they cannot be used: the connection state.
-    expect(text(html)).toContain(controlWords.unavailable('Agent not reachable'));
+    expect(text(html)).toContain(
+      controlWords.unavailable('Agent not reachable'),
+    );
   });
 
   it('offers a way back that keeps nothing of the import', async () => {
