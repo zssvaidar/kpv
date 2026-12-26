@@ -51,7 +51,11 @@ const (
 	// DockerRunProbe runs one connectivity probe (#25): docker run --rm -i
 	// with the validated {container}, {envfile} and {tag} slots, the
 	// probe's Python program arriving on stdin as the parser sidecars'
-	// scripts do.
+	// scripts do. The two fixed --add-host arguments give the container the
+	// name host.docker.internal for Docker's host gateway, as the generated
+	// compose.yaml gives a docker-mode pipeline (#45): the check reaches a
+	// loopback broker the way docker mode does. Nothing from a request
+	// reaches them.
 	DockerRunProbe Name = "dockerRunProbe"
 	// DockerRemoveProbe forces a probe container away (#25): docker rm -f
 	// with the same validated {container} slot. It is the probe's
@@ -143,7 +147,7 @@ var programs = map[Name]Program{
 		[]string{"image", "inspect", "--format", "{{.Id}}", "{tag}"}, dockerEnv,
 		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
 	DockerRunProbe: newProgram("docker",
-		[]string{"run", "--rm", "-i", "--name", "{container}", "--env-file", "{envfile}", "{tag}", "python3", "-"}, dockerEnv,
+		[]string{"run", "--rm", "-i", "--name", "{container}", "--env-file", "{envfile}", "--add-host", "host.docker.internal:host-gateway", "{tag}", "python3", "-"}, dockerEnv,
 		Limits{Timeout: 45 * time.Second, MaxStdout: 4 << 10}),
 	DockerRemoveProbe: newProgram("docker",
 		[]string{"rm", "-f", "{container}"}, dockerEnv,

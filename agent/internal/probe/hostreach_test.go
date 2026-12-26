@@ -10,6 +10,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -247,15 +248,18 @@ func TestTheAgentLogHoldsNoAddress(t *testing.T) {
 			return process.Output{Stderr: []byte("kafka-internal:29092")}, &process.Error{Kind: process.KindExited}
 		},
 	} {
-		docker := &fakeDocker{present: true, runResult: run, removeErr: &process.Error{Kind: process.KindExited}}
-		runner := newRunner(t, docker, fakeStore{"orders-kafka": twoBootstrapConnection()}, nil, logger)
-		runner.reach = func(context.Context, []string) bool { return true }
-		_, _ = runner.Probe(context.Background(), "orders-kafka", "")
+		for _, connection := range []connections.Connection{twoBootstrapConnection(), loopbackConnection()} {
+			docker := &fakeDocker{present: true, runResult: run, removeErr: &process.Error{Kind: process.KindExited}}
+			runner := newRunner(t, docker, fakeStore{"orders-kafka": connection}, nil, logger)
+			runner.reach = func(context.Context, []string) bool { return true }
+			_, _ = runner.Probe(context.Background(), "orders-kafka", "")
+		}
 	}
 	if logs.Len() == 0 {
 		t.Fatal("nothing was logged, so this test searches nothing")
 	}
-	for _, address := range append([]string{"kafka-internal", "fd00::7", "29092"}, twoBootstraps...) {
+	searched := append([]string{"kafka-internal", "fd00::7", "29092", "localhost", "host.docker.internal"}, twoBootstraps...)
+	for _, address := range searched {
 		if strings.Contains(logs.String(), address) {
 			t.Errorf("the agent log holds %q: %s", address, logs.String())
 		}
@@ -306,5 +310,46 @@ func TestTheScriptsAdvertisedListIsCheckedByTheAgent(t *testing.T) {
 				t.Fatalf("error = %v, want io", err)
 			}
 		})
+	}
+}
+
+// loopbackConnection holds a loopback broker and a remote one, the case the
+// check translates as docker mode does.
+func loopbackConnection() connections.Connection {
+	connection := storedConnection()
+	connection.BootstrapServers = []string{"localhost:9092", "broker.example:9093"}
+	return connection
+}
+
+// TestTheCheckWritesALoopbackBrokerAsDockerModeDoes: the env file the
+// container reads names host.docker.internal for a stored localhost and the
+// remote broker unchanged, and the host attempt still gets the stored
+// addresses, where localhost means this computer.
+func TestTheCheckWritesALoopbackBrokerAsDockerModeDoes(t *testing.T) {
+	t.Parallel()
+	var envFile string
+	reach := &recordedReach{answer: true}
+	runner := newRunner(t, &fakeDocker{present: true, runResult: func(_ context.Context, slots process.ProbeSlots) (process.Output, error) {
+		body, err := os.ReadFile(slots.EnvFile)
+		if err != nil {
+			return process.Output{}, err
+		}
+		envFile = string(body)
+		return process.Output{Stdout: []byte(`{"outcome":"timeout"}`)}, nil
+	}}, fakeStore{"orders-kafka": loopbackConnection()}, nil, nil)
+	runner.reach = reach.reach
+	result, err := runner.Probe(context.Background(), "orders-kafka", "")
+	if err != nil || result.Failure == nil || result.Failure.Kind != FailureTimeout {
+		t.Fatalf("result = %+v, error = %v", result, err)
+	}
+	if !strings.Contains(envFile, "KPV_SOURCE_BOOTSTRAP_SERVERS=host.docker.internal:9092,broker.example:9093\n") {
+		t.Fatalf("the env file is %q, want the loopback broker as host.docker.internal and the remote one unchanged", envFile)
+	}
+	if strings.Contains(envFile, "localhost") {
+		t.Fatalf("the env file still names localhost: %q", envFile)
+	}
+	want := []string{"localhost:9092", "broker.example:9093"}
+	if len(reach.calls) != 1 || !reflect.DeepEqual(reach.calls[0], want) {
+		t.Fatalf("the host was asked %v, want once with the stored %v", reach.calls, want)
 	}
 }

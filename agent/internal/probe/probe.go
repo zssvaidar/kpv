@@ -245,7 +245,15 @@ func (r *Runner) Probe(ctx context.Context, name, topic string) (Result, error) 
 		return Result{}, &Error{Kind: KindNotFound}
 	}
 
-	variables, err := connectionenv.Variables(runtimecontract.Source, connection)
+	// The check answers for docker mode, the default: what a container on
+	// Docker's network can reach. A loopback bootstrap address is written as
+	// host.docker.internal, as a docker-mode deploy writes it, and the
+	// container is given that name (process.DockerRunProbe). A connection
+	// belongs to no pipeline, so it has no mode of its own, and host mode is
+	// not checked separately. The translations are not in the result. The
+	// host attempt below keeps the stored addresses: localhost there means
+	// this computer.
+	variables, _, err := connectionenv.VariablesIn(connectionenv.NetworkDocker, runtimecontract.Source, connection)
 	if err != nil {
 		// The record itself cannot be mapped, so no container is started.
 		return resultWithFailure(FailureConnectionValues), nil
