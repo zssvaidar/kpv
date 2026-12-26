@@ -1,19 +1,20 @@
-// The replay stage inspector (#30, slice 1): the pure diff, bounds and
-// render-cap model; the exhaustive words; selection and the controller's run
-// lifecycle, tested without a DOM; and the real panel rendered to a string
-// for every recorded state.
+// The replay stage inspector (#30): the pure diff, bounds and render-cap
+// model; the exhaustive words; selection, and the controller's set list and
+// run lifecycle over a stand-in ReplayAgent, tested without a DOM; and the
+// real panel rendered to a string for every recorded state.
 
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type {
+  MessagesSetSummary,
   ReplayDivergenceKind,
   ReplayError,
-  ReplayMessage,
   ReplayMessageResult,
   ReplayPayload,
   ReplayResult,
   ReplayStage,
+  StoredMessage,
 } from '@kpv/schema';
 import {
   replayDivergenceKindSchema,
@@ -28,7 +29,12 @@ import {
 
 import shared from '../../../../schema/fixtures/replay-responses.json';
 import { createReplayController } from './controller.ts';
-import type { ReplayRun, ReplayRunner, ReplayState } from './controller.ts';
+import type {
+  ReplayAgent,
+  ReplayRun,
+  ReplaySets,
+  ReplayState,
+} from './controller.ts';
 import {
   comparePayloads,
   deepEqual,
@@ -52,7 +58,6 @@ import {
   stageList,
   stepMessage,
   stepStage,
-  terminalStage,
 } from './selection.ts';
 import {
   comparisonWords,
@@ -102,17 +107,18 @@ const resultOf = (
   divergences: ReplayResult['divergences'] = [],
 ): ReplayResult => ({ messages, divergences });
 
-const inputMessage = (over: Partial<ReplayMessage> = {}): ReplayMessage => ({
+const inputMessage = (over: Partial<StoredMessage> = {}): StoredMessage => ({
   key: null,
   value: '{"id":7}',
+  valueType: 'json',
   headers: [],
-  timestamp: '2026-12-13T00:00:00.000Z',
-  partition: 0,
-  offset: 0,
   ...over,
 });
 
 const noopActions: ReplayActions = {
+  hide: () => {},
+  readSets: () => {},
+  chooseSet: () => {},
   run: () => {},
   stepStage: () => {},
   stepMessage: () => {},
@@ -125,9 +131,12 @@ const stateFor = (
   over: Partial<ReplayState> = {},
 ): ReplayState => ({
   online: true,
-  inputs: [],
+  open: true,
+  sets: [],
+  setsFailure: null,
   setName: null,
   result,
+  resultSet: result === null ? null : 'orders',
   inputsForResult: [],
   running: false,
   failure: null,
@@ -140,13 +149,25 @@ const stateFor = (
 const render = (
   state: ReplayState,
   actions: ReplayActions = noopActions,
+  offline: string | null = null,
 ): string =>
-  renderToStaticMarkup(<InspectorPanel state={state} actions={actions} />);
+  renderToStaticMarkup(
+    <InspectorPanel state={state} actions={actions} offline={offline} />,
+  );
 
 const html = (
   result: ReplayResult | null,
   over: Partial<ReplayState> = {},
 ): string => render(stateFor(result, over));
+
+const oneMessage = (): ReplayResult =>
+  resultOf([
+    messageResult(
+      0,
+      [stage({ stepId: 's', stepType: 'transform', status: 'ok' })],
+      'ok',
+    ),
+  ]);
 
 const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -327,7 +348,7 @@ describe('the replay diff model', () => {
     expect(
       comparePayloads(
         text('x'.repeat(MAX_DIFF_TEXT_BYTES + 1)),
-        text('x'.repeat(MAX_DIFF_TEXT_BYTES + 1)),
+        text('y'.repeat(MAX_DIFF_TEXT_BYTES + 1)),
       ),
     ).toEqual({ kind: 'plain', why: 'too-large' });
     // Two-byte characters count as two bytes.
@@ -337,6 +358,31 @@ describe('the replay diff model', () => {
     expect(jsonBounds('é'.repeat(MAX_DIFF_TEXT_BYTES / 2))).toEqual({
       ok: false,
       why: 'too-large',
+    });
+  });
+
+  it('says identical text over the bound is identical, and holds JSON to its bounds first', () => {
+    const big = 'x'.repeat(MAX_DIFF_TEXT_BYTES + 1);
+    expect(comparePayloads(text(big), text(`${big}`))).toEqual({
+      kind: 'identical',
+      reason: 'text-identical',
+    });
+    expect(comparePayloads(text(big), text(`${big}y`))).toEqual({
+      kind: 'plain',
+      why: 'too-large',
+    });
+    expect(comparePayloads(text('small'), text(big))).toEqual({
+      kind: 'plain',
+      why: 'too-large',
+    });
+    expect(comparePayloads(json(big), json(big))).toEqual({
+      kind: 'plain',
+      why: 'too-large',
+    });
+    const deep = nestedArrays(MAX_DIFF_DEPTH + 1);
+    expect(comparePayloads(json(deep), json(deep))).toEqual({
+      kind: 'plain',
+      why: 'too-deep',
     });
   });
 
@@ -527,7 +573,6 @@ describe('replay selection and render caps', () => {
     expect(stageList(filtered)).toMatchObject([
       { stepId: 'keepOrders', label: statusWords.filtered },
     ]);
-    expect(terminalStage(filtered)).toBe(0);
     const failed = messageResult(
       0,
       [
@@ -562,8 +607,6 @@ describe('replay selection and render caps', () => {
     expect(listed[0]?.reason).toBe(errorKindWords.expression);
     expect(listed[1]?.reason).toBe(notRunReasonWords.upstreamError);
     expect(listed[2]?.reason).toBe(notRunReasonWords.customCodeNotRun);
-    expect(terminalStage(failed)).toBe(0);
-    expect(terminalStage(three.messages[0] as ReplayMessageResult)).toBeNull();
   });
 
   it('steps the render cap by 500 up to the 5,000-line hard cap', () => {
@@ -578,136 +621,370 @@ describe('replay selection and render caps', () => {
 });
 
 describe('the replay controller', () => {
-  function started(options?: Parameters<typeof createReplayController>[1]) {
-    const calls: ReplayMessage[][] = [];
-    const pending: ((run: ReplayRun) => void)[] = [];
-    const runner: ReplayRunner = (inputs) => {
-      calls.push(inputs);
-      return new Promise<ReplayRun>((resolve) => {
-        pending.push(resolve);
-      });
-    };
-    const controller = createReplayController(runner, options);
-    return { controller, calls, pending };
+  interface HeldList {
+    resolve(answer: ReplaySets): void;
+    reject(reason: unknown): void;
+  }
+  interface HeldRun {
+    name: string;
+    resolve(answer: ReplayRun): void;
+    reject(reason: unknown): void;
   }
 
-  const okRun = (result: ReplayResult): ReplayRun => ({ kind: 'ok', result });
+  /** A stand-in ReplayAgent whose every call is held until a test answers. */
+  function started() {
+    const lists: HeldList[] = [];
+    const runs: HeldRun[] = [];
+    const agent: ReplayAgent = {
+      listSets: () =>
+        new Promise<ReplaySets>((resolve, reject) => {
+          lists.push({ resolve, reject });
+        }),
+      run: (name) =>
+        new Promise<ReplayRun>((resolve, reject) => {
+          runs.push({ name, resolve, reject });
+        }),
+    };
+    const controller = createReplayController(agent);
+    return { controller, lists, runs };
+  }
 
-  it('defaults to no inputs with Run unavailable and the reason stated', () => {
-    const { controller, calls } = started();
-    expect(controller.current().runUnavailable).toBe(
-      replayControlWords.noInputs,
-    );
-    controller.run();
-    expect(calls).toHaveLength(0);
+  const summary = (name: string, count = 1): MessagesSetSummary => ({
+    name,
+    count,
+  });
+  const listed = (...names: string[]): ReplaySets => ({
+    kind: 'ok',
+    sets: names.map((name) => summary(name)),
   });
 
-  it('enables Run once inputs are supplied and snapshots them with the result', async () => {
-    const { controller, calls, pending } = started();
-    const supplied = [inputMessage()];
-    controller.setInputs(supplied, 'saved set');
-    expect(controller.current().runUnavailable).toBeNull();
-    expect(controller.current().setName).toBe('saved set');
-    controller.run();
+  /** Online, open, the list answered with these sets and none chosen. */
+  async function ready(...names: string[]) {
+    const held = started();
+    held.controller.setOnline(true);
+    held.controller.show();
     await tick();
-    expect(calls).toEqual([supplied]);
-    expect(controller.current().running).toBe(true);
+    held.lists[0]?.resolve(listed(...names));
+    await tick();
+    return held;
+  }
+
+  const okRun = (
+    result: ReplayResult,
+    inputs: StoredMessage[] | null = [inputMessage()],
+  ): ReplayRun => ({ kind: 'ok', result, inputs });
+
+  const oneStage = (stepId: string): ReplayResult =>
+    resultOf([
+      messageResult(
+        0,
+        [stage({ stepId, stepType: 'transform', status: 'ok' })],
+        'ok',
+      ),
+    ]);
+
+  it('starts offline and closed, with nothing read and nothing chosen', () => {
+    const { controller, lists } = started();
+    const state = controller.current();
+    expect(state.online).toBe(false);
+    expect(state.open).toBe(false);
+    expect(state.sets).toBeNull();
+    expect(state.setName).toBeNull();
+    expect(state.inputsForResult).toBeNull();
+    expect(state.runUnavailable).toBe(replayControlWords.offlineReason);
+    expect(lists).toHaveLength(0);
+  });
+
+  it('says why Run is unavailable, first match winning, in order', async () => {
+    const { controller, lists, runs } = started();
+    expect(controller.current().runUnavailable).toBe(
+      replayControlWords.offlineReason,
+    );
+    controller.setOnline(true);
+    expect(controller.current().runUnavailable).toBe(
+      replayControlWords.setsNotRead,
+    );
+    controller.show();
+    await tick();
+    lists[0]?.resolve(listed());
+    await tick();
+    expect(controller.current().runUnavailable).toBe(replayControlWords.noSets);
+    controller.readSets();
+    await tick();
+    lists[1]?.resolve(listed('orders'));
+    await tick();
+    expect(controller.current().runUnavailable).toBe(
+      replayControlWords.noneChosen,
+    );
+    controller.chooseSet('orders');
+    expect(controller.current().runUnavailable).toBeNull();
+    controller.run();
     expect(controller.current().runUnavailable).toBe(
       replayControlWords.inFlight,
     );
-    const answer = resultOf([
-      messageResult(
-        0,
-        [stage({ stepId: 's', stepType: 'transform', status: 'ok' })],
-        'ok',
-      ),
-    ]);
-    pending[0]?.(okRun(answer));
-    await tick();
-    expect(controller.current().result).toBe(answer);
-    expect(controller.current().inputsForResult).toEqual(supplied);
-    expect(controller.current().selection).toEqual({ message: 0, stage: 0 });
-    expect(controller.current().running).toBe(false);
-    controller.setInputs([inputMessage({ value: 'other' }), inputMessage()]);
-    expect(controller.current().inputsForResult).toEqual(supplied);
-  });
-
-  it('refuses to send offline and keeps a result in hand while disconnected', async () => {
-    const result = resultOf([
-      messageResult(
-        0,
-        [stage({ stepId: 's', stepType: 'transform', status: 'ok' })],
-        'ok',
-      ),
-    ]);
-    const { controller, calls, pending } = started({
-      inputs: [inputMessage()],
-    });
-    controller.run();
-    await tick();
-    pending[0]?.(okRun(result));
-    await tick();
+    // Running wins over none chosen, and offline wins over running.
+    controller.chooseSet(null);
+    expect(controller.current().runUnavailable).toBe(
+      replayControlWords.inFlight,
+    );
     controller.setOnline(false);
     expect(controller.current().runUnavailable).toBe(
       replayControlWords.offlineReason,
     );
-    expect(controller.current().result).toBe(result);
-    controller.run();
     await tick();
-    expect(calls).toHaveLength(1);
+    expect(runs).toHaveLength(1);
+  });
+
+  it('never sends a replay from show, setOnline, readSets or chooseSet', async () => {
+    const { controller, lists, runs } = started();
+    controller.show();
+    controller.setOnline(true);
+    controller.readSets();
+    await tick();
+    for (const held of lists) held.resolve(listed('orders', 'refunds'));
+    await tick();
+    controller.chooseSet('orders');
+    controller.chooseSet('refunds');
+    controller.hide();
+    controller.show();
+    controller.setOnline(false);
+    controller.setOnline(true);
+    await tick();
+    expect(lists.length).toBeGreaterThan(0);
+    expect(runs).toHaveLength(0);
+  });
+
+  it('reads only while online and open, and again on reconnecting while open', async () => {
+    const { controller, lists } = started();
+    controller.readSets();
+    controller.show();
+    await tick();
+    expect(lists).toHaveLength(0);
+    controller.hide();
+    controller.setOnline(true);
+    controller.readSets();
+    await tick();
+    expect(lists).toHaveLength(0);
+    controller.show();
+    await tick();
+    expect(lists).toHaveLength(1);
+    controller.setOnline(false);
+    controller.setOnline(true);
+    await tick();
+    expect(lists).toHaveLength(2);
+  });
+
+  it('drops a late list answer after a newer read and after a disconnect', async () => {
+    const { controller, lists } = started();
+    controller.setOnline(true);
+    controller.show();
+    controller.readSets();
+    await tick();
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(listed('newer'));
+    await tick();
+    lists[0]?.resolve(listed('older'));
+    await tick();
+    expect(controller.current().sets).toEqual([summary('newer')]);
+    controller.readSets();
+    await tick();
+    controller.setOnline(false);
+    lists[2]?.resolve(listed('after the drop'));
+    await tick();
+    expect(controller.current().sets).toEqual([summary('newer')]);
+  });
+
+  it('clears a chosen set a new list lacks, and keeps the list when a read fails', async () => {
+    const { controller, lists } = await ready('orders', 'refunds');
+    controller.chooseSet('refunds');
+    controller.readSets();
+    await tick();
+    lists[1]?.resolve({ kind: 'problem', sentence: 'The agent is not there.' });
+    await tick();
+    expect(controller.current().setsFailure).toBe('The agent is not there.');
+    expect(controller.current().sets).toEqual([
+      summary('orders'),
+      summary('refunds'),
+    ]);
+    expect(controller.current().setName).toBe('refunds');
+    controller.readSets();
+    await tick();
+    lists[2]?.resolve(listed('orders'));
+    await tick();
+    expect(controller.current().setsFailure).toBeNull();
+    expect(controller.current().setName).toBeNull();
+    controller.chooseSet('orders');
+    controller.readSets();
+    await tick();
+    lists[3]?.resolve(listed('orders', 'new'));
+    await tick();
+    expect(controller.current().setName).toBe('orders');
+  });
+
+  it('chooses nothing by itself, not even a single set, and ignores an unknown name', async () => {
+    const { controller } = await ready('only');
+    expect(controller.current().setName).toBeNull();
+    controller.chooseSet('missing');
+    expect(controller.current().setName).toBeNull();
+    controller.chooseSet('only');
+    expect(controller.current().setName).toBe('only');
+    controller.chooseSet('missing');
+    expect(controller.current().setName).toBe('only');
+    controller.chooseSet(null);
+    expect(controller.current().setName).toBeNull();
+  });
+
+  it('sends the set chosen when Run was pressed, and keeps it as the result set', async () => {
+    const { controller, runs } = await ready('orders', 'refunds');
+    controller.chooseSet('orders');
+    controller.run();
+    controller.chooseSet('refunds');
+    await tick();
+    expect(runs.map((held) => held.name)).toEqual(['orders']);
+    const answer = oneStage('s');
+    const inputs = [inputMessage({ key: 'k' })];
+    runs[0]?.resolve(okRun(answer, inputs));
+    await tick();
+    const state = controller.current();
+    expect(state.result).toBe(answer);
+    expect(state.resultSet).toBe('orders');
+    expect(state.setName).toBe('refunds');
+    expect(state.inputsForResult).toBe(inputs);
+    expect(state.selection).toEqual({ message: 0, stage: 0 });
+    expect(state.running).toBe(false);
   });
 
   it('ignores a second run while one is in flight', async () => {
-    const { controller, calls } = started({ inputs: [inputMessage()] });
+    const { controller, runs } = await ready('orders');
+    controller.chooseSet('orders');
     controller.run();
     controller.run();
     await tick();
-    expect(calls).toHaveLength(1);
+    expect(runs).toHaveLength(1);
   });
 
-  it('keeps the last good result on a refusal or problem and clears the failure on the next ok', async () => {
-    const first = resultOf([
-      messageResult(
-        0,
-        [stage({ stepId: 'first', stepType: 'transform', status: 'ok' })],
-        'ok',
-      ),
-    ]);
-    const second = resultOf([
-      messageResult(
-        0,
-        [stage({ stepId: 'second', stepType: 'filter', status: 'ok' })],
-        'ok',
-      ),
-    ]);
-    const { controller, pending } = started({ inputs: [inputMessage()] });
+  it('keeps the last result on notFound, says so and reads the list again; busy reads nothing', async () => {
+    const { controller, lists, runs } = await ready('orders');
+    controller.chooseSet('orders');
     controller.run();
     await tick();
-    pending[0]?.(okRun(first));
+    const first = oneStage('first');
+    runs[0]?.resolve(okRun(first));
     await tick();
     controller.run();
     await tick();
-    pending[1]?.({
-      kind: 'refused',
-      error: { error: 'busy', message: 'A replay is already running.' },
-    });
+    const notFound: ReplayError = {
+      error: 'notFound',
+      message: 'There is no such set.',
+    };
+    runs[1]?.resolve({ kind: 'refused', error: notFound });
     await tick();
     expect(controller.current().result).toBe(first);
-    expect(controller.current().failure).toContain(
-      'A replay is already running.',
-    );
+    expect(controller.current().resultSet).toBe('orders');
+    expect(controller.current().failure).toBe(replayErrorSentence(notFound));
+    expect(controller.current().failure).toContain(replayErrorWords.notFound);
+    expect(lists).toHaveLength(2);
+    lists[1]?.resolve(listed('orders'));
+    await tick();
     controller.run();
     await tick();
-    pending[2]?.({ kind: 'problem', sentence: 'The connection dropped.' });
+    runs[2]?.resolve({
+      kind: 'refused',
+      error: { error: 'busy', message: 'Two replays are running.' },
+    });
+    await tick();
+    expect(controller.current().failure).toContain('Two replays are running.');
+    expect(controller.current().result).toBe(first);
+    expect(lists).toHaveLength(2);
+  });
+
+  it('keeps the last good result on a problem and clears the failure on the next ok', async () => {
+    const { controller, runs } = await ready('orders');
+    controller.chooseSet('orders');
+    const first = oneStage('first');
+    const second = oneStage('second');
+    controller.run();
+    await tick();
+    runs[0]?.resolve(okRun(first));
+    await tick();
+    controller.run();
+    await tick();
+    runs[1]?.resolve({ kind: 'problem', sentence: 'The connection dropped.' });
     await tick();
     expect(controller.current().result).toBe(first);
     expect(controller.current().failure).toBe('The connection dropped.');
     controller.run();
     await tick();
-    pending[3]?.(okRun(second));
+    runs[2]?.resolve(okRun(second, null));
     await tick();
     expect(controller.current().result).toBe(second);
+    expect(controller.current().inputsForResult).toBeNull();
     expect(controller.current().failure).toBeNull();
+  });
+
+  it('ends a rejected or throwing call as a sentence, never stuck running', async () => {
+    const { controller, lists, runs } = await ready('orders');
+    controller.readSets();
+    await tick();
+    lists[1]?.reject(new Error('boom'));
+    await tick();
+    expect(controller.current().setsFailure).toBe(replayControlWords.setsThrew);
+    expect(controller.current().sets).toEqual([summary('orders')]);
+    controller.chooseSet('orders');
+    controller.run();
+    await tick();
+    runs[0]?.reject(new Error('boom'));
+    await tick();
+    expect(controller.current().running).toBe(false);
+    expect(controller.current().failure).toBe(replayControlWords.runThrew);
+
+    const throwing = createReplayController({
+      listSets: () => {
+        throw new Error('sync');
+      },
+      run: () => {
+        throw new Error('sync');
+      },
+    });
+    throwing.setOnline(true);
+    throwing.show();
+    await tick();
+    expect(throwing.current().setsFailure).toBe(replayControlWords.setsThrew);
+    expect(throwing.current().runUnavailable).toBe(
+      replayControlWords.setsNotRead,
+    );
+  });
+
+  it('keeps a run answered after the connection dropped', async () => {
+    const { controller, runs } = await ready('orders');
+    controller.chooseSet('orders');
+    controller.run();
+    await tick();
+    controller.setOnline(false);
+    const answer = oneStage('late');
+    runs[0]?.resolve(okRun(answer));
+    await tick();
+    expect(controller.current().result).toBe(answer);
+    expect(controller.current().resultSet).toBe('orders');
+    expect(controller.current().running).toBe(false);
+    expect(controller.current().runUnavailable).toBe(
+      replayControlWords.offlineReason,
+    );
+  });
+
+  it('keeps everything on hide', async () => {
+    const { controller, runs } = await ready('orders');
+    controller.chooseSet('orders');
+    controller.run();
+    await tick();
+    const answer = oneStage('s');
+    runs[0]?.resolve(okRun(answer));
+    await tick();
+    controller.hide();
+    expect(controller.current().open).toBe(false);
+    expect(controller.current().result).toBe(answer);
+    expect(controller.current().setName).toBe('orders');
+    expect(controller.current().sets).toEqual([summary('orders')]);
   });
 
   it('moves the selection and expands the per-selection side cap up to the hard cap', async () => {
@@ -721,10 +998,11 @@ describe('the replay controller', () => {
         'ok',
       ),
     ]);
-    const { controller, pending } = started({ inputs: [inputMessage()] });
+    const { controller, runs } = await ready('orders');
+    controller.chooseSet('orders');
     controller.run();
     await tick();
-    pending[0]?.(okRun(result));
+    runs[0]?.resolve(okRun(result));
     await tick();
     controller.stepStage(1);
     expect(controller.current().selection).toEqual({ message: 0, stage: 1 });
@@ -750,11 +1028,11 @@ describe('the replay controller', () => {
     const stop = controller.subscribe(() => {
       calls++;
     });
-    controller.setInputs([inputMessage()]);
+    controller.show();
     expect(calls).toBeGreaterThan(0);
     const seen = calls;
     stop();
-    controller.setInputs([]);
+    controller.hide();
     expect(calls).toBe(seen);
   });
 });
@@ -868,8 +1146,29 @@ describe('the replay stage inspector renders', () => {
     expect(markup).toContain('data-status="notRun"');
     const second = html(result, { selection: { message: 0, stage: 1 } });
     expect(second).toContain(notRunReasonWords.upstreamError);
-    expect(second).toContain(replayControlWords.noInputPayload);
+    expect(second).toContain(replayControlWords.notRunNoInput);
+    expect(second).not.toContain(replayControlWords.noInputPayload);
     expect(second).not.toContain('data-comparison=');
+  });
+
+  it('keeps the old sentence for a stage with no input that is not a not-run one', () => {
+    const result = resultOf([
+      messageResult(
+        0,
+        [
+          stage({
+            stepId: 'reshape',
+            stepType: 'transform',
+            status: 'error',
+            errorKind: 'invalidPayload',
+          }),
+        ],
+        'error',
+      ),
+    ]);
+    const markup = html(result);
+    expect(markup).toContain(replayControlWords.noInputPayload);
+    expect(markup).not.toContain(replayControlWords.notRunNoInput);
   });
 
   it('renders a timeout at its stage and upstreamTimeout downstream', () => {
@@ -1222,9 +1521,26 @@ describe('the replay stage inspector renders', () => {
     const second = html(result, { selection: { message: 1, stage: 0 } });
     expect(second).toContain(replayControlWords.messageLabel(2, 2));
     expect(second).toContain('b');
+    // A button that becomes `disabled` loses the keyboard focus, so a stepper
+    // at its end is aria-disabled and stays focusable.
+    const unavailable = (markup: string) =>
+      [...markup.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)]
+        .filter((match) => match[1]?.includes('aria-disabled="true"'))
+        .map((match) => match[2]);
+    expect(unavailable(first)).toEqual([
+      replayControlWords.previousMessage,
+      replayControlWords.previousStage,
+      replayControlWords.nextStage,
+    ]);
+    expect(unavailable(second)).toEqual([
+      replayControlWords.nextMessage,
+      replayControlWords.previousStage,
+      replayControlWords.nextStage,
+    ]);
+    expect(first + second).not.toMatch(/ disabled=""/);
   });
 
-  it('disables Run while disconnected with the reason while keeping the result shown', () => {
+  it('disables Run with the offline words, which win over other reasons, keeping the result', () => {
     const result = resultOf([
       messageResult(
         0,
@@ -1240,14 +1556,101 @@ describe('the replay stage inspector renders', () => {
         'ok',
       ),
     ]);
-    const markup = html(result, {
-      online: false,
-      inputs: [inputMessage()],
-      runUnavailable: replayControlWords.offlineReason,
-    });
-    expect(markup).toContain(replayControlWords.offlineReason);
-    expect(markup).toMatch(/<button[^>]*disabled[^>]*>Run replay<\/button>/);
+    const markup = render(
+      stateFor(result, {
+        online: false,
+        runUnavailable: replayControlWords.noneChosen,
+      }),
+      noopActions,
+      'Agent not reachable',
+    );
+    expect(markup).toContain(
+      '<span class="replay-reason" id="_R_0_-reason">Agent not reachable</span>',
+    );
+    expect(markup).not.toContain(replayControlWords.noneChosen);
+    expect(markup).toMatch(
+      /<button type="button" class="replay-run" aria-disabled="true"[^>]*>Run replay<\/button>/,
+    );
+    expect(markup).toMatch(
+      /<button type="button" class="replay-read-sets" disabled=""[^>]*>/,
+    );
+    expect(markup).not.toMatch(/<select[^>]*disabled/);
     expect(markup).toContain('&quot;id&quot;: 1');
+    const connected = html(result, {
+      runUnavailable: replayControlWords.noneChosen,
+    });
+    expect(connected).toContain(replayControlWords.noneChosen);
+    expect(connected).not.toMatch(/class="replay-read-sets" disabled/);
+  });
+
+  it('always shows both fixed sentences, which Run is described by', () => {
+    for (const markup of [html(null), html(oneMessage())]) {
+      expect(markup).toContain(replayControlWords.usesSaved);
+      expect(markup).toContain(
+        replayControlWords.runsCode.replace("'", '&#x27;'),
+      );
+      const runButton = /<button[^>]*class="replay-run"[^>]*>/.exec(markup);
+      expect(runButton?.[0]).toContain(
+        'aria-describedby="_R_0_-saved _R_0_-code"',
+      );
+    }
+    const withResult = html(oneMessage());
+    expect(withResult.indexOf('replay-runs-code')).toBeLessThan(
+      withResult.indexOf('replay-result-of'),
+    );
+    const blocked = html(null, {
+      runUnavailable: replayControlWords.setsNotRead,
+    });
+    expect(blocked).toContain(
+      'aria-describedby="_R_0_-saved _R_0_-code _R_0_-reason"',
+    );
+  });
+
+  it('offers the sets with their counts after a blank option, the chosen one selected', () => {
+    const markup = html(null, {
+      sets: [
+        { name: 'orders', count: 3 },
+        { name: 'one', count: 1 },
+      ],
+      setName: 'one',
+    });
+    expect(markup).toContain(
+      `<label for="_R_0_-set">${replayControlWords.setLabel}</label>`,
+    );
+    expect(markup).toContain(
+      '<select id="_R_0_-set" class="replay-set"><option value=""></option><option value="orders">orders (3 messages)</option><option value="one" selected="">one (1 message)</option></select>',
+    );
+    expect(markup).toContain(replayControlWords.readSets);
+    expect(markup).toContain(replayControlWords.hide);
+  });
+
+  it('shows a failed read of the sets and a failed run as alerts', () => {
+    const markup = html(null, {
+      setsFailure: 'The sets could not be read.',
+      failure: 'The replay was refused.',
+    });
+    expect(markup).toContain(
+      '<p class="replay-sets-failure" role="alert">The sets could not be read.</p>',
+    );
+    expect(markup).toContain(
+      '<p class="replay-failure" role="alert">The replay was refused.</p>',
+    );
+  });
+
+  it('names the set a result came from, and says when keys and headers are unknown', () => {
+    const markup = html(oneMessage(), {
+      resultSet: 'orders',
+      inputsForResult: null,
+    });
+    expect(markup).toContain(replayControlWords.resultOf('orders'));
+    expect(markup).toContain(replayControlWords.metaUnknown);
+    expect(markup).not.toContain('class="replay-key"');
+    const known = html(oneMessage(), {
+      inputsForResult: [inputMessage({ key: 'order-7' })],
+    });
+    expect(known).toContain('order-7');
+    expect(known).not.toContain(replayControlWords.metaUnknown);
+    expect(html(null)).not.toContain('replay-result-of');
   });
 
   it('shows the failure sentence while keeping the last result, and the running indicator', () => {
@@ -1259,14 +1662,12 @@ describe('the replay stage inspector renders', () => {
       ),
     ]);
     const failed = html(result, {
-      inputs: [inputMessage()],
       failure: 'The agent refused the replay.',
     });
     expect(failed).toContain('The agent refused the replay.');
     expect(failed).toContain('role="alert"');
     expect(failed).toContain('s');
     const running = html(null, {
-      inputs: [inputMessage()],
       running: true,
       runUnavailable: replayControlWords.inFlight,
     });

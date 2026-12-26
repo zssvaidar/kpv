@@ -1,16 +1,22 @@
-// The replay stage inspector panel (#30, slice 1): draws the state its
-// controller owns — one message and one stage at a time, the stage's captured
-// input and output side by side with the bounded field comparison, the
-// recorded status/error/timeout/not-run/validation words, the result's
-// divergences, and the key and headers of the message that was replayed. It
-// sends nothing and re-executes nothing: every status, attribution and
-// action word comes from the #29 capture record. Rendering is pure, so tests
-// render it to a static string without a DOM.
+// The replay stage inspector panel (#30): draws the state its controller
+// owns. Its head chooses one of the pipeline's saved message sets and runs
+// it; the two sentences below the head say, before Run is pressed, that a
+// replay uses the files as saved and that Run executes the pipeline's own
+// code on this computer. A result shows one message and one stage at a
+// time, the stage's captured input and output side by side with the
+// bounded field comparison, the recorded status/error/timeout/not-run/
+// validation words, the result's divergences, and the key and headers of
+// the saved message that was replayed, when the page could tell they are
+// the ones the replay read. It re-executes nothing: every status,
+// attribution and action word comes from the #29 capture record. Rendering
+// is pure, so tests render it to a static string without a DOM. It is
+// memoized, so typing elsewhere in the shell does not compare the payloads
+// again.
 //
 // Kafka metadata (topic, partition, offset, timestamp) is deliberately not
-// rendered here: that presentation is #31's, in this same region.
+// rendered here: a saved message has none, and that presentation is #31's.
 
-import { useId } from 'react';
+import { memo, useId } from 'react';
 
 import type { ReplayPayload, ReplayStage } from '@kpv/schema';
 
@@ -42,10 +48,17 @@ import {
 
 export type { ReplayController } from './controller.ts';
 
-/** Unused import guard: the panel takes any ReplayController-shaped actions. */
+/** What the panel can ask of its controller. */
 export type ReplayActions = Pick<
   ReplayController,
-  'run' | 'stepStage' | 'stepMessage' | 'selectStage' | 'expand'
+  | 'hide'
+  | 'readSets'
+  | 'chooseSet'
+  | 'run'
+  | 'stepStage'
+  | 'stepMessage'
+  | 'selectStage'
+  | 'expand'
 >;
 
 const changeMarker = (change: JsonLine['change']): string =>
@@ -172,12 +185,18 @@ function PlainSide(props: {
 }
 
 function MissingPayload(props: { stage: ReplayStage; side: Side }) {
+  const { stage } = props;
   if (props.side === 'input') {
+    // A stage skipped after a failure has no input; a custom-code stage that
+    // itself did not run does, so only an absent input reads as not run.
     return (
-      <p className="replay-missing">{replayControlWords.noInputPayload}</p>
+      <p className="replay-missing">
+        {stage.status === 'notRun'
+          ? replayControlWords.notRunNoInput
+          : replayControlWords.noInputPayload}
+      </p>
     );
   }
-  const { stage } = props;
   if (stage.status === 'filtered') {
     return <p className="replay-missing">{statusWords.filtered}</p>;
   }
@@ -369,7 +388,13 @@ function ZeroStageSides(props: {
 }
 
 function MetaBlock(props: { state: ReplayState; messageIndex: number }) {
-  const input = props.state.inputsForResult[props.messageIndex];
+  const inputs = props.state.inputsForResult;
+  if (inputs === null) {
+    return (
+      <p className="replay-meta-unknown">{replayControlWords.metaUnknown}</p>
+    );
+  }
+  const input = inputs[props.messageIndex];
   if (input === undefined) return null;
   return (
     <div className="replay-meta">
@@ -416,6 +441,29 @@ function MetaBlock(props: { state: ReplayState; messageIndex: number }) {
   );
 }
 
+/**
+ * A stepper. At its end it is `aria-disabled`, not `disabled`, and does
+ * nothing: a browser takes the focus away from a button that becomes
+ * `disabled`, and the press that reaches the end is what makes it so.
+ */
+function StepButton(props: {
+  unavailable: boolean;
+  onPress: () => void;
+  words: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-disabled={props.unavailable || undefined}
+      onClick={() => {
+        if (!props.unavailable) props.onPress();
+      }}
+    >
+      {props.words}
+    </button>
+  );
+}
+
 function Stages(props: {
   entries: StageEntry[];
   selection: { message: number; stage: number };
@@ -423,13 +471,11 @@ function Stages(props: {
 }) {
   return (
     <div className="replay-stage-nav">
-      <button
-        type="button"
-        disabled={props.selection.stage <= 0}
-        onClick={() => props.actions.stepStage(-1)}
-      >
-        {replayControlWords.previousStage}
-      </button>
+      <StepButton
+        unavailable={props.selection.stage <= 0}
+        onPress={() => props.actions.stepStage(-1)}
+        words={replayControlWords.previousStage}
+      />
       <ol className="replay-stages">
         {props.entries.map((entry, index) => (
           <li key={index}>
@@ -451,23 +497,28 @@ function Stages(props: {
           </li>
         ))}
       </ol>
-      <button
-        type="button"
-        disabled={props.selection.stage >= props.entries.length - 1}
-        onClick={() => props.actions.stepStage(1)}
-      >
-        {replayControlWords.nextStage}
-      </button>
+      <StepButton
+        unavailable={props.selection.stage >= props.entries.length - 1}
+        onPress={() => props.actions.stepStage(1)}
+        words={replayControlWords.nextStage}
+      />
     </div>
   );
 }
 
-export function InspectorPanel(props: {
+export const InspectorPanel = memo(function InspectorPanel(props: {
   state: ReplayState;
   actions: ReplayActions;
+  /** The connection state's words while there is no connection, else null. */
+  offline: string | null;
 }) {
-  const { state, actions } = props;
-  const reasonId = useId();
+  const { state, actions, offline } = props;
+  const id = useId();
+  const selectId = `${id}-set`;
+  const usesSavedId = `${id}-saved`;
+  const runsCodeId = `${id}-code`;
+  const reasonId = `${id}-reason`;
+  const reason = offline ?? state.runUnavailable;
   const result = state.result;
   const selection =
     result === null ? state.selection : clamp(result, state.selection);
@@ -479,16 +530,50 @@ export function InspectorPanel(props: {
     <section className="replay" aria-label={replayControlWords.title}>
       <div className="replay-head">
         <h2>{replayControlWords.title}</h2>
-        {state.setName === null ? null : (
-          <span className="replay-set-name">{state.setName}</span>
-        )}
         <button
           type="button"
-          disabled={state.runUnavailable !== null}
+          className="replay-hide"
+          onClick={() => actions.hide()}
+        >
+          {replayControlWords.hide}
+        </button>
+        <label htmlFor={selectId}>{replayControlWords.setLabel}</label>
+        <select
+          id={selectId}
+          className="replay-set"
+          value={state.setName ?? ''}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            actions.chooseSet(value === '' ? null : value);
+          }}
+        >
+          <option value="" />
+          {(state.sets ?? []).map((set) => (
+            <option key={set.name} value={set.name}>
+              {replayControlWords.setOption(set.name, set.count)}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="replay-read-sets"
+          disabled={offline !== null}
+          onClick={() => actions.readSets()}
+        >
+          {replayControlWords.readSets}
+        </button>
+        <button
+          type="button"
+          className="replay-run"
+          aria-disabled={reason !== null || undefined}
           aria-describedby={
-            state.runUnavailable === null ? undefined : reasonId
+            reason === null
+              ? `${usesSavedId} ${runsCodeId}`
+              : `${usesSavedId} ${runsCodeId} ${reasonId}`
           }
-          onClick={() => actions.run()}
+          onClick={() => {
+            if (reason === null) actions.run();
+          }}
         >
           {replayControlWords.run}
         </button>
@@ -497,12 +582,23 @@ export function InspectorPanel(props: {
             {replayControlWords.running}
           </span>
         ) : null}
-        {state.runUnavailable === null ? null : (
+        {reason === null ? null : (
           <span className="replay-reason" id={reasonId}>
-            {state.runUnavailable}
+            {reason}
           </span>
         )}
       </div>
+      <p className="replay-uses-saved" id={usesSavedId}>
+        {replayControlWords.usesSaved}
+      </p>
+      <p className="replay-runs-code" id={runsCodeId}>
+        {replayControlWords.runsCode}
+      </p>
+      {state.setsFailure === null ? null : (
+        <p className="replay-sets-failure" role="alert">
+          {state.setsFailure}
+        </p>
+      )}
       {state.failure === null ? null : (
         <p className="replay-failure" role="alert">
           {state.failure}
@@ -512,6 +608,11 @@ export function InspectorPanel(props: {
         <p className="replay-empty">{replayControlWords.noResult}</p>
       ) : (
         <>
+          {state.resultSet === null ? null : (
+            <p className="replay-result-of">
+              {replayControlWords.resultOf(state.resultSet)}
+            </p>
+          )}
           {result.divergences.length === 0 ? null : (
             <div className="replay-divergences">
               <h3>{replayControlWords.divergenceHeading}</h3>
@@ -536,26 +637,24 @@ export function InspectorPanel(props: {
             <>
               {result.messages.length > 1 ? (
                 <div className="replay-message-nav">
-                  <button
-                    type="button"
-                    disabled={selection.message <= 0}
-                    onClick={() => actions.stepMessage(-1)}
-                  >
-                    {replayControlWords.previousMessage}
-                  </button>
+                  <StepButton
+                    unavailable={selection.message <= 0}
+                    onPress={() => actions.stepMessage(-1)}
+                    words={replayControlWords.previousMessage}
+                  />
                   <span>
                     {replayControlWords.messageLabel(
                       selection.message + 1,
                       result.messages.length,
                     )}
                   </span>
-                  <button
-                    type="button"
-                    disabled={selection.message >= result.messages.length - 1}
-                    onClick={() => actions.stepMessage(1)}
-                  >
-                    {replayControlWords.nextMessage}
-                  </button>
+                  <StepButton
+                    unavailable={
+                      selection.message >= result.messages.length - 1
+                    }
+                    onPress={() => actions.stepMessage(1)}
+                    words={replayControlWords.nextMessage}
+                  />
                 </div>
               ) : null}
               <p className="replay-outcome" data-outcome={message.outcome}>
@@ -608,4 +707,4 @@ export function InspectorPanel(props: {
       )}
     </section>
   );
-}
+});

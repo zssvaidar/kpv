@@ -33,6 +33,9 @@ import { createSampleController } from '../metadata/controller.ts';
 import { metadataWords } from '../metadata/words.ts';
 import { createMessagesController } from '../messages/controller.ts';
 import { discardSetQuestion, messagesWords } from '../messages/words.ts';
+import { createReplayAgent } from '../replay/agent.ts';
+import { createReplayController } from '../replay/controller.ts';
+import { replayControlWords } from '../replay/words.ts';
 import type { ConnectionMonitor } from '../connection/monitor.ts';
 import { createReviewController } from '../review/controller.ts';
 import { reviewWords } from '../review/words.ts';
@@ -1269,6 +1272,193 @@ describe('the message sets of an opened pipeline (#28)', () => {
   });
 });
 
+describe('the replay inspector of an opened pipeline (#30)', () => {
+  const where = { root: '/home/user/code/app', directory: 'billing' };
+
+  async function openedPipelines() {
+    const agent = fakeAgent();
+    const pipelines = createPipelinesController(agent.client);
+    pipelines.setOnline(true);
+    agent
+      .next('GET', '/api/pipelines')
+      .answer(json(200, fixtureList('every-state')));
+    await agent.settle();
+    pipelines.open(where);
+    agent
+      .next('GET', '/api/pipelines/open')
+      .answer(json(200, pipelinesFixtures.documents.valid[0]?.body));
+    await agent.settle();
+    return { agent, pipelines };
+  }
+
+  const part = (html: string, tag: 'main' | 'footer') =>
+    new RegExp(`<${tag} [^>]*>(.*)</${tag}>`, 's').exec(html)?.[1] ?? '';
+  const entry = `<div class="replay-summary"><button type="button">${replayControlWords.show}</button></div>`;
+  const sha = 'a'.repeat(64);
+  const list = {
+    present: true,
+    sha256: sha,
+    sets: [{ name: 'orders', count: 1 }],
+  };
+  const set = {
+    name: 'orders',
+    messages: [
+      { key: 'order-7', value: '{"id":7}', valueType: 'json', headers: [] },
+    ],
+    sha256: sha,
+  };
+  const result = {
+    messages: [
+      {
+        index: 0,
+        stages: [
+          {
+            stepId: 'reshape',
+            stepType: 'transform',
+            status: 'ok',
+            input: { format: 'json', json: { id: 7 } },
+            output: { format: 'json', json: { id: 7, kind: 'order' } },
+          },
+        ],
+        outcome: 'ok',
+      },
+    ],
+    divergences: [],
+  };
+
+  /** A controller over the fake agent, run once to a result. */
+  async function ranReplay() {
+    const agent = fakeAgent();
+    const replay = createReplayController(
+      createReplayAgent(agent.client, where),
+    );
+    replay.setOnline(true);
+    replay.show();
+    await agent.settle();
+    agent.next('GET', '/api/pipelines/messages').answer(json(200, list));
+    await agent.settle();
+    replay.chooseSet('orders');
+    replay.run();
+    await agent.settle();
+    agent.next('GET', '/api/pipelines/messages/set').answer(json(200, set));
+    await agent.settle();
+    agent.next('POST', '/api/pipelines/replay').answer(json(200, result));
+    await agent.settle();
+    agent.next('GET', '/api/pipelines/messages').answer(json(200, list));
+    await agent.settle();
+    return { agent, replay };
+  }
+
+  it('shows the entry connected and disconnected, and its default controller sends nothing', async () => {
+    const { pipelines } = await openedPipelines();
+    const agent = fakeAgent();
+    for (const state of [
+      { status: 'connected' as const },
+      { status: 'unreachable' as const, retryInMs: 1000 },
+    ]) {
+      const html = renderToStaticMarkup(
+        <Shell state={state} client={agent.client} pipelines={pipelines} />,
+      );
+      expect(part(html, 'main')).toContain(entry);
+      expect(html).not.toContain('class="replay"');
+    }
+    await agent.settle();
+    expect(agent.sent.filter((r) => r.path.includes('replay'))).toEqual([]);
+    expect(agent.sent.filter((r) => r.path.includes('messages'))).toEqual([]);
+  });
+
+  it('has no entry and no panel on the pipeline list, nor for a fixture pipeline', () => {
+    for (const pipeline of [null, graphFixtures['every-block-type']]) {
+      const html = renderToStaticMarkup(
+        <Shell
+          state={{ status: 'connected' }}
+          client={null}
+          pipeline={pipeline}
+        />,
+      );
+      expect(html).not.toContain('replay-summary');
+      expect(html).not.toContain('class="replay"');
+    }
+  });
+
+  it('opens inside the footer after the message editor, and the entry is gone', async () => {
+    const { pipelines } = await openedPipelines();
+    const messages = createMessagesController(null, where);
+    messages.show();
+    const replay = createReplayController(createReplayAgent(null, where));
+    replay.show();
+    const html = renderToStaticMarkup(
+      <Shell
+        state={{ status: 'connected' }}
+        client={null}
+        pipelines={pipelines}
+        messages={messages}
+        replay={replay}
+      />,
+    );
+    const footer = part(html, 'footer');
+    const editor = footer.indexOf('class="messages-panel"');
+    expect(editor).toBeGreaterThan(-1);
+    expect(footer.indexOf('class="replay"')).toBeGreaterThan(editor);
+    expect(part(html, 'main')).not.toContain('class="replay"');
+    expect(html).not.toContain('replay-summary');
+  });
+
+  it('shows a result with both fixed sentences, and keeps it disconnected with Run disabled', async () => {
+    const { pipelines } = await openedPipelines();
+    const { replay } = await ranReplay();
+    expect(replay.current().result).not.toBeNull();
+    const connected = part(
+      renderToStaticMarkup(
+        <Shell
+          state={{ status: 'connected' }}
+          client={null}
+          pipelines={pipelines}
+          replay={replay}
+        />,
+      ),
+      'footer',
+    );
+    expect(connected).toContain(replayControlWords.usesSaved);
+    expect(connected).toContain(
+      replayControlWords.runsCode.replace("'", '&#x27;'),
+    );
+    expect(connected).toContain(replayControlWords.resultOf('orders'));
+    expect(connected).toContain('data-step-id="reshape"');
+    expect(connected).toContain('order-7');
+    expect(connected).toMatch(
+      /<button type="button" class="replay-run" aria-describedby="[^"]*">/,
+    );
+    const disconnected = part(
+      renderToStaticMarkup(
+        <Shell
+          state={{ status: 'unreachable', retryInMs: 1000 }}
+          client={null}
+          pipelines={pipelines}
+          replay={replay}
+        />,
+      ),
+      'footer',
+    );
+    expect(disconnected).toContain('data-step-id="reshape"');
+    expect(disconnected).toContain(replayControlWords.resultOf('orders'));
+    expect(disconnected).toMatch(
+      /<button type="button" class="replay-run" aria-disabled="true"[^>]*>/,
+    );
+    expect(disconnected).toMatch(
+      /<span class="replay-reason" id="[^"]*">Agent not reachable<\/span>/,
+    );
+  });
+
+  it('sends exactly one replay request, with the set name and the location, from run()', async () => {
+    const { agent } = await ranReplay();
+    const replays = agent.sent.filter(
+      (r) => r.method === 'POST' && r.path === '/api/pipelines/replay',
+    );
+    expect(replays).toHaveLength(1);
+    expect(replays[0]?.body).toEqual({ ...where, setName: 'orders' });
+  });
+});
 describe('the runtime status of an opened pipeline (#35)', () => {
   const location = { root: '/home/user/code/single' };
   const pipelineId = graphFixtures['every-block-type']?.id ?? 'orders';
