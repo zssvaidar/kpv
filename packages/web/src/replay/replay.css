@@ -27,6 +27,11 @@
   flex-wrap: wrap;
 }
 
+.replay button[aria-disabled='true'] {
+  color: GrayText;
+  cursor: default;
+}
+
 .replay-stages {
   display: flex;
   gap: 0.25rem;

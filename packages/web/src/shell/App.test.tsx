@@ -1443,7 +1443,7 @@ describe('the replay inspector of an opened pipeline (#30)', () => {
     expect(disconnected).toContain('data-step-id="reshape"');
     expect(disconnected).toContain(replayControlWords.resultOf('orders'));
     expect(disconnected).toMatch(
-      /<button type="button" class="replay-run" disabled=""[^>]*>/,
+      /<button type="button" class="replay-run" aria-disabled="true"[^>]*>/,
     );
     expect(disconnected).toMatch(
       /<span class="replay-reason" id="[^"]*">Agent not reachable<\/span>/,

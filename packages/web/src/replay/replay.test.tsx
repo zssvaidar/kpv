@@ -1521,6 +1521,23 @@ describe('the replay stage inspector renders', () => {
     const second = html(result, { selection: { message: 1, stage: 0 } });
     expect(second).toContain(replayControlWords.messageLabel(2, 2));
     expect(second).toContain('b');
+    // A button that becomes `disabled` loses the keyboard focus, so a stepper
+    // at its end is aria-disabled and stays focusable.
+    const unavailable = (markup: string) =>
+      [...markup.matchAll(/<button([^>]*)>([^<]*)<\/button>/g)]
+        .filter((match) => match[1]?.includes('aria-disabled="true"'))
+        .map((match) => match[2]);
+    expect(unavailable(first)).toEqual([
+      replayControlWords.previousMessage,
+      replayControlWords.previousStage,
+      replayControlWords.nextStage,
+    ]);
+    expect(unavailable(second)).toEqual([
+      replayControlWords.nextMessage,
+      replayControlWords.previousStage,
+      replayControlWords.nextStage,
+    ]);
+    expect(first + second).not.toMatch(/ disabled=""/);
   });
 
   it('disables Run with the offline words, which win over other reasons, keeping the result', () => {
@@ -1552,7 +1569,7 @@ describe('the replay stage inspector renders', () => {
     );
     expect(markup).not.toContain(replayControlWords.noneChosen);
     expect(markup).toMatch(
-      /<button type="button" class="replay-run" disabled=""[^>]*>Run replay<\/button>/,
+      /<button type="button" class="replay-run" aria-disabled="true"[^>]*>Run replay<\/button>/,
     );
     expect(markup).toMatch(
       /<button type="button" class="replay-read-sets" disabled=""[^>]*>/,

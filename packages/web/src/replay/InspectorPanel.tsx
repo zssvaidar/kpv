@@ -441,6 +441,29 @@ function MetaBlock(props: { state: ReplayState; messageIndex: number }) {
   );
 }
 
+/**
+ * A stepper. At its end it is `aria-disabled`, not `disabled`, and does
+ * nothing: a browser takes the focus away from a button that becomes
+ * `disabled`, and the press that reaches the end is what makes it so.
+ */
+function StepButton(props: {
+  unavailable: boolean;
+  onPress: () => void;
+  words: string;
+}) {
+  return (
+    <button
+      type="button"
+      aria-disabled={props.unavailable || undefined}
+      onClick={() => {
+        if (!props.unavailable) props.onPress();
+      }}
+    >
+      {props.words}
+    </button>
+  );
+}
+
 function Stages(props: {
   entries: StageEntry[];
   selection: { message: number; stage: number };
@@ -448,13 +471,11 @@ function Stages(props: {
 }) {
   return (
     <div className="replay-stage-nav">
-      <button
-        type="button"
-        disabled={props.selection.stage <= 0}
-        onClick={() => props.actions.stepStage(-1)}
-      >
-        {replayControlWords.previousStage}
-      </button>
+      <StepButton
+        unavailable={props.selection.stage <= 0}
+        onPress={() => props.actions.stepStage(-1)}
+        words={replayControlWords.previousStage}
+      />
       <ol className="replay-stages">
         {props.entries.map((entry, index) => (
           <li key={index}>
@@ -476,13 +497,11 @@ function Stages(props: {
           </li>
         ))}
       </ol>
-      <button
-        type="button"
-        disabled={props.selection.stage >= props.entries.length - 1}
-        onClick={() => props.actions.stepStage(1)}
-      >
-        {replayControlWords.nextStage}
-      </button>
+      <StepButton
+        unavailable={props.selection.stage >= props.entries.length - 1}
+        onPress={() => props.actions.stepStage(1)}
+        words={replayControlWords.nextStage}
+      />
     </div>
   );
 }
@@ -546,13 +565,15 @@ export const InspectorPanel = memo(function InspectorPanel(props: {
         <button
           type="button"
           className="replay-run"
-          disabled={reason !== null}
+          aria-disabled={reason !== null || undefined}
           aria-describedby={
             reason === null
               ? `${usesSavedId} ${runsCodeId}`
               : `${usesSavedId} ${runsCodeId} ${reasonId}`
           }
-          onClick={() => actions.run()}
+          onClick={() => {
+            if (reason === null) actions.run();
+          }}
         >
           {replayControlWords.run}
         </button>
@@ -616,26 +637,24 @@ export const InspectorPanel = memo(function InspectorPanel(props: {
             <>
               {result.messages.length > 1 ? (
                 <div className="replay-message-nav">
-                  <button
-                    type="button"
-                    disabled={selection.message <= 0}
-                    onClick={() => actions.stepMessage(-1)}
-                  >
-                    {replayControlWords.previousMessage}
-                  </button>
+                  <StepButton
+                    unavailable={selection.message <= 0}
+                    onPress={() => actions.stepMessage(-1)}
+                    words={replayControlWords.previousMessage}
+                  />
                   <span>
                     {replayControlWords.messageLabel(
                       selection.message + 1,
                       result.messages.length,
                     )}
                   </span>
-                  <button
-                    type="button"
-                    disabled={selection.message >= result.messages.length - 1}
-                    onClick={() => actions.stepMessage(1)}
-                  >
-                    {replayControlWords.nextMessage}
-                  </button>
+                  <StepButton
+                    unavailable={
+                      selection.message >= result.messages.length - 1
+                    }
+                    onPress={() => actions.stepMessage(1)}
+                    words={replayControlWords.nextMessage}
+                  />
                 </div>
               ) : null}
               <p className="replay-outcome" data-outcome={message.outcome}>
