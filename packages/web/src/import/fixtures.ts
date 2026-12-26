@@ -6,7 +6,9 @@
 import type {
   ImportAnswer,
   ImportDetection,
+  ImportEditError,
   ImportError,
+  ImportGraph,
   ImportableList,
   MappedPipeline,
 } from '@kpv/schema';
@@ -18,6 +20,8 @@ interface ImportFixtures {
   detections: { valid: Case<ImportDetection>[]; invalid: Case<unknown>[] };
   answers: { valid: Case<ImportAnswer>[]; invalid: Case<unknown>[] };
   errors: { valid: Case<ImportError>[]; invalid: Case<unknown>[] };
+  graphs: { valid: Case<ImportGraph>[]; invalid: Case<unknown>[] };
+  editErrors: { valid: Case<ImportEditError>[]; invalid: Case<unknown>[] };
 }
 
 interface MappedCase {
@@ -58,6 +62,24 @@ export function fixtureAnswer(name: string): ImportAnswer {
   const found = importFixtures.answers.valid.find((c) => c.name === name);
   if (found === undefined) throw new Error(name);
   return found.body;
+}
+
+/** One graph fixture (#97) by name, or a thrown error. */
+export function fixtureGraph(name: string): ImportGraph {
+  const found = importFixtures.graphs.valid.find((c) => c.name === name);
+  if (found === undefined) throw new Error(name);
+  return found.body;
+}
+
+/**
+ * An import answer fixture as the graph route answers it (#97): the same
+ * language, entry point and pipeline, with a hash and nothing staged.
+ */
+export function answerGraph(
+  name: string,
+  sha256 = 'a'.repeat(64),
+): ImportGraph {
+  return { ...fixtureAnswer(name), sha256, staged: 'none' };
 }
 
 /** One importable listing fixture by name, or a thrown error. */

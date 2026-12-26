@@ -43,10 +43,11 @@
 // C): a directory under an authorized root that holds no pipeline.yaml. The
 // flow takes the graph area — what detection found, the ranked entry-point
 // candidates with nothing chosen for the person, and then the mapped result
-// drawn read-only, with the editing controls disabled and the reason said
-// beside them, until write-back exists (#97). Nothing of it is kept: leaving
-// it drops the model, and importing again re-detects, re-parses and
-// re-maps. Nothing is written into the imported project.
+// drawn with the controls that edit it (#97, import/editing.ts): a topic
+// changed, a Kafka destination added or a stage deleted is staged by the
+// agent and written into the project only when the person applies it in the
+// review. Leaving keeps nothing on the page, and asks nothing: what was
+// staged stays staged, and importing the entry point again shows it.
 //
 // An opened pipeline's saved message sets (#28, messages/) are edited in the
 // bottom panel, below the sampled messages, one of which can be pasted into a
@@ -149,6 +150,7 @@ import {
   createImportController,
   type ImportController,
 } from '../import/controller.ts';
+import { createImportEditing } from '../import/editing.ts';
 import { ImportedView, ImportFlowView } from '../import/ImportFlow.tsx';
 import { generatedEntry } from '../generated/choices.ts';
 import {
@@ -485,6 +487,22 @@ export function Shell(props: {
   useEffect(() => {
     imports.setOnline(connectedNow);
   }, [imports, connectedNow]);
+  // Editing the drawn import (#97): one object per drawn import, which the
+  // import controller keeps as one object until the person leaves it.
+  const importedNow = importState.imported;
+  const importEditing = useMemo(
+    () =>
+      importedNow === null ? null : createImportEditing(client, importedNow),
+    [importedNow, client],
+  );
+  useEffect(() => {
+    importEditing?.setOnline(connectedNow);
+  }, [importEditing, connectedNow]);
+  const importEditingState = useSyncExternalStore(
+    importEditing?.subscribe ?? noSubscription,
+    () => importEditing?.current() ?? null,
+    () => importEditing?.current() ?? null,
+  );
   const opened = props.pipeline ?? listed.opened?.pipeline ?? null;
   // The files of the opened pipeline's custom-code blocks: one controller
   // per opened entry, so another entry starts with none read.
@@ -1446,8 +1464,17 @@ export function Shell(props: {
               setScreen('pipelines');
             }}
           />
-        ) : connected && importState.imported !== null ? (
-          <ImportedView imported={importState.imported} actions={imports} />
+        ) : connected &&
+          importState.imported !== null &&
+          importEditing !== null &&
+          importEditingState !== null ? (
+          <ImportedView
+            imported={importState.imported}
+            actions={imports}
+            editing={importEditingState}
+            editActions={importEditing}
+            offline={offline}
+          />
         ) : connected && importState.flow !== null ? (
           <ImportFlowView state={importState} actions={imports} />
         ) : connected && pipeline !== null ? (
@@ -1495,13 +1522,22 @@ export function Shell(props: {
             imports={{ state: importState, actions: imports }}
             {...(statuses === null ? {} : { statuses: statusViews })}
           />
-        ) : importState.imported !== null ? (
+        ) : importState.imported !== null &&
+          importEditing !== null &&
+          importEditingState !== null ? (
           // A drawn import stays drawn while disconnected, below the words
-          // saying why, as an opened pipeline does. It is read-only, so
-          // there is nothing on it a lost connection could fail to save.
+          // saying why, as an opened pipeline does. Its edits are staged by
+          // the agent as they are made, so nothing on it is lost; its
+          // controls are disabled with the connection state as the reason.
           <>
             {notice}
-            <ImportedView imported={importState.imported} actions={imports} />
+            <ImportedView
+              imported={importState.imported}
+              actions={imports}
+              editing={importEditingState}
+              editActions={importEditing}
+              offline={offline}
+            />
           </>
         ) : graph !== null && listed.opened !== null ? (
           <>

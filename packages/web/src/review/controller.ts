@@ -7,6 +7,8 @@
 // which paths were written, so the shell re-reads the buffers it holds for
 // them (shell/sources.ts). An apply the conflict gate refuses (#44) is its
 // own failure, and its report goes to the owner, who shows the conflicts.
+// After a discard it tells its owner too (`onDiscarded`), so an import's
+// graph is drawn again from the project (#97).
 
 import type {
   ConflictError,
@@ -87,6 +89,7 @@ export function createReviewController(
   location: PipelineLocation,
   onWritten: (paths: readonly string[]) => void = () => undefined,
   onConflict: (report: ConflictReport) => void = () => undefined,
+  onDiscarded: () => void = () => undefined,
 ): ReviewController {
   let state: ReviewState = {
     online: false,
@@ -221,7 +224,10 @@ export function createReviewController(
       send(
         'discard',
         () => (client as AgentClient).discardWorkcopy({ ...where(), revision }),
-        () => set({ report: null }),
+        () => {
+          set({ report: null });
+          onDiscarded();
+        },
       );
     },
     removeSnapshot(snapshot) {

@@ -52,8 +52,8 @@ export function layoutMapped(mapped: MappedPipeline): {
       position: { x: xAtChainIndex(index), y: 0 },
       width: nodeWidth,
       height: nodeHeight,
-      // Read-only until write-back exists (#97): nothing is dragged,
-      // deleted or connected.
+      // An edit is made in the controls above the graph and staged by the
+      // agent (#97): nothing is dragged, deleted or connected here.
       draggable: false,
       deletable: false,
       connectable: false,
