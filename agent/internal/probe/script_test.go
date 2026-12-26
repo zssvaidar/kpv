@@ -330,6 +330,27 @@ func TestTheScriptNamesTheAdvertisedAddressItCouldNotReach(t *testing.T) {
 			want: `{"outcome":"advertisedListener"}`,
 		},
 		{
+			name: "a broker name in the error text is not a TLS failure",
+			play: func(string) scenario {
+				return scenario{ErrorCode: code("_TRANSPORT"), ErrorText: "sasl_ssl://b:9092/bootstrap: Disconnected"}
+			},
+			want: `{"outcome":"advertisedListener"}`,
+		},
+		{
+			name: "an error text that says SSL handshake failed is still tls",
+			play: func(string) scenario {
+				return scenario{ErrorCode: code("_TRANSPORT"), ErrorText: "ssl://b:9092/bootstrap: SSL handshake failed"}
+			},
+			want: `{"outcome":"tls"}`,
+		},
+		{
+			name: "an error text with a SASL authentication error after a sasl_ssl name is auth",
+			play: func(string) scenario {
+				return scenario{ErrorCode: code("_TRANSPORT"), ErrorText: "sasl_ssl://b:9092/bootstrap: SASL authentication error: Authentication failed"}
+			},
+			want: `{"outcome":"auth"}`,
+		},
+		{
 			name: "three unreachable brokers come in id order within one advertised bound",
 			play: func(string) scenario {
 				return scenario{Brokers: brokers(
@@ -521,5 +542,118 @@ func TestACertificateThatIsNotUTF8IsAConnectionValue(t *testing.T) {
 	run := runScript(t, seedListener(t), scenario{}, "KPV_SOURCE_SECURITY_PROTOCOL=SSL", "KPV_SOURCE_TLS_CA_CERTIFICATE="+notText)
 	if run.exit != 0 || strings.TrimSpace(run.stdout) != `{"outcome":"connectionValues"}` || run.stderr != "probe: connectionValues\n" {
 		t.Fatalf("exit %d, stdout %q, stderr %q; want 0 and connectionValues", run.exit, run.stdout, run.stderr)
+	}
+}
+
+// countingHarness is scriptHarness that also appends every address the
+// script tries over TCP to the file in KPV_TRIED_FILE, one per line.
+const countingHarness = `import os, socket
+_connect = socket.create_connection
+def _create(address, *args, **kwargs):
+    with open(os.environ["KPV_TRIED_FILE"], "a") as tried:
+        tried.write("%s:%d\n" % address)
+    return _connect(address, *args, **kwargs)
+socket.create_connection = _create
+import probe
+probe.run()
+`
+
+// runCounting runs probe.py under countingHarness and answers its stdout
+// and the addresses it tried, in no particular order.
+func runCounting(t *testing.T, seed string, play scenario) (string, []string) {
+	t.Helper()
+	requirePython(t)
+	encoded, err := json.Marshal(play)
+	if err != nil {
+		t.Fatal(err)
+	}
+	triedFile := filepath.Join(t.TempDir(), "tried")
+	command := exec.Command("python3", "-c", countingHarness)
+	command.Env = []string{
+		"PATH=" + os.Getenv("PATH"),
+		"PYTHONPATH=" + standInKafka(t, standInCodes()),
+		"PYTHONDONTWRITEBYTECODE=1",
+		"KPV_SOURCE_BOOTSTRAP_SERVERS=" + seed,
+		"KPV_SOURCE_SECURITY_PROTOCOL=PLAINTEXT",
+		"KPV_FAKE_SCENARIO=" + string(encoded),
+		"KPV_TRIED_FILE=" + triedFile,
+	}
+	output, err := command.Output()
+	if err != nil {
+		t.Fatalf("running probe.py: %v (stdout %q)", err, output)
+	}
+	tried, err := os.ReadFile(triedFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(output)), strings.Fields(string(tried))
+}
+
+// unreachableBroker is broker id's address on a loopback host where nothing
+// listens on port 1, so the attempt is refused at once.
+func unreachableBroker(id int) []any {
+	return []any{id, fmt.Sprintf("127.%d.%d.%d", 1+id/65536, (id/256)%256, id%256), 1}
+}
+
+func TestTheScriptTriesAtMost64AdvertisedAddresses(t *testing.T) {
+	t.Parallel()
+	seed := seedListener(t)
+	var brokers [][]any
+	for id := 200; id >= 1; id-- {
+		brokers = append(brokers, unreachableBroker(id))
+	}
+	answer, tried := runCounting(t, seed, scenario{Brokers: brokers})
+	advertised := 0
+	for _, address := range tried {
+		if address != seed {
+			advertised++
+		}
+	}
+	if advertised > 64 {
+		t.Fatalf("the script tried %d advertised addresses, want at most 64", advertised)
+	}
+	var got struct {
+		Outcome    string
+		Advertised []string
+	}
+	if err := json.Unmarshal([]byte(answer), &got); err != nil {
+		t.Fatalf("%v: %s", err, answer)
+	}
+	if got.Outcome != "advertisedListener" || len(got.Advertised) != 8 {
+		t.Fatalf("answer %s, want advertisedListener with eight addresses", answer)
+	}
+	for index, address := range got.Advertised {
+		want := unreachableBroker(index + 1)
+		if address != fmt.Sprintf("%s:%d", want[1], want[2]) {
+			t.Fatalf("advertised[%d] = %s, want broker %d's address first in id order", index, address, index+1)
+		}
+	}
+}
+
+func TestASeedAmongTheAdvertisedDoesNotUseUpAnAttempt(t *testing.T) {
+	t.Parallel()
+	seed := seedListener(t)
+	host, port, _ := net.SplitHostPort(seed)
+	number, _ := strconv.Atoi(port)
+	brokers := [][]any{{1, host, number}}
+	for id := 2; id <= 66; id++ {
+		brokers = append(brokers, unreachableBroker(id))
+	}
+	_, tried := runCounting(t, seed, scenario{Brokers: brokers})
+	seen := map[string]int{}
+	for _, address := range tried {
+		seen[address]++
+	}
+	last := unreachableBroker(65)
+	beyond := unreachableBroker(66)
+	switch {
+	case seen[seed] != 1:
+		t.Fatalf("the seed was tried %d times, want once, before the client", seen[seed])
+	case seen[fmt.Sprintf("%s:%d", last[1], last[2])] != 1:
+		t.Fatalf("broker 65, the 64th address after the seed, was not tried: %v", tried)
+	case seen[fmt.Sprintf("%s:%d", beyond[1], beyond[2])] != 0:
+		t.Fatalf("broker 66, the 65th address after the seed, was tried: %v", tried)
+	case len(tried) != 65:
+		t.Fatalf("%d attempts, want the seed and 64 advertised addresses", len(tried))
 	}
 }

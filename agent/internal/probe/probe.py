@@ -40,6 +40,9 @@ SEED_TIMEOUT = 10.0
 METADATA_TIMEOUT = 15.0
 ADVERTISED_TIMEOUT = 3.0
 MAX_ADVERTISED = 8
+# reach_all starts one thread per address and a broker decides how many it
+# advertises, so at most this many are tried, in broker id order.
+MAX_TRIED = 64
 
 # connection.schema.json $defs/advertisedAddress, exactly. An address that
 # does not match is left out of the answer, never changed.
@@ -211,7 +214,9 @@ def classify(error, log):
     # from a listener that cannot be reached. A name that does not resolve in
     # this phase is the broker's advertised host, not the seed: every seed
     # already answered TCP above, so it is an advertisedListener failure.
-    text = str(error).lower() + "\n" + log
+    # The error's own text can name a broker too ("sasl_ssl://host..."), so
+    # the names are removed from it as for_classify removes them from the log.
+    text = BROKER_NAMES.sub("", str(error)).lower() + "\n" + log
     if "ssl" in text or "certificate" in text or "tls" in text:
         return "tls"
     if "authentication" in text or "sasl" in text or "invalid credentials" in text:
@@ -277,8 +282,9 @@ def unique(found):
 
 
 def unreachable(endpoints, seeds):
-    # A seed already answered TCP, so it is not tried again.
-    candidates = [address for address in endpoints if (address[0].lower(), address[1]) not in seeds]
+    # A seed already answered TCP, so it is not tried again and does not use
+    # up a place among the MAX_TRIED.
+    candidates = [address for address in endpoints if (address[0].lower(), address[1]) not in seeds][:MAX_TRIED]
     outcomes = reach_all(candidates, ADVERTISED_TIMEOUT, ADVERTISED_TIMEOUT)
     return [address for address, outcome in zip(candidates, outcomes) if outcome != "ok"]
 
