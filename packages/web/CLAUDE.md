@@ -5,7 +5,8 @@ flow, the graph editor, the full-file code view, the side panel, the directory
 picker, the Kafka connection screen,
 and the one client for the agent. Tests run in Node through the root
 `vitest.config.ts`: components are rendered to a string and code is handed
-its window, fetch and timers, so there is no DOM. There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
+its window, fetch and timers, so there is no DOM; only `dev/graph.test.ts`
+opens the page in a real browser (Development). There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
 plus `vite.config.ts` (`tsconfig.node.json`).
 
 Rules a change can break
@@ -253,9 +254,9 @@ Rules a change can break
 - the deploy view (`src/deploy/`, #32, slice 2): an opened pipeline
   shows a `deploy-summary` beside the staged and generated summaries —
   the Deploy button, or while running the step name with "… running" and
-  a Show deploy button, and while the panel is closed a Logs button that
-  opens it — and a `DeployPanel` above the graph in both
-  shell branches, like `reviewPanel`/`generatedPanel`. A fixture
+  a "Show progress" button, and while the panel is closed a "Logs and
+  controls" button that opens it — and a `DeployPanel` above the graph in
+  both shell branches, like `reviewPanel`/`generatedPanel`. A fixture
   pipeline has no deploy entry. `deploy/controller.ts` mirrors the
   generated controller (per opened entry, `setOnline`, a
   request-sequence guard): it takes one hold on the monitor's `watch` on
@@ -271,10 +272,20 @@ Rules a change can break
   a down before any other step is a stop's one row, a down after others
   goes before up as a recreate's, and a plain deploy never shows one. A
   running status at down is shown as a stop until another step's event
-  shows that it was a recreate. The page cannot start a stop or a
-  recreate yet. Cancel is visible only while running,
-  disables once sent, and claims nothing until the `finished` event
-  arrives; neither Deploy nor Cancel asks a confirm question. Words are
+  shows that it was a recreate. Stop and Recreate are only in the panel
+  and go through the same guarded function as Deploy (`operate`).
+  `deploy/restart.ts` decides from the runtime status when each is
+  enabled: Stop for running, restarting and failed, Recreate for running
+  and restarting; every other view disables both, with the reason in
+  words. An operation's answer is dropped after a disconnect, and an ok
+  answer is ignored when a `finished` event was applied since the request
+  was sent. What a failed recreate left running is said from the report's
+  steps, never from the status badge. What a restart means for messages is
+  in `agent/internal/deploy/CLAUDE.md`; no word on the page may claim
+  exactly-once processing (`words.test.ts`). Cancel is visible only while
+  running, disables once sent, and claims nothing until the `finished`
+  event arrives. Only Recreate asks a confirm question first, because it
+  stops a running pipeline; Deploy, Stop and Cancel do not ask. Words are
   exhaustive records over the deploy enums (`words.ts`). The monitor
   stays the channel's only socket owner: `onMessage` registers a handler
   (a malformed frame or a throwing handler reaches nobody else), and the
@@ -289,10 +300,12 @@ Rules a change can break
   `watch`) and then reads the snapshot (`client.ts`'s `deployLogs`). At most
   one read is in flight and at most one is started per second; a failed read
   stops automatic reads until a new log event, becoming active again or Read
-  again. The agent publishes at most 200 lines per 100 ms and keeps the rest
-  only in its ring, so lines cut at the end of a burst are followed by no
-  event that would show the gap: the quiet check reads once after 200 or more
-  live lines and then a second of silence, and once after becoming active.
+  again. A log message the page cannot read causes a read, and a read that
+  throws counts as a failed read. The agent publishes at most 200 lines per
+  100 ms and keeps the rest only in its ring, so lines cut at the end of a
+  burst are followed by no event that would show the gap: the quiet check
+  reads once after 200 or more live lines and then a second of silence, and
+  once after becoming active.
   The markers: "not received yet" is a gap a read can still fill, "no longer
   available" one it cannot (dropped from the agent's ring, or cut by the
   view's own 1000 lines), "A new run started" that a newer generation
@@ -461,12 +474,34 @@ Development (`pnpm dev`, `dev/`)
   skipped unless `KPV_TEST_DOCKER=1` is set, and when the probe image is not
   built also needs `KPV_TEST_PROBE_BUILD=1`, which lets the check build it. It
   draws a screen, so `tsconfig.node.json` sets `jsx`
+- `dev/restart.test.ts` (#33) starts the agent the same way, with a stand-in
+  `docker` whose `up`, `down` and `ps` share one file, and drives the deploy
+  and status controllers against it: a stop, a second stop, a recreate, a
+  recreate that fails before its down and one whose image does not build. It
+  does not test Compose itself
+- `dev/graph.test.ts` starts the dev setup with the agent the same way
+  (`startDev`'s `environment`, and its own Vite `cacheDir` because other dev
+  tests run beside it on the same root) and opens the page in headless Chrome
+  at 1600x1000 through `dev/chrome.ts`, which speaks the DevTools protocol
+  over Node's own WebSocket: a saved pipeline opened from the list (6 blocks)
+  and an imported one (4 blocks). It measures React Flow's root
+  (`.react-flow`), not `.pipeline-graph`: with no definite height above it
+  that root is 0 px high and nothing is drawn, while `.pipeline-graph` keeps
+  its size and every node keeps a box and computed visibility. Every node must
+  lie inside that root and the graph area and be what is hit at its centre.
+  Without Chrome on `PATH` (`google-chrome`, `google-chrome-stable`,
+  `chromium`) it is skipped, and when `CI` is set it fails
+- `.pipeline-graph` needs a definite height (`src/graph/graph.css`): React
+  Flow takes a percentage of it, and a min-height alone draws nothing. It is
+  `max(20rem, 40vh)`, and `.imported-graph` is `flex: none` so the import
+  view's column does not change it
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out
-- tests have no DOM, so a check in a real browser is by hand: headless
-  Google Chrome is at `/usr/bin/google-chrome`, driven over CDP by
-  `playwright-core` or `puppeteer-core` installed in a scratch directory. No
+- apart from `dev/graph.test.ts`, tests have no DOM, so a check in a real
+  browser is by hand: headless Google Chrome is at `/usr/bin/google-chrome`,
+  driven over CDP by `playwright-core` or `puppeteer-core` installed in a
+  scratch directory. No
   browser driver is a dependency of the workspace (`package.json`,
   `pnpm-lock.yaml`), and adding one is not part of a check. Where `pnpm dev`
   keeps its store is in `agent/CLAUDE.md` (Startup lines)

@@ -33,16 +33,27 @@ export interface DevOptions {
   port?: number;
   /** Where the agent's log goes. */
   agentLog?: (chunk: Buffer) => void;
+  /**
+   * The agent's environment, in place of this process's (`startAgent`). A
+   * test passes a scratch `HOME` and `XDG_CONFIG_HOME` here.
+   */
+  environment?: NodeJS.ProcessEnv;
+  /**
+   * Vite's cache directory, in place of the one under the web package. A test
+   * that runs beside other dev tests on the same root needs its own.
+   */
+  cacheDir?: string;
 }
 
 /** Starts the agent, then the dev server pointed at wherever it bound. */
 export async function startDev(options: DevOptions = {}): Promise<DevSetup> {
-  const agent = await startAgent(options.agentLog);
+  const agent = await startAgent(options.agentLog, options.environment);
   let vite: ViteDevServer;
   try {
     vite = await createServer({
       root: webRoot,
       configFile: fileURLToPath(new URL('../vite.config.ts', import.meta.url)),
+      ...(options.cacheDir === undefined ? {} : { cacheDir: options.cacheDir }),
       plugins: [agentProxy(agent.origin)],
       server: {
         host: '127.0.0.1',

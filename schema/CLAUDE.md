@@ -104,17 +104,22 @@ What a schema change can break without the change looking wrong
 - `connection.schema.json`'s probe shapes (#25, slice 1: `probeRequest`,
   `probeResult`, `probeFailure`, `probeFailureKind`, `probeTopicState`,
   `connectionTopic`, and the `prerequisites` error kind beside its
-  `sentences`) are held by `fixtures/connections.json`'s
-  `responses.probeRequests`, `responses.probes` and `responses.errors` in
+  `sentences`; #45: `advertisedAddress` and `probeResult`'s optional
+  `advertised` and `reachableFromHost`) are held by
+  `fixtures/connections.json`'s `responses.probeRequests`, `responses.probes` and `responses.errors` in
   both toolchains, and by `httpapi/connections_fixtures_test.go`,
   `connections/fixtures_test.go`, `httpapi/connections_probe_test.go` and
   `internal/probe`. `connectionTopic` is `pipeline.schema.json`'s `kafkaTopic`
   (type, length, pattern), and generation fails when the two differ. The
   pairings the descriptions state (a topic state only when a topic was
   requested and metadata read; a failure's fixed sentence; `topicMissing`
-  never reported as `auth` and `advertisedListener` never as `timeout`) are
-  held by the engine tests over the recorded outcomes, and the route's
-  rejection matrix by `connections_probe_test.go`
+  never reported as `auth` and `advertisedListener` never as `timeout`;
+  `advertised` only with `advertisedListener` and `reachableFromHost` only
+  with `dns` and `timeout`) are held by the engine tests over the recorded
+  outcomes, not by the schema, and the route's rejection matrix by
+  `connections_probe_test.go`. The `advertisedAddress` pattern stands in
+  three places, the schema, `agent/internal/probe/probe.py` and
+  `agent/internal/probe/probe.go`, and no test compares them
 - `source.schema.json` (#87) copies two rules: `$defs/sourcePath` is
   `pipeline.schema.json`'s `customCodeReference.path` (type, length,
   pattern) and `$defs/sourceRootReason` is `pipelines.schema.json`'s

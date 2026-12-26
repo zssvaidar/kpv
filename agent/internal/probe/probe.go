@@ -26,6 +26,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -100,6 +101,15 @@ type Result struct {
 	Topic         TopicState
 	Failure       *Failure
 	CheckedWith   string
+	// Advertised is, only with FailureAdvertisedListener, the addresses the
+	// broker advertised that the container could not reach: one to
+	// MaxAdvertised host:port strings, each matching the schema's
+	// advertisedAddress. nil when the script could not read them.
+	Advertised []string
+	// ReachableFromHost is, only with FailureDNS and FailureTimeout answered
+	// by the script itself, whether a bootstrap address accepted a TCP
+	// connection from this computer. nil when it was not asked.
+	ReachableFromHost *bool
 }
 
 // ErrorKind is why a check never ran. A check that ran answers a Result even
@@ -161,6 +171,9 @@ type Options struct {
 	Check func(context.Context) prereq.Report
 	// Random is where container names come from. A nil value is crypto/rand.
 	Random io.Reader
+	// HostReach answers whether one of the addresses accepts a TCP
+	// connection from this computer. A nil value is reachableFromHost.
+	HostReach func(ctx context.Context, addresses []string) bool
 }
 
 // Runner runs connectivity checks for one agent session. It caches one built
@@ -174,6 +187,7 @@ type Runner struct {
 	docker  dockerClient
 	check   func(context.Context) prereq.Report
 	random  io.Reader
+	reach   func(context.Context, []string) bool
 
 	buildMutex sync.Mutex
 	nameMutex  sync.Mutex
@@ -200,6 +214,10 @@ func New(store *connections.Store, scratch *projectfs.PrivateScratch, options Op
 	if random == nil {
 		random = rand.Reader
 	}
+	reach := options.HostReach
+	if reach == nil {
+		reach = reachableFromHost
+	}
 	return &Runner{
 		store:    store,
 		scratch:  scratch,
@@ -207,6 +225,7 @@ func New(store *connections.Store, scratch *projectfs.PrivateScratch, options Op
 		docker:   docker,
 		check:    check,
 		random:   random,
+		reach:    reach,
 		inFlight: map[string]bool{},
 	}
 }
@@ -285,7 +304,21 @@ func (r *Runner) Probe(ctx context.Context, name, topic string) (Result, error) 
 		r.logger.Warn("the probe container did not finish", "kind", string(kind))
 		return Result{}, &Error{Kind: KindIO}
 	}
-	return resultFromScript(output.Stdout, topic != "")
+	result, err := resultFromScript(output.Stdout, topic != "")
+	if err != nil {
+		return Result{}, err
+	}
+	// Only the script's own dns and timeout mean that no seed answered inside
+	// the container; a run that timed out may have reached one. The host is
+	// asked about the stored bootstrap addresses alone, never an address a
+	// broker sent, and none of them is logged.
+	if failed := result.Failure; failed != nil && (failed.Kind == FailureDNS || failed.Kind == FailureTimeout) && ctx.Err() == nil {
+		reached := r.reach(ctx, append([]string(nil), connection.BootstrapServers...))
+		if ctx.Err() == nil {
+			result.ReachableFromHost = &reached
+		}
+	}
+	return result, nil
 }
 
 // resultWithFailure is a check that never got a broker answer.
@@ -308,6 +341,10 @@ func resultFromScript(stdout []byte, topicRequested bool) (Result, error) {
 		return Result{}, &Error{Kind: KindIO}
 	}
 	if err := decoder.Decode(&struct{}{}); err != io.EOF {
+		return Result{}, &Error{Kind: KindIO}
+	}
+	advertised, valid := advertisedOf(document.Advertised)
+	if !valid || (advertised != nil && document.Outcome != "advertisedListener") {
 		return Result{}, &Error{Kind: KindIO}
 	}
 	result := Result{CheckedWith: CheckedWith}
@@ -338,13 +375,45 @@ func resultFromScript(stdout []byte, topicRequested bool) (Result, error) {
 	}
 	result.Failure = failure(kind)
 	result.Reachable = reachableKinds[kind]
+	if kind == FailureAdvertisedListener {
+		result.Advertised = advertised
+	}
 	return result, nil
 }
 
-// scriptResult is the container's whole answer. It never carries broker text.
+// scriptResult is the container's whole answer. It never carries broker text;
+// advertised is checked entry by entry before anything of it is kept.
 type scriptResult struct {
-	Outcome string `json:"outcome"`
-	Topic   string `json:"topic"`
+	Outcome    string          `json:"outcome"`
+	Topic      string          `json:"topic"`
+	Advertised json.RawMessage `json:"advertised"`
+}
+
+// MaxAdvertised is the most advertised addresses one result carries
+// (connection.schema.json probeResult.advertised.maxItems).
+const MaxAdvertised = 8
+
+// advertisedAddress is connection.schema.json $defs/advertisedAddress. The
+// script applies the same pattern; this is the agent's own check of it.
+var advertisedAddress = regexp.MustCompile(`^(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9_](?:[A-Za-z0-9._-]{0,253}[A-Za-z0-9_])?):(?:[1-9][0-9]{0,3}|[1-5][0-9]{4}|6[0-4][0-9]{3}|65[0-4][0-9]{2}|655[0-2][0-9]|6553[0-5])$`)
+
+// advertisedOf reads the script's advertised list: nil when absent, and ok
+// false when it is null, empty, longer than MaxAdvertised, or holds an entry
+// that is not one advertisedAddress.
+func advertisedOf(raw json.RawMessage) ([]string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	var entries []string
+	if err := json.Unmarshal(raw, &entries); err != nil || len(entries) == 0 || len(entries) > MaxAdvertised {
+		return nil, false
+	}
+	for _, entry := range entries {
+		if len(entry) > 261 || !advertisedAddress.MatchString(entry) {
+			return nil, false
+		}
+	}
+	return entries, true
 }
 
 // outcomeKinds is the agent-side half of the fixed table: the script's code to

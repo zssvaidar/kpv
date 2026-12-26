@@ -541,6 +541,24 @@ export interface AgentClient {
     location: PipelineLocation,
   ): Promise<AgentResult<DeployReport, DeployError>>;
   /**
+   * Stops one listed pipeline: `POST /api/pipelines/down` (#33). Its
+   * container and network are removed; its files stay. Answered as
+   * `deployPipeline` is, with a report whose one step is `down`; a
+   * pipeline with nothing to stop is a success.
+   */
+  stopPipeline(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployReport, DeployError>>;
+  /**
+   * Stops one listed pipeline and starts it again from its files as they
+   * are now: `POST /api/pipelines/recreate` (#33). Answered as
+   * `deployPipeline` is, with a report whose steps are a deploy's and
+   * `down` before `up`.
+   */
+  recreatePipeline(
+    location: PipelineLocation,
+  ): Promise<AgentResult<DeployReport, DeployError>>;
+  /**
    * The state of one listed pipeline's deploy: `GET
    * /api/pipelines/deploy` (#32, slice 2). The channel has no replay,
    * so this is how a late subscriber reconciles: the running tail, or
@@ -1078,6 +1096,26 @@ export function createAgentClient(
     deployPipeline(location) {
       return call(
         '/api/pipelines/deploy',
+        deployReportParser,
+        deployErrorParser,
+        'POST',
+        deployLocationBody(location),
+      );
+    },
+
+    stopPipeline(location) {
+      return call(
+        '/api/pipelines/down',
+        deployReportParser,
+        deployErrorParser,
+        'POST',
+        deployLocationBody(location),
+      );
+    },
+
+    recreatePipeline(location) {
+      return call(
+        '/api/pipelines/recreate',
         deployReportParser,
         deployErrorParser,
         'POST',

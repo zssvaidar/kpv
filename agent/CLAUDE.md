@@ -167,9 +167,10 @@ and `projectfs` together.
   `internal/connections`, `internal/prereq`, `internal/process`,
   `internal/projectfs`, `internal/runtimecontract` and `internal/secrets` and
   nothing else in the agent, nor `os`, `os/exec`, `io/fs`, `io/ioutil`,
-  `path/filepath`, `syscall` or `net`; `embed` is used only for its own two
-  build inputs. No lower package imports it, and only `envBytes` calls
-  `Reveal` (`internal/probe/source_test.go`). It is on `processImporters` for
+  `path/filepath` or `syscall`; `net` only in `hostreach.go`, for
+  `net.Dialer` alone (`TestOnlyHostReachUsesTheNetworkAndOnlyItsDialer`), and
+  `embed` only for its own two build inputs. No lower package imports it, and
+  only `envBytes` calls `Reveal` (`internal/probe/source_test.go`). It is on `processImporters` for
   `process.RunProbe` alone, with its four validated docker templates
   (`internal/probe/CLAUDE.md`). `internal/httpapi` holds the narrow `Prober`
   interface in `Options.Probe` and imports probe only for its result/error

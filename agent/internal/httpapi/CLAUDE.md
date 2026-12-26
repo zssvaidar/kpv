@@ -89,7 +89,12 @@ The connection endpoints (`connections.go`, #24)
   schema's `connectionName` and `connectionTopic` shapes here and again in the
   engine, and answers a `ProbeResult` at 200 for a check that ran, including a
   failed one (`reachable`, `authenticated`, `topic` only when requested and
-  metadata was read, `failure` with a fixed kind and sentence, `checkedWith`).
+  metadata was read, `failure` with a fixed kind and sentence, `checkedWith`,
+  `advertised` only with `advertisedListener` when the script could read the
+  addresses the broker sent and the container could not reach, and
+  `reachableFromHost` only with `dns` or `timeout` answered by the script
+  itself, whether a stored bootstrap address accepted a TCP connection from
+  this computer).
   It goes through the narrow `Prober` interface in `Options.Probe`
   (`cmd/agent/main.go` wires `probe.New`); this package converts the result
   and error kinds, never builds Kafka config or touches Docker. Refusals that
