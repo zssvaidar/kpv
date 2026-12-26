@@ -67,7 +67,7 @@ func newProject(t *testing.T) *project {
 	}
 }
 
-func (p *project) apply(t *testing.T, plan Plan) (secrets.Report, error) {
+func (p *project) apply(t *testing.T, plan Plan) (Report, error) {
 	t.Helper()
 	return p.mapping.Apply(context.Background(), p.pipe, plan)
 }

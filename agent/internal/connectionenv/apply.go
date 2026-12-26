@@ -44,6 +44,18 @@ type Plan struct {
 	// #89's table is refused here and never resolved; which of them is a
 	// pre-deploy finding is #36's.
 	EnvironmentVariableNames []string
+	// NetworkMode is the pipeline's runtimeConfiguration.networkMode. Only
+	// NetworkDocker changes a value (translate.go).
+	NetworkMode NetworkMode
+}
+
+// Report is what one Apply did: the .env write's own report, and every
+// bootstrap address it wrote differently from how the connection holds it.
+type Report struct {
+	secrets.Report
+	// Translations are the source's then the destination's, each in the
+	// connection's order. Empty when no address was changed.
+	Translations []Translation
 }
 
 // Mapping turns the connections a pipeline's blocks name into the pipeline's
@@ -68,6 +80,8 @@ type side struct {
 	// remove is the side's reserved names that are not in set: what a
 	// previous deploy may have written and this one does not.
 	remove []string
+	// translations are the bootstrap addresses set holds translated.
+	translations []Translation
 }
 
 // Apply resolves each side's connection separately and writes both sides'
@@ -89,18 +103,18 @@ type side struct {
 // the write's Report and the *Error. Deploy stops on any of those before
 // it builds anything. A refusal names the variable, the block and the
 // connection, never a value.
-func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (secrets.Report, error) {
+func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (Report, error) {
 	sides, err := m.resolve(plan)
 	if err != nil {
-		return secrets.Report{}, err
+		return Report{}, err
 	}
 	if err := reservedByThePipeline(plan, sides); err != nil {
-		return secrets.Report{}, err
+		return Report{}, err
 	}
 
 	env, err := m.files.ReadEnv(pipelineDir)
 	if err != nil {
-		return secrets.Report{}, &Error{Kind: KindEnvRefused, Problems: problemsOf(err), cause: err}
+		return Report{}, &Error{Kind: KindEnvRefused, Problems: problemsOf(err), cause: err}
 	}
 	for _, s := range sides {
 		// A side with no connection keeps whatever the user set by hand, and
@@ -111,7 +125,7 @@ func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (sec
 		// it with the rest of that side's names; counting it would let
 		// removing a connection succeed with no bootstrap variable left.
 		if s.block.Connection == "" && !handSet(env, s.names.bootstrapServers) {
-			return secrets.Report{}, &Error{
+			return Report{}, &Error{
 				Kind: KindBootstrapMissing, BlockID: s.block.ID, Variable: s.names.bootstrapServers,
 			}
 		}
@@ -127,9 +141,13 @@ func (m *Mapping) Apply(ctx context.Context, pipelineDir string, plan Plan) (sec
 	}
 	sort.Strings(remove)
 
-	report, err := m.files.WriteEnv(ctx, pipelineDir, set, remove)
+	written, err := m.files.WriteEnv(ctx, pipelineDir, set, remove)
+	report := Report{Report: written}
 	if err != nil {
 		return report, m.writeRefusal(sides, err)
+	}
+	for _, s := range sides {
+		report.Translations = append(report.Translations, s.translations...)
 	}
 	if err := m.userLineOnARemovedName(pipelineDir, sides); err != nil {
 		return report, err
@@ -166,7 +184,7 @@ func (m *Mapping) Check(plan Plan) []*Error {
 	var out []*Error
 	sides := make([]side, 0, 2)
 	for _, pair := range sidesOf(plan) {
-		resolved, err := m.resolveSide(pair.which, pair.block)
+		resolved, err := m.resolveSide(pair.which, pair.block, plan.NetworkMode)
 		if err != nil {
 			out = append(out, err)
 		}
@@ -196,7 +214,7 @@ func sidesOf(plan Plan) []sidePlan {
 func (m *Mapping) resolve(plan Plan) ([]side, error) {
 	out := make([]side, 0, 2)
 	for _, pair := range sidesOf(plan) {
-		resolved, err := m.resolveSide(pair.which, pair.block)
+		resolved, err := m.resolveSide(pair.which, pair.block, plan.NetworkMode)
 		if err != nil {
 			// A nil *Error is not a nil error, so only a refusal is
 			// returned as one.
@@ -210,7 +228,7 @@ func (m *Mapping) resolve(plan Plan) ([]side, error) {
 // resolveSide turns one block into its side's variables. The side it answers
 // always carries the block and, for a known side, its names, also with a
 // refusal, so a caller can still say which names the side reserves.
-func (m *Mapping) resolveSide(which runtimecontract.Side, block Block) (side, *Error) {
+func (m *Mapping) resolveSide(which runtimecontract.Side, block Block, mode NetworkMode) (side, *Error) {
 	names, ok := namesOf(which)
 	resolved := side{side: which, block: block, names: names, set: map[string]secrets.Secret{}}
 	if !ok {
@@ -223,7 +241,7 @@ func (m *Mapping) resolveSide(which runtimecontract.Side, block Block) (side, *E
 				Kind: KindConnectionNotFound, BlockID: block.ID, Connection: block.Connection,
 			}
 		}
-		values, err := Variables(which, connection)
+		values, translations, err := VariablesIn(mode, which, connection)
 		if err != nil {
 			var own *Error
 			if !errors.As(err, &own) {
@@ -233,7 +251,10 @@ func (m *Mapping) resolveSide(which runtimecontract.Side, block Block) (side, *E
 			own.Connection = block.Connection
 			return resolved, own
 		}
-		resolved.set = values
+		for index := range translations {
+			translations[index].BlockID = block.ID
+		}
+		resolved.set, resolved.translations = values, translations
 	}
 	for _, name := range names.all() {
 		if _, written := resolved.set[name]; !written {
