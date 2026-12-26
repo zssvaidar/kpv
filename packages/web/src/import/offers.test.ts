@@ -30,22 +30,22 @@ const source: DrawableBlock = {
   type: 'kafkaSource',
   id: 'kafkaSource-1',
   topic: 'orders',
-} as DrawableBlock;
+};
 const destination: DrawableBlock = {
   type: 'kafkaDestination',
   id: 'kafkaDestination-1',
   topic: 'paid',
-} as DrawableBlock;
+};
 const filter: DrawableBlock = {
   type: 'filter',
   id: 'filter-1',
   configuration: { expression: 'paid' },
-} as DrawableBlock;
+};
 const opaque: DrawableBlock = {
   type: 'unsupportedCode',
   id: 'unsupportedCode-1',
   sourceText: 'helper()',
-} as DrawableBlock;
+};
 
 const pipelineOf = (...blocks: DrawableBlock[]): MappedPipeline => ({
   language: 'go',

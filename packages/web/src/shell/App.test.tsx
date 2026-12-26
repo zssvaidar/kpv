@@ -2059,8 +2059,9 @@ describe('the staged changes and conflicts of an import (#97)', () => {
       expect(html).toContain('class="conflicts"');
       expect(html).toContain(conflictsWords.keepGraph);
       expect(text(html)).toContain(reviewWords.title);
+      expect(html).toContain('class="review"');
       expect(html.indexOf('class="conflicts"')).toBeLessThan(
-        html.indexOf(reviewWords.title),
+        html.indexOf('class="review"'),
       );
       expect(html.indexOf('class="conflicts"')).toBeLessThan(
         html.indexOf('data-imported="true"'),

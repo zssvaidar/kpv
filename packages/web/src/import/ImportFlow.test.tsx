@@ -557,7 +557,10 @@ describe('editing the drawn import (#97)', () => {
 
   it('names the selected block, lists its settings and makes only the topic an input', () => {
     const html = view(graph, { selected: 'kafkaDestination-1' });
-    const block = html.split('class="import-block"')[1] ?? '';
+    // Only the selected block's own fieldset: the new destination's topic
+    // input is in the next one.
+    const block =
+      html.split('class="import-block"')[1]?.split('</fieldset>')[0] ?? '';
     expect(text(block)).toContain('kafkaDestination-1');
     expect(text(block)).toContain('Kafka destination');
     // One input, labelled Topic, holding the block's topic.
