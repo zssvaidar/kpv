@@ -361,7 +361,7 @@ Rules a change can break
   (`MessageMetadata.tsx`) is display only and holds no control
   (`metadata.test.tsx`): partition, offset and timestamp are in the "Kafka
   metadata" band, key and headers in the "Message" part, and the payload is
-  not shown (#30). `render.ts` decodes nothing: base64 is shown as it came and
+  not shown. `render.ts` decodes nothing: base64 is shown as it came and
   marked, headers keep their order and repeated names, and a null key (`null`),
   an empty key (`(empty)`) and a header with no value (`no value`) each have
   their own words. A timestamp is always `YYYY-MM-DD HH:mm:ss.SSS UTC`, built
@@ -395,6 +395,28 @@ Rules a change can break
   and what was typed here must outlive it. Going back to the list drops it,
   after asking. `kpv-messages.json` at the top of a pipeline directory is
   reserved as `pipeline.yaml` is, ignoring case, and opens no code tab
+- the replay inspector (`src/replay/`, #30): an opened pipeline shows a
+  "Replay a message set" button (`replay-summary`) beside the message
+  editor's, with or without a result, because Run is inside the section. It
+  opens `InspectorPanel` in the footer after the message editor; a fixture
+  pipeline has neither. Run executes the pipeline's own code on this computer,
+  so a replay is sent only by the controller's `run()`, which only the Run
+  button calls (`client.ts`'s `replayPipeline`); opening the section, choosing
+  a set and coming online only read the list of sets, and nothing is chosen
+  for the person. The input is one of #28's saved sets, by name, never
+  messages in the request: the agent reads the set itself, as it reads
+  `pipeline.yaml` and the code, so all three are used as saved on disk and
+  unsaved edits are not. One controller per opened entry, so a Save of the
+  pipeline closes the section and drops the result. The last result is kept
+  across a failed run and a disconnect. Keys and headers are shown only when
+  the messages file did not change around the run (`agent.ts`: the set is
+  read before, the list after, and the hash and the message count must
+  match). The comparison is bounded (`diff.ts`): JSON, and text that is not
+  identical, over 256 KiB, 10,000 nodes or depth 100 is shown plain side by
+  side with a note; each side shows 500 lines, Expand adds 500, up to 5,000.
+  This `diff.ts` is not `review/diff.ts` and does not import it. No Kafka
+  metadata is shown here (#31). Results are held in memory only, never stored
+  or logged
 - the import flow (`src/import/`, #96, slice C): the pipeline list offers an
   `Import` for each directory the agent lists as importable — an authorized
   root (#63) or a directory directly inside one that holds no `pipeline.yaml`
@@ -461,6 +483,11 @@ Development (`pnpm dev`, `dev/`)
   pipeline through the client and drives the messages controller against it:
   what `kpv-messages.json` holds after a save, the same draft opened again,
   two editors of one file, and `pipeline.yaml` keeping its bytes throughout
+- `dev/replay.test.ts` (#30) starts the agent the same way, with a real Python
+  pipeline on disk, and drives the replay controller against it: the stages
+  the engine records, exactly three requests for one Run, the project's bytes
+  kept, the files read as saved, no keys or headers when the messages file
+  changed around the run, and a set deleted on disk
 - `dev/logs.test.ts` (#34) starts the agent the same way, with a stand-in
   `docker` command first on its `PATH` whose `compose logs` tails a file, and
   drives the monitor and the log controller against it: a dropped socket,
