@@ -5,7 +5,8 @@ flow, the graph editor, the full-file code view, the side panel, the directory
 picker, the Kafka connection screen,
 and the one client for the agent. Tests run in Node through the root
 `vitest.config.ts`: components are rendered to a string and code is handed
-its window, fetch and timers, so there is no DOM. There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
+its window, fetch and timers, so there is no DOM; only `dev/graph.test.ts`
+opens the page in a real browser (Development). There are two `tsc` projects: `src/` (`tsconfig.json`) and `dev/`
 plus `vite.config.ts` (`tsconfig.node.json`).
 
 Rules a change can break
@@ -478,12 +479,29 @@ Development (`pnpm dev`, `dev/`)
   and status controllers against it: a stop, a second stop, a recreate, a
   recreate that fails before its down and one whose image does not build. It
   does not test Compose itself
+- `dev/graph.test.ts` starts the dev setup with the agent the same way
+  (`startDev`'s `environment`, and its own Vite `cacheDir` because other dev
+  tests run beside it on the same root) and opens the page in headless Chrome
+  at 1600x1000 through `dev/chrome.ts`, which speaks the DevTools protocol
+  over Node's own WebSocket: a saved pipeline opened from the list (6 blocks)
+  and an imported one (4 blocks). It measures React Flow's root
+  (`.react-flow`), not `.pipeline-graph`: with no definite height above it
+  that root is 0 px high and nothing is drawn, while `.pipeline-graph` keeps
+  its size and every node keeps a box and computed visibility. Every node must
+  lie inside that root and the graph area and be what is hit at its centre.
+  Without Chrome on `PATH` (`google-chrome`, `google-chrome-stable`,
+  `chromium`) it is skipped, and when `CI` is set it fails
+- `.pipeline-graph` needs a definite height (`src/graph/graph.css`): React
+  Flow takes a percentage of it, and a min-height alone draws nothing. It is
+  `max(20rem, 40vh)`, and `.imported-graph` is `flex: none` so the import
+  view's column does not change it
 - `/graph-preview.html?fixture=<name>` and `/blocks-preview.html` draw
   checked-in fixtures in the dev server with no agent (`src/preview/`); a
   build leaves them out
-- tests have no DOM, so a check in a real browser is by hand: headless
-  Google Chrome is at `/usr/bin/google-chrome`, driven over CDP by
-  `playwright-core` or `puppeteer-core` installed in a scratch directory. No
+- apart from `dev/graph.test.ts`, tests have no DOM, so a check in a real
+  browser is by hand: headless Google Chrome is at `/usr/bin/google-chrome`,
+  driven over CDP by `playwright-core` or `puppeteer-core` installed in a
+  scratch directory. No
   browser driver is a dependency of the workspace (`package.json`,
   `pnpm-lock.yaml`), and adding one is not part of a check. Where `pnpm dev`
   keeps its store is in `agent/CLAUDE.md` (Startup lines)

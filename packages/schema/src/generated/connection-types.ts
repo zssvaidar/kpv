@@ -175,6 +175,13 @@ export type ProbeFailureKind =
   | 'advertisedListener'
   | 'topicMissing'
   | 'connectionValues';
+/**
+ * One address a broker advertised in its metadata, as host:port. The host is a name, an IPv4 address, or an IPv6 address in brackets; the port is 1 to 65535 with no leading zero. Unlike bootstrapServer it allows an underscore, because Docker Compose service names, which brokers often advertise, may hold one.
+ *
+ * This interface was referenced by `ConnectionList`'s JSON-Schema
+ * via the `definition` "advertisedAddress".
+ */
+export type AdvertisedAddress = string;
 
 /**
  * Named connections to external Kafka clusters (#24), and every shape the agent's connection endpoints take and answer: GET /api/connections lists them as a ConnectionList, GET /api/connections/names answers a ConnectionNameList, POST /api/connections takes a Connection and answers a ConnectionSummary, PUT /api/connections takes a ConnectionUpdate and answers a ConnectionSummary, DELETE /api/connections takes a ConnectionDelete and answers what is left as a ConnectionList. POST /api/connections/sample takes a SampleRequest (a connection name, a topic and an optional count) and answers a SampleResult: a bounded set of live messages sampled from the topic's latest end, which outcome says how the wait ended. POST /api/connections/probe checks one stored connection in a short-lived container without sending any credential and answers a ProbeResult, or a ConnectionsError when no check could run. A request that could not be served is answered with a ConnectionsError, and a sample that could not be taken with a SampleError. A connection is kept by the agent in its own configuration directory, never in a pipeline file; a pipeline names it with the same name rule. Credentials (saslPassword, tlsClientKey) are write-only: a request may carry them, and no answer ever does, only whether each is set. The combination rules stated in the descriptions below (which fields a protocol allows and needs, a client certificate and its key going together, no bootstrap server twice) are not JSON Schema keywords, because the Zod generator drops if/then; they are implemented in agent/internal/connections/rules.go and packages/schema/src/connection-rules.ts and held to the same answers by schema/fixtures/connections.json. This file is the single source of truth for these shapes; the Go structs in the agent and the TypeScript types and Zod schemas in @kpv/schema are generated from it and must never be hand-edited.
@@ -450,7 +457,7 @@ export interface ProbeFailure {
   message: string;
 }
 /**
- * The answer to a connectivity check that ran (whether or not it reached a broker). reachable says a broker answered at the transport level; authenticated says the connection's credentials, or no credentials when the protocol needs none, were accepted. topic is present exactly when the request named one and the broker metadata could be read. failure is present exactly when the check did not fully succeed; a reachable and authenticated check with a missing requested topic carries topicMissing as its failure and topic missing. checkedWith names the client that made the check, because a Python and TypeScript deploy share librdkafka while a Go deploy uses franz-go.
+ * The answer to a connectivity check that ran (whether or not it reached a broker). reachable says a broker answered at the transport level; authenticated says the connection's credentials, or no credentials when the protocol needs none, were accepted. topic is present exactly when the request named one and the broker metadata could be read. failure is present exactly when the check did not fully succeed; a reachable and authenticated check with a missing requested topic carries topicMissing as its failure and topic missing. checkedWith names the client that made the check, because a Python and TypeScript deploy share librdkafka while a Go deploy uses franz-go. advertised is present only with the kind advertisedListener, when the addresses the broker advertised could be read: the ones the container could not reach. reachableFromHost is present only with dns and timeout: whether a bootstrap address that no broker answered inside the container accepted a TCP connection from the computer the agent runs on. The failure sentence stays fixed and never holds an address; these two fields carry the facts beside it.
  *
  * This interface was referenced by `ConnectionList`'s JSON-Schema
  * via the `definition` "probeResult".
@@ -464,4 +471,58 @@ export interface ProbeResult {
    * The client and versions the check used, for example confluent-kafka 2.16.2 (librdkafka 2.16.0), Python. It never claims the check predicts the Go runtime, which uses franz-go.
    */
   checkedWith: string;
+  /**
+   * Only with the kind advertisedListener: the addresses the broker told the client to use and the container could not reach, in broker id order. Absent when they could not be read.
+   *
+   * @minItems 1
+   * @maxItems 8
+   */
+  advertised?:
+    | [AdvertisedAddress]
+    | [AdvertisedAddress, AdvertisedAddress]
+    | [AdvertisedAddress, AdvertisedAddress, AdvertisedAddress]
+    | [
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+      ]
+    | [
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+      ]
+    | [
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+      ]
+    | [
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+      ]
+    | [
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+        AdvertisedAddress,
+      ];
+  /**
+   * Only with the kinds dns and timeout, when no bootstrap address answered inside the container: whether one of them accepted a TCP connection from the computer the agent runs on. true does not prove that a Kafka broker is there, only that something listens at that address outside Docker's network.
+   */
+  reachableFromHost?: boolean;
 }
