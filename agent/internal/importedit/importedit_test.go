@@ -449,7 +449,7 @@ func TestAfterARestartTheStagedTextIsKept(t *testing.T) {
 	if again.Staged != StateStaged || again.SHA256 != graph.SHA256 {
 		t.Fatalf("the graph after a restart: %+v", again)
 	}
-	again = w.mustEdit(again, "edit", "kafkaDestination-2", "", settingsOf(t, again, "kafkaDestination-2", "late.v2"))
+	w.mustEdit(again, "edit", "kafkaDestination-2", "", settingsOf(t, again, "kafkaDestination-2", "late.v2"))
 	want := strings.Replace(strings.Replace(goApp, `Topic: "paid"`, `Topic: "paid.v2"`, 1), `Topic: "late"`, `Topic: "late.v2"`, 1)
 	if got := w.staged("main.go"); got != want {
 		t.Fatalf("the second edit staged\n%s", got)
