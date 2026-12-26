@@ -227,6 +227,39 @@ type Imported struct {
 // (tooLarge, notText), a language with no parser available here
 // (unavailable), and any other harness refusal (parseFailed).
 func (s *Store) Import(ctx context.Context, location catalog.Location, entryPoint string) (*Imported, error) {
+	source, err := s.Open(location, entryPoint)
+	if err != nil {
+		return nil, err
+	}
+	mapped, err := s.Map(ctx, source.Language, source.Text)
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := json.Marshal(mapped)
+	if err != nil {
+		s.logger.Debug("a mapped pipeline could not be encoded", "kind", string(KindIO))
+		return nil, &Error{Kind: KindIO}
+	}
+	s.logger.Debug("a project was imported", "language", string(source.detected))
+	return &Imported{Language: source.detected, EntryPoint: entryPoint, PipelineJSON: encoded}, nil
+}
+
+// Source is an offered entry point's text as Open read it, and its
+// language in pipeline.schema.json's words.
+type Source struct {
+	Language pipeline.Language
+	Text     []byte
+	// detected is the language as detection named it.
+	detected detect.Language
+}
+
+// Open is the first half of Import: it pins the importable directory at
+// location, detects from disk, refuses an entryPoint that fresh detection
+// did not offer, and reads that one file through the pin. It is the check
+// that only an offered entry point is read, and so the only one a graph
+// edit (internal/importedit) can be made in. Its errors are Import's, but
+// for the parse: nothing is parsed and nothing is written.
+func (s *Store) Open(location catalog.Location, entryPoint string) (*Source, error) {
 	if entryPoint == "" || strings.Contains(entryPoint, "\\") || strings.IndexByte(entryPoint, 0) >= 0 {
 		return nil, &Error{Kind: KindInvalid}
 	}
@@ -264,34 +297,39 @@ func (s *Store) Import(ctx context.Context, location catalog.Location, entryPoin
 		s.logger.Debug("a candidate's language is not a pipeline language", "kind", string(KindUnavailable))
 		return nil, &Error{Kind: KindUnavailable}
 	}
-	source, fault := readCandidate(pin.Path(), entryPoint)
+	text, fault := readCandidate(pin.Path(), entryPoint)
 	if fault != nil {
 		s.logger.Debug("an import's entry point could not be read", "kind", string(fault.Kind))
 		return nil, fault
 	}
-	p, wired := s.parsers[candidate.Language]
-	if !wired || p == nil {
+	return &Source{Language: language, Text: text, detected: candidate.Language}, nil
+}
+
+// Map is the second half of Import: it parses text with language's parser
+// and maps the result. A language with no parser wired is unavailable, a
+// harness refusal is parseFailed or one of the kinds parseFailure keeps, and
+// a result that cannot be mapped io. A text no parser could read still maps:
+// the mapped pipeline carries the parser's warnings and no blocks. Nothing is
+// written.
+func (s *Store) Map(ctx context.Context, language pipeline.Language, text []byte) (*pipeline.MappedPipeline, error) {
+	detected, known := detectLanguage(language)
+	p, wired := s.parsers[detected]
+	if !known || !wired || p == nil {
 		s.logger.Debug("no parser is wired for an entry point's language", "kind", string(KindUnavailable))
 		return nil, &Error{Kind: KindUnavailable}
 	}
-	result, err := p.Parse(ctx, source)
+	result, err := p.Parse(ctx, text)
 	if err != nil {
-		fault := s.parseFailure(ctx, candidate.Language, err)
+		fault := s.parseFailure(ctx, detected, err)
 		s.logger.Debug("an import's parse did not run clean", "kind", string(fault.Kind), "parserKind", string(parser.KindOf(err)))
 		return nil, fault
 	}
-	mapped, err := mapping.Map(result, source, language)
+	mapped, err := mapping.Map(result, text, language)
 	if err != nil {
 		s.logger.Debug("an import's result could not be mapped", "kind", string(KindIO))
 		return nil, &Error{Kind: KindIO}
 	}
-	encoded, err := json.Marshal(mapped)
-	if err != nil {
-		s.logger.Debug("a mapped pipeline could not be encoded", "kind", string(KindIO))
-		return nil, &Error{Kind: KindIO}
-	}
-	s.logger.Debug("a project was imported", "language", string(candidate.Language))
-	return &Imported{Language: candidate.Language, EntryPoint: entryPoint, PipelineJSON: encoded}, nil
+	return mapped, nil
 }
 
 // pin pins the importable directory at location through the catalog, its
@@ -369,6 +407,19 @@ func pipelineLanguage(language detect.Language) (pipeline.Language, bool) {
 		return pipeline.LanguageTypescript, true
 	case detect.Go:
 		return pipeline.LanguageGo, true
+	}
+	return "", false
+}
+
+// detectLanguage is pipelineLanguage the other way round.
+func detectLanguage(language pipeline.Language) (detect.Language, bool) {
+	switch language {
+	case pipeline.LanguagePython:
+		return detect.Python, true
+	case pipeline.LanguageTypescript:
+		return detect.TypeScript, true
+	case pipeline.LanguageGo:
+		return detect.Go, true
 	}
 	return "", false
 }

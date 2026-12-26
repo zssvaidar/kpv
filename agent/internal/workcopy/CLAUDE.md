@@ -12,8 +12,11 @@ Which writes are staged and which are direct
 
 - staged: only the edits the tool composes on the user's behalf, #77's
   rewrites of other pipelines' `pipeline.yaml` and #97's write-back into
-  imported source. They call `Store.Stage`, an in-process Go method (as
-  `catalog.List` is); no route stages
+  imported source. They call `Store.Stage` and `Store.StageImported`,
+  in-process Go methods (as `catalog.List` is); no route stages.
+  `internal/importedit` is the only caller of `StageImported` (its
+  `source_test.go`); the import edit route calls that service, never a
+  staging method
 - direct: everything the user typed and saved, with a hash check, and what
   the user asked for in one step: `catalog.WriteSource` (#87, so #14's and
   #15's Save), #78's save of `pipeline.yaml`, #48's create, `codegen.Run`
@@ -39,6 +42,24 @@ The working copy
   discard and never reused; apply and discard send it, another is `changed`
 - staged text is shown only by `Review`; `ReadSource`, open and the editor
   answer the disk
+
+An imported directory (#97)
+
+- `StageImported` is `Stage` into an importable directory, one holding no
+  `pipeline.yaml`, reached through `catalog.WithImportedFiles`; review,
+  apply, restore and discard reach it the same way. `pipeline.yaml` at the
+  top, ignoring case, is `reserved` for a write and a deletion before
+  anything is read. A working copy and its snapshots hold one kind of
+  directory, recorded as `imported` in their files: staging the other kind
+  into it is `changed` and stages nothing, and a flag changed by hand is
+  refused and never writes
+- a change may carry a `Basis`: the SHA-256 of the project file and of the
+  staged text (`""` when the path is not staged) its text was derived from.
+  Under the store's lock both must still hold, else `changed` and nothing is
+  staged; the file's base then becomes `Basis.Project`, so a text equal to
+  the new project text unstages it. A basis is only for `StageImported` and a
+  text, never with `Delete`: otherwise `invalid`. Without one a file keeps
+  the base it was first staged from
 
 Where it is kept
 
@@ -100,8 +121,9 @@ Tests
 
 Checking the review in the real app (QA)
 
-Until #77 or #97 stages anything, `TestQAStage` in `qa_test.go` prepares a
-store. Start the agent with scratch `HOME` and `XDG_CONFIG_HOME` (`pnpm dev`
+An import's graph edit stages through `POST /api/imports/edit`
+(`internal/httpapi/CLAUDE.md`). For a pipeline, until #77 stages anything,
+`TestQAStage` in `qa_test.go` prepares a store. Start the agent with scratch `HOME` and `XDG_CONFIG_HOME` (`pnpm dev`
 with both set), authorize the project root in the page, then stage with the
 same two:
 

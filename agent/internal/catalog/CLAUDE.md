@@ -230,7 +230,20 @@ Importable directories (`importable.go`, #96, slice B)
   requests either. A stored-imports cache keyed by source hashes is a
   possible future issue, explicitly not #96. Tests:
   `importable_test.go`, including the whole-tree snapshot around listing
-  and pinning
+  and pinning. An edit of an imported graph (#97) does not change this: its
+  text is staged in the import's working copy (`internal/workcopy`), which
+  is the user's change waiting to be applied, not a model
+- `WithImportedFiles` is `WithFiles` over an importable directory, pinned as
+  `PinImportable` pins it, so a pipeline directory is never handed out there
+  (`KindRootIsPipeline`). The `Files` it hands out refuses `pipeline.yaml` at
+  the top, in any letter case, as `KindReserved` in `Read`, `Write` and
+  `Remove`, so staging never turns an import into a pipeline, and `Verify`
+  also refuses a directory that has become a pipeline since it was pinned. A
+  failure to look for `pipeline.yaml` is refused, never read as its absence.
+  `ReadImportedSource` is `ReadSource` pinned the same way. `WithFiles` and
+  `ReadSource` still refuse an importable directory. The working copy and the
+  conflict store reach an import through these two only. Tests:
+  `imported_files_test.go`
 
 Staged writes (`files.go`, #43)
 

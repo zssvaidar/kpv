@@ -34,6 +34,7 @@ import (
 	"github.com/zssvaidar/kpv/agent/internal/connections"
 	"github.com/zssvaidar/kpv/agent/internal/deploy"
 	"github.com/zssvaidar/kpv/agent/internal/generated"
+	"github.com/zssvaidar/kpv/agent/internal/importedit"
 	"github.com/zssvaidar/kpv/agent/internal/importer"
 	"github.com/zssvaidar/kpv/agent/internal/projectfs"
 	"github.com/zssvaidar/kpv/agent/internal/replay"
@@ -167,6 +168,11 @@ type Options struct {
 	// it. A nil Import serves none of those routes, and they answer the
 	// uniform rejection.
 	Import *importer.Store
+	// ImportEdits is what the import graph and edit endpoints (#97) run
+	// through, built over the same catalog, importer, working copies and
+	// conflict store. The caller owns it. A nil ImportEdits serves neither
+	// route, and they answer the uniform rejection.
+	ImportEdits *importedit.Store
 	// Replay is what the replay endpoint (#29) runs through, built over
 	// the same catalog. The caller owns it. A nil Replay serves no
 	// replay route, and it answers the uniform rejection.
@@ -247,7 +253,7 @@ func New(options Options) (*Server, error) {
 	channelOptions.AllowedOrigins = origins.origins()
 	hub := channel.New(channelOptions)
 
-	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, sampler: options.Sampler, replay: options.Replay, prober: options.Probe, conflicts: options.Conflicts}
+	g := &guard{token: token, origins: origins, logger: logger, address: address.String(), channel: hub, browser: options.Browser, roots: options.Roots, pipelines: options.Pipelines, connections: options.Connections, workcopies: options.Workcopies, generatedFiles: options.Generated, deploy: options.Deploy, imports: options.Import, importEdits: options.ImportEdits, sampler: options.Sampler, replay: options.Replay, prober: options.Probe, conflicts: options.Conflicts}
 	// Deploy progress publishes on this same hub (#32, slice 2): the
 	// instance serving channel subscriptions is the one a deploy emits
 	// on, wired here because the hub is built here. A nil Deploy wires

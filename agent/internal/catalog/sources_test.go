@@ -138,6 +138,48 @@ func TestPipelineYAMLIsReservedAndGeneratedIsNotWritten(t *testing.T) {
 	}
 }
 
+// sourceFileCase is one path in a source directory and the kind a read of
+// it answers.
+type sourceFileCase struct {
+	path string
+	want ErrorKind
+}
+
+// plantEveryWayNotAFile fills the source directory dir with every way a
+// path in it can be not there or not a readable file, and answers the path
+// cases with the kind a read answers. The pipeline's own ReadSource and an
+// import's ReadImportedSource run the same cases (#97).
+func plantEveryWayNotAFile(t *testing.T, dir string) map[string]sourceFileCase {
+	t.Helper()
+	write(t, filepath.Join(dir, "src", "main.py"), "print('hi')\n")
+	write(t, filepath.Join(dir, "big.py"), strings.Repeat("#", MaxFileSize+1))
+	write(t, filepath.Join(dir, "latin1.py"), "caf\xe9\n")
+	write(t, filepath.Join(dir, "nul.py"), "a\x00b\n")
+	mkdir(t, filepath.Join(dir, "folder"))
+	mkfifo(t, filepath.Join(dir, "fifo"))
+	// Links that stay inside the directory and the root are refused all the
+	// same.
+	if err := os.Symlink(filepath.Join(dir, "src", "main.py"), filepath.Join(dir, "file-link.py")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(dir, "src"), filepath.Join(dir, "dir-link")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "file"), "a file\n")
+	return map[string]sourceFileCase{
+		"a missing file":              {"src/gone.py", KindNotFound},
+		"a missing directory":         {"lib/gone.py", KindNotFound},
+		"a file where a directory is": {"file/x.py", KindNotFound},
+		"a file link":                 {"file-link.py", KindLink},
+		"a directory link":            {"dir-link/main.py", KindLink},
+		"a directory":                 {"folder", KindNotRegularFile},
+		"a FIFO":                      {"fifo", KindNotRegularFile},
+		"over 1 MiB":                  {"big.py", KindTooLarge},
+		"not UTF-8":                   {"latin1.py", KindNotText},
+		"a NUL":                       {"nul.py", KindNotText},
+	}
+}
+
 func TestEveryWayASourceFileIsNotThereOrNotAFile(t *testing.T) {
 	t.Parallel()
 	w, root, orders := sourceWorld(t)
@@ -148,46 +190,29 @@ func TestEveryWayASourceFileIsNotThereOrNotAFile(t *testing.T) {
 	write(t, filepath.Join(root, "plain", "src", "main.py"), "not a pipeline\n")
 	pipelineAt(t, root, ".hidden", "hidden")
 	write(t, filepath.Join(root, ".hidden", "a.py"), "a\n")
-
-	write(t, filepath.Join(dir, "big.py"), strings.Repeat("#", MaxFileSize+1))
-	write(t, filepath.Join(dir, "latin1.py"), "caf\xe9\n")
-	write(t, filepath.Join(dir, "nul.py"), "a\x00b\n")
-	mkdir(t, filepath.Join(dir, "folder"))
-	mkfifo(t, filepath.Join(dir, "fifo"))
-	// Links that stay inside the pipeline directory and the root are refused
-	// all the same.
-	if err := os.Symlink(filepath.Join(dir, "src", "main.py"), filepath.Join(dir, "file-link.py")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(dir, "src"), filepath.Join(dir, "dir-link")); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Symlink(filepath.Join(root, "billing"), filepath.Join(root, "pipeline-link")); err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(dir, "file"), "a file\n")
 
-	for name, test := range map[string]struct {
+	cases := map[string]struct {
 		location Location
 		path     string
 		want     ErrorKind
 	}{
-		"a missing file":                {orders, "src/gone.py", KindNotFound},
-		"a missing directory":           {orders, "lib/gone.py", KindNotFound},
-		"a file where a directory is":   {orders, "file/x.py", KindNotFound},
 		"a directory with no pipeline":  {Location{Root: root, Directory: "plain"}, "src/main.py", KindNotFound},
 		"a missing pipeline":            {Location{Root: root, Directory: "gone"}, "src/main.py", KindNotFound},
 		"a hidden pipeline":             {Location{Root: root, Directory: ".hidden"}, "a.py", KindNotFound},
 		"a root that is not a pipeline": {Location{Root: root}, "orders/src/main.py", KindNotFound},
-		"a file link":                   {orders, "file-link.py", KindLink},
-		"a directory link":              {orders, "dir-link/main.py", KindLink},
 		"a pipeline directory link":     {Location{Root: root, Directory: "pipeline-link"}, "src/main.py", KindLink},
-		"a directory":                   {orders, "folder", KindNotRegularFile},
-		"a FIFO":                        {orders, "fifo", KindNotRegularFile},
-		"over 1 MiB":                    {orders, "big.py", KindTooLarge},
-		"not UTF-8":                     {orders, "latin1.py", KindNotText},
-		"a NUL":                         {orders, "nul.py", KindNotText},
-	} {
+	}
+	for name, test := range plantEveryWayNotAFile(t, dir) {
+		cases[name] = struct {
+			location Location
+			path     string
+			want     ErrorKind
+		}{orders, test.path, test.want}
+	}
+	for name, test := range cases {
 		if _, err := w.catalog.ReadSource(test.location, test.path); sourceKind(t, err) != test.want {
 			t.Errorf("read %s: %v, want %s", name, err, test.want)
 		}

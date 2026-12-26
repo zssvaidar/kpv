@@ -13,13 +13,17 @@
 //     establishes its snapshot and finds nothing by definition (or, when the
 //     file does not parse yet, its first clean reparse does), and a later
 //     one reparses and compares;
-//  2. a staged graph edit, which Check runs after the write-back stages it
-//     (#97, not landed; see the seam on Resolve);
+//  2. the query route's recheck, Check, which also runs after a staged
+//     graph edit of an import: internal/importedit stages the edit and tells
+//     this store with Staged (staged.go), which reads nothing, and the next
+//     trigger compares the file against the staged text;
 //  3. the apply pre-check, which Precheck runs before internal/workcopy's
 //     Apply (the gate itself is in internal/httpapi, so no workcopy ->
 //     conflicts import exists and workcopy is unchanged). It compares and
 //     takes no update, because an apply that goes through shows nobody the
 //     report; the next Derive or Check reports the update and takes it.
+//     DeriveImported takes none either: its caller, internal/importedit,
+//     does not show its report.
 //
 // The pipeline save in internal/httpapi runs Precheck too, and refuses the
 // save while a tracked file is one the parser read and refused
@@ -45,7 +49,14 @@
 // block id the report holds no conflict for is KindNotFound, there is no
 // such conflict to resolve in this pipeline, and the whole request is refused
 // with nothing resolved. Only a request that is not well formed, or keepGraph
-// on a stage the graph holds no version of, is KindInvalid.
+// on a stage the graph holds no version of, is KindInvalid; in an import
+// (#97) also keepGraph on a version that cannot be written back, and a file
+// whose staged edit is not known.
+//
+// For an imported file (#97) the graph side is what its staged text maps to,
+// or the source when nothing is staged (staged.go). A resolve there plans the
+// edits that make the graph side true of the source and hands them to a
+// Writer, which internal/importedit gives it.
 //
 // Nothing here writes to the project. It reads source files through the
 // catalog's guarded reads only, and no path in it rewrites or deletes an
@@ -251,6 +262,14 @@ type stage struct {
 	// Derive and Check take it once every file was visited, so it is taken
 	// only by a trigger whose report names it. Every compare clears it first.
 	pending bool
+	// base is the source version when an imported file's staged edit was
+	// made (#97), set while snapshot.edit is; a source that still reads as
+	// it is no finding, because the difference is the user's own edit.
+	base         map[string]any
+	hasBase      bool
+	baseReliable bool
+	// deleted marks a stage the staged edit deletes; it has no graph side.
+	deleted bool
 }
 
 // snapshot is one tracked source file's session state: the hash of the bytes
@@ -271,6 +290,14 @@ type snapshot struct {
 	// established is whether the file has held a good parse at least once.
 	// A parse failure or a missing file never sets it, and nothing resets it.
 	established bool
+	// language is the language an imported file (#97) was derived with,
+	// which its reparse keeps; one import can have entry points in several
+	// languages. It is empty for a pipeline's file, whose language is the
+	// pipeline's.
+	language pipeline.Language
+	// edit is the imported file's staged edit, nil when nothing of this
+	// session is staged for it (staged.go).
+	edit *stagedEdit
 }
 
 // Store keeps the snapshots of every pipeline opened in this agent session.
@@ -347,14 +374,100 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 	if fault != nil {
 		return nil, fault
 	}
+	// The directory was opened as a pipeline, so what was derived there as
+	// an import is dropped.
+	s.dropKind(location, true)
 	files := s.sessions[key(location)]
 	_, tracked := files[path]
-	if fault := s.visit(ctx, location, language, path, tracked, isStaged(staged, path)); fault != nil {
+	if fault := s.visit(ctx, location, language, false, path, tracked, isStaged(staged, path)); fault != nil {
 		return nil, fault
 	}
 	report := s.reportLocked(location)
 	s.advancePending(location)
 	return report, nil
+}
+
+// DeriveImported is Derive for one source file of the importable directory
+// at location (#97), one holding no pipeline.yaml, parsed with the parser of
+// language: an import has no pipeline.yaml to declare one, and one import
+// can have entry points in several languages, so each file keeps the
+// language it was first derived with. The path checks are Derive's. A
+// language with no parser wired is KindUnavailable, and a path already
+// derived here with another language is KindInvalid.
+//
+// The directory is pinned through the catalog (PinImportable, and the file
+// read with ReadImportedSource), so a pipeline directory is refused
+// (KindChanged: it is no longer the import it was opened as) and every other
+// location refusal is the catalog's. What was derived at the location as a
+// pipeline is dropped, because the directory was opened again as an import.
+// The first derivation of a path establishes its snapshot and finds nothing;
+// a later one compares as Derive does, and takes no update, as Precheck takes
+// none: its caller does not show its report, and an update is taken only by a
+// trigger whose report names it, so the next Check reports and takes it.
+// Nothing is written.
+func (s *Store) DeriveImported(ctx context.Context, location catalog.Location, language pipeline.Language, path string, staged func(path string) bool) (*Report, error) {
+	if kind := catalog.CheckStagedPath(path); kind != "" {
+		return nil, &Error{Kind: ErrorKind(kind)}
+	}
+	if catalog.IsPipelineFile(path) {
+		return nil, &Error{Kind: KindReserved}
+	}
+	if language == "" {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if _, wired := s.parsers[language]; !wired {
+		s.logger.Debug("no parser is wired for an import's language", "kind", string(KindUnavailable))
+		return nil, &Error{Kind: KindUnavailable}
+	}
+	pinned, err := s.catalog.PinImportable(location)
+	if err != nil {
+		fault := fromCatalog(err)
+		s.logger.Debug("an import was not pinned for a conflict check", "kind", string(fault.Kind))
+		return nil, fault
+	}
+	_ = pinned.Close()
+	files := s.sessions[key(location)]
+	file, tracked := files[path]
+	if tracked && file.language != "" && file.language != language {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	s.dropKind(location, false)
+	_, tracked = s.sessions[key(location)][path]
+	if fault := s.visit(ctx, location, language, true, path, tracked, isStaged(staged, path)); fault != nil {
+		return nil, fault
+	}
+	if file := s.sessions[key(location)][path]; file != nil {
+		file.language = language
+	}
+	return s.reportOf(location, s.kindOf(location, true)), nil
+}
+
+// dropKind drops a location's snapshots of one kind: imported files when
+// imported is set, a pipeline's otherwise. The caller holds the mutex.
+func (s *Store) dropKind(location catalog.Location, imported bool) {
+	files := s.sessions[key(location)]
+	for path, file := range files {
+		if (file.language != "") == imported {
+			delete(files, path)
+		}
+	}
+}
+
+// kindOf is a location's snapshots of one kind: imported files when imported
+// is set, a pipeline's otherwise. The other kind's are left where they are:
+// a directory that changed kind without being derived again keeps them, and
+// they are neither compared nor reported until it is. The caller holds the
+// mutex.
+func (s *Store) kindOf(location catalog.Location, imported bool) map[string]*snapshot {
+	out := map[string]*snapshot{}
+	for path, file := range s.sessions[key(location)] {
+		if (file.language != "") == imported {
+			out[path] = file
+		}
+	}
+	return out
 }
 
 // Check runs the staged-edit trigger and the query route's recheck: every
@@ -373,6 +486,17 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 // only that nothing was derived here to compare with.
 //
 // The cost is one read of pipeline.yaml per call, tracked or not.
+//
+// Only when the catalog answers KindNotFound is the location tried as an
+// import (#97): an importable directory, pinned with PinImportable and
+// released at once, has its imported files compared, each with the language
+// it was derived with and read with ReadImportedSource, and with nothing
+// imported tracked answers an empty report with no error, because a working
+// copy survives an agent restart and these snapshots do not. A directory that
+// is neither answers that first KindNotFound, and so does one whose
+// pipeline's files are still tracked here (a pipeline that went away). The
+// files of the other kind of directory are left as they are, not compared
+// and not reported.
 //
 // staged is Derive's: whether a path has a staged change, nil for none.
 //
@@ -410,17 +534,21 @@ func (s *Store) Precheck(ctx context.Context, location catalog.Location, staged 
 func (s *Store) check(ctx context.Context, location catalog.Location, staged func(path string) bool, advance bool) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	language, fault := s.languageOf(location)
+	language, imported, fault := s.locate(location)
 	if fault != nil {
 		return nil, fault
 	}
-	files := s.sessions[key(location)]
+	files := s.kindOf(location, imported)
 	if len(files) == 0 {
-		return s.reportLocked(location), nil
+		return s.reportOf(location, files), nil
 	}
 	var first *Error
 	for _, path := range sortedPaths(files) {
-		fault := s.visit(ctx, location, language, path, true, isStaged(staged, path))
+		fileLanguage := language
+		if imported {
+			fileLanguage = files[path].language
+		}
+		fault := s.visit(ctx, location, fileLanguage, imported, path, true, isStaged(staged, path))
 		if fault == nil {
 			continue
 		}
@@ -431,21 +559,51 @@ func (s *Store) check(ctx context.Context, location catalog.Location, staged fun
 			first = fault
 		}
 	}
-	report := s.reportLocked(location)
+	report := s.reportOf(location, files)
 	if first != nil {
 		return report, first
 	}
 	if advance {
-		s.advancePending(location)
+		advancePending(files)
 	}
 	return report, nil
+}
+
+// locate opens the location as Check, Precheck and Resolve need it: as a
+// pipeline through the catalog, with its declared language, and only when
+// that is KindNotFound as an import (#97), pinned with PinImportable and
+// released at once, with imported set and no language (each imported file
+// keeps its own). A directory that is neither answers the first KindNotFound.
+// So does a directory that was opened as a pipeline in this session, whose
+// pipeline's files are still tracked here, and that holds no pipeline.yaml
+// any more: it is a pipeline that went away, as before, until it is derived
+// again as an import. The caller holds the mutex.
+func (s *Store) locate(location catalog.Location) (pipeline.Language, bool, *Error) {
+	language, fault := s.languageOf(location)
+	if fault == nil || fault.Kind != KindNotFound {
+		return language, false, fault
+	}
+	pinned, err := s.catalog.PinImportable(location)
+	if err != nil {
+		return "", false, fault
+	}
+	_ = pinned.Close()
+	if len(s.kindOf(location, false)) > 0 {
+		return "", false, fault
+	}
+	return "", true, nil
 }
 
 // advancePending takes every update the last compares found in the
 // pipeline: the graph side of each pending stage becomes its source side.
 // The caller holds the mutex and has already drawn the report.
 func (s *Store) advancePending(location catalog.Location) {
-	for _, file := range s.sessions[key(location)] {
+	advancePending(s.sessions[key(location)])
+}
+
+// advancePending takes every pending update of the files given.
+func advancePending(files map[string]*snapshot) {
+	for _, file := range files {
 		for _, found := range file.stages {
 			if !found.pending {
 				continue
@@ -495,40 +653,52 @@ func (s *Store) Forget(location catalog.Location) {
 // pipeline is opened through the catalog, as Check opens it, so a location
 // the catalog refuses answers its kind (KindInvalid for a malformed one,
 // KindNotAuthorized, KindRootUnavailable, KindNotFound) and never reads as a
-// missing conflict; that is one read of pipeline.yaml per resolve. Then
-// every resolution has to name a stage the standing report holds a conflict
-// for: a
+// missing conflict; that is one read of pipeline.yaml per resolve. A
+// location the catalog does not find is tried as an import as Check tries
+// it, and then only the imported files are resolved in. Then every
+// resolution has to name a stage the standing report holds a conflict for: a
 // path or block id it holds no conflict for is KindNotFound ("there is no
 // such conflict to resolve in this pipeline"), because the request is well
 // formed and names something that is not there, and the whole request is
-// refused with nothing recorded. keepGraph on a stage the graph holds no
-// version of (one only the source has) is KindInvalid, because there is
-// nothing to keep.
+// refused with nothing recorded.
 //
 // A resolution names a path, a block id and a choice and carries no hash, so
 // it acts on the stage as the last trigger left it in the snapshot, not on the
 // version the user was shown if the source has changed since without a
-// trigger: keepSource takes the source version the last trigger read, and
-// keepGraph settles against it. The next trigger compares the file as it then
-// reads, so a source changed after the report is a fresh finding there and is
-// never settled unseen.
+// trigger. The next trigger compares the file as it then reads, so a source
+// changed after the report is a fresh finding there and is never settled
+// unseen.
+//
+// In a pipeline's files write is not called and nothing is staged:
 //
 //   - keepGraph keeps the graph version. The stage's snapshot advances to the
 //     source as it now reads, with the graph version recorded as the standing
 //     version and the source version it was resolved against settled, so the
 //     same divergence does not report again and a later change to that stage
-//     in the source is a fresh conflict.
+//     in the source is a fresh conflict. On a stage the graph holds no
+//     version of it is KindInvalid, because there is nothing to keep.
 //   - keepSource gives the graph block the source configuration, so the next
 //     compare finds the two sides equal.
 //
-// The seam against #97 and #43: a resolution's effect on a *staged* change is
-// #97's write-back path, which has not landed. Until it does, keepGraph
-// records the snapshot standing version only, and keepSource has no staged
-// change to drop — nothing in slice 1 stages, which internal/workcopy's own
-// source test holds for internal/httpapi. Whether dropping one stage's staged
-// text needs a new workcopy operation or reuses Stage with the source text is
-// #97's to settle; nothing here guesses at it, and nothing here writes.
-func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*Report, error) {
+// In an import's files (#97) the graph side is what the staged text maps to,
+// so a choice is a text to stage. A nil write is KindUnavailable, and a file
+// whose staged edit is not known (the agent started again) is KindInvalid:
+// what was edited is not known any more, so the way out is to discard the
+// staged change. keepSource gives the stage the source side and clears a
+// delete. keepGraph needs a typed version on both sides, or a deleted stage
+// whose source is typed, else KindInvalid: an opaque block is never
+// rewritten, and a stage gone from the source is not put back on a guess.
+// The choices are made on a copy; then every file touched gets a plan
+// (planOf), and write is called once with all of them. A plan is final when
+// no conflict is left in its file, and only a final one is staged; the others
+// are checked, so a choice that cannot be written is refused at once. An
+// error from write answers that error, its kind passed through, and records
+// nothing, so the same resolve can be sent again. On success the copy is
+// kept and each final file's staged edit is the text write answered.
+//
+// write runs while the store's mutex is held, as the parser runs already do,
+// so it must never call back into the store.
+func (s *Store) Resolve(location catalog.Location, resolutions []Resolution, write Writer) (*Report, error) {
 	if len(resolutions) == 0 {
 		return nil, &Error{Kind: KindInvalid}
 	}
@@ -545,10 +715,11 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 	}
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	if _, fault := s.languageOf(location); fault != nil {
+	_, imported, fault := s.locate(location)
+	if fault != nil {
 		return nil, fault
 	}
-	files := s.sessions[key(location)]
+	files := s.kindOf(location, imported)
 	type target struct {
 		file  *snapshot
 		stage *stage
@@ -563,7 +734,7 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 		if found == nil {
 			return nil, &Error{Kind: KindInvalid}
 		}
-		if resolution.Choice == KeepGraph && !found.hasGraph {
+		if !imported && resolution.Choice == KeepGraph && !found.hasGraph {
 			// A stage only the source has: the graph holds no version to
 			// keep, so keepGraph would silence the finding while the graph
 			// never gains the block, and the gate would then let the apply
@@ -572,11 +743,62 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 		}
 		targets = append(targets, target{file: file, stage: found})
 	}
+	if imported {
+		return s.resolveImport(location, files, resolutions, write)
+	}
 	for index, resolution := range resolutions {
 		apply(targets[index].file, targets[index].stage, resolution.Choice)
 	}
 	s.logger.Debug("conflicts were resolved", "stages", len(resolutions))
-	return s.reportLocked(location), nil
+	return s.reportOf(location, files), nil
+}
+
+// resolveImport is Resolve in an import's files, once every resolution
+// names a standing conflict. The caller holds the mutex.
+func (s *Store) resolveImport(location catalog.Location, files map[string]*snapshot, resolutions []Resolution, write Writer) (*Report, error) {
+	if write == nil {
+		s.logger.Debug("an import's conflicts were not resolved", "kind", string(KindUnavailable))
+		return nil, &Error{Kind: KindUnavailable}
+	}
+	work := map[string]*working{}
+	for _, resolution := range resolutions {
+		file := files[resolution.Path]
+		if file.edit != nil && !file.edit.known {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		w := work[resolution.Path]
+		if w == nil {
+			w = workOn(file)
+			work[resolution.Path] = w
+		}
+		found := stageOf(&snapshot{stages: w.stages}, resolution.BlockID)
+		if found == nil {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		if resolution.Choice == KeepGraph && !keepableGraph(found) {
+			return nil, &Error{Kind: KindInvalid}
+		}
+		resolveImported(w, found, resolution.Choice)
+	}
+	paths := make([]string, 0, len(work))
+	for path := range work {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	plans := make([]Plan, 0, len(paths))
+	for _, path := range paths {
+		plans = append(plans, planOf(work[path]))
+	}
+	texts, fault := writeAll(write, plans)
+	if fault != nil {
+		s.logger.Debug("an import's conflicts were not resolved", "kind", string(fault.Kind))
+		return nil, fault
+	}
+	for index, path := range paths {
+		commit(work[path], plans[index], texts[path])
+	}
+	s.logger.Debug("an import's conflicts were resolved", "stages", len(resolutions))
+	return s.reportOf(location, files), nil
 }
 
 // apply records one choice on one stage and clears the finding it resolved.
@@ -652,7 +874,9 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 	return language, nil
 }
 
-// visit reads, parses, maps and compares one file. tracked says whether a
+// visit reads, parses, maps and compares one file, read with
+// ReadImportedSource when imported is set and ReadSource otherwise, and
+// parsed with language's parser. tracked says whether a
 // snapshot for it already exists: a file that is gone is KindNotFound for a
 // first derivation, which derived nothing, and the missing state for one that
 // was tracked, whose last good state stands. staged is whether the file has a
@@ -662,8 +886,16 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 // answers the fault with its unparseable flag cleared and the rest of its
 // snapshot as it was: what the parser refused before is not what is on disk
 // now, so it no longer blocks a save. An untracked file gets no snapshot.
-func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked, staged bool) *Error {
-	file, err := s.catalog.ReadSource(location, path)
+func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, imported bool, path string, tracked, staged bool) *Error {
+	read := s.catalog.ReadSource
+	if imported {
+		read = s.catalog.ReadImportedSource
+	}
+	parse, wired := s.parsers[language]
+	if !wired {
+		return &Error{Kind: KindUnavailable}
+	}
+	file, err := read(location, path)
 	if err != nil {
 		fault := fromCatalog(err)
 		if fault.Kind == KindNotFound && tracked {
@@ -675,7 +907,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 		return fault
 	}
 	source := []byte(file.Text)
-	result, parseErr := s.parsers[language].Parse(ctx, source)
+	result, parseErr := parse.Parse(ctx, source)
 	if parseErr != nil {
 		s.markParseFailed(location, path, file.SHA256, []string{parserSentence(parseErr)}, false)
 		return nil
@@ -787,8 +1019,9 @@ func (s *Store) markMissing(location catalog.Location, path string) {
 // are kept and still drawn, and the parser's own warnings are carried as the
 // messages. Until a clean reparse the apply is blocked (the gate reads the
 // report) and so is the pipeline save when the parser read the file and
-// refused it (unparseable; internal/httpapi's save gate); staging waits on
-// #97, which has not landed. The source write is left open on purpose: it is
+// refused it (unparseable; internal/httpapi's save gate), and for an import
+// so is a graph edit (internal/importedit's gate refuses an edit while the
+// file is not parsed). The source write is left open on purpose: it is
 // how the file is repaired. No stage compare is attempted, so nothing is
 // auto-updated from a failed parse and the graph is never emptied.
 func (s *Store) markParseFailed(location catalog.Location, path, sha string, messages []string, unparseable bool) {
@@ -846,6 +1079,26 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 	clearPending(file)
 	establishing := !file.established
 	file.state, file.sha256, file.messages, file.unparseable = Parsed, sha, nil, false
+	if file.edit != nil && !establishing {
+		// An imported file with a staged edit (#97). None of these rows is
+		// an update of the user's graph, so they run in Precheck too.
+		switch {
+		case sha == file.edit.sha:
+			// The staged text was applied.
+			file.stages, file.findings, file.edit = copyStages(file.edit.after), []Finding{}, nil
+			s.logger.Debug("a staged edit is on disk")
+			return
+		case staged && sha == file.edit.base:
+			// Nothing changed outside; the user's own edit is never a
+			// finding.
+			file.findings = []Finding{}
+			return
+		case !staged:
+			// The staged change was discarded: the graph is the source's
+			// again, and the file is compared as usual.
+			discardEdit(file)
+		}
+	}
 	if establishing {
 		file.stages = make([]*stage, 0, len(blocks))
 		for _, entry := range blocks {
@@ -879,10 +1132,19 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 	// for a stage whose new version is another changed stage's old one.
 	shifted := !sameIDs(file.stages, blocks) || movedIDs(file.stages, byID)
 
+	// edited is a staged edit with a change outside (#97): the rows above
+	// left only that case.
+	edited := file.edit != nil
 	matched := map[string]bool{}
 	findings := []Finding{}
+	dropped := map[*stage]bool{}
 	for _, found := range file.stages {
 		entry, present := byID[found.blockID]
+		if !present && edited && found.deleted {
+			// Deleted by the staged edit and gone from the source too.
+			dropped[found] = true
+			continue
+		}
 		if !present {
 			found.source, found.hasSource, found.sourceReliable = nil, false, false
 			if settledOn(found, nil, false) {
@@ -901,7 +1163,15 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 		// as unmatched, and the mark keeps it a conflict at the next trigger,
 		// which compares against the source this one stored and so no longer
 		// sees the shift.
+		ownEdit := edited && !shifted && !found.unmatched
 		switch {
+		case ownEdit && found.hasBase && found.baseReliable == entry.reliable && sameValue(found.base, entry.version):
+			// The source still reads as it did when the edit was made, so
+			// the difference is the user's own edit.
+		case ownEdit && found.deleted:
+			// The staged edit deletes the stage and the source changed it:
+			// both are kept, and the graph has no version.
+			findings = append(findings, findingFor(found, ReasonStagedChange))
 		case settledOn(found, entry.version, true):
 		case found.hasGraph && found.graphReliable == entry.reliable && sameValue(found.graph, entry.version):
 			found.unmatched = false
@@ -944,6 +1214,15 @@ func (s *Store) compare(location catalog.Location, path, sha string, blocks []bl
 		}
 		file.stages = append(file.stages, added)
 		findings = append(findings, findingFor(added, ReasonUnmatched))
+	}
+	if len(dropped) > 0 {
+		kept := make([]*stage, 0, len(file.stages))
+		for _, found := range file.stages {
+			if !dropped[found] {
+				kept = append(kept, found)
+			}
+		}
+		file.stages = kept
 	}
 	sort.SliceStable(file.stages, func(i, j int) bool { return file.stages[i].start < file.stages[j].start })
 	file.findings = withAdjacency(findings, blocks, order, source)
@@ -1100,7 +1379,12 @@ func whitespaceBetween(source []byte, one, other block) bool {
 // reportLocked is the pipeline's report from the snapshots as they stand. The
 // caller holds the mutex.
 func (s *Store) reportLocked(location catalog.Location) *Report {
-	files := s.sessions[key(location)]
+	return s.reportOf(location, s.sessions[key(location)])
+}
+
+// reportOf is the report of the files given, which are the location's
+// snapshots of one kind. The caller holds the mutex.
+func (s *Store) reportOf(location catalog.Location, files map[string]*snapshot) *Report {
 	report := &Report{Location: location, Files: make([]File, 0, len(files))}
 	for _, path := range sortedPaths(files) {
 		file := files[path]

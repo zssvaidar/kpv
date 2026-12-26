@@ -98,6 +98,10 @@ func newHandler(g *guard, routes []route) http.Handler {
 	mux.Handle(importsListPattern, g.importsListRoute())
 	mux.Handle(importsDetectPattern, g.importsDetectRoute())
 	mux.Handle(importsPattern, g.importsRoute())
+	// The import graph and edit endpoints (#97), for the same reason
+	// again; see importsGraphPattern in importedit.go.
+	mux.Handle(importsGraphPattern, g.importsGraphRoute())
+	mux.Handle(importsEditPattern, g.importsEditRoute())
 	// The conflict endpoints (#44), for the same reason again; see
 	// conflictsQueryPattern in conflicts.go.
 	mux.Handle(conflictsQueryPattern, g.conflictsQueryRoute())

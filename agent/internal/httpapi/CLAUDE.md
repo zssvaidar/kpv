@@ -14,8 +14,8 @@ Adding a route
   `/api/pipelines/messages/set`, `/api/pipelines/files`,
   `/api/pipelines/generated`, `/api/pipelines/deploy`,
   `/api/pipelines/down`, `/api/pipelines/recreate`,
-  `/api/pipelines/logs`, `/api/imports`,
-  `/api/connections` and `/api/workcopies` are
+  `/api/pipelines/logs`, `/api/imports` (with `/api/imports/graph` and
+  `/api/imports/edit`), `/api/connections` and `/api/workcopies` are
   registered in `newHandler` itself, because the row tests hold every row to
   answering `200` with a JSON object. Register one as the others are: a
   `mux.Handle` statement directly in `newHandler` with a pattern constant or
@@ -384,6 +384,46 @@ The import endpoints (`importer.go`, #96, slice B)
   tree, whole root unchanged; `import_fixtures_test.go` holds the
   shared fixtures
 
+The import graph and edit endpoints (`importedit.go`, #97)
+
+- `POST /api/imports/graph` takes the import body (`{root, directory?,
+entryPoint}`, read by `readImportRequest`) and answers an `ImportGraph`:
+  the language, the entry point, the mapped pipeline, the SHA-256 of the text
+  it was drawn from and `staged` (`none`, `staged`, or `outdated` when the
+  staged text was derived from a project file that changed since). It is
+  drawn from the staged text when one is ready, so a reloaded page edits on
+  top of what is staged. `POST /api/imports/edit` takes an
+  `ImportEditRequest` and answers the new `ImportGraph`, with a `note` after
+  an insert. Nothing is written into the project before the working copy is
+  applied (`POST /api/workcopies/apply`)
+- both go through the `*importedit.Store` in `Options.ImportEdits`; this
+  package calls only that service and names no staging method
+  (`internal/workcopy/source_test.go`). A nil service is the uniform
+  rejection on both. `cmd/agent` wires it over the same catalog, importer,
+  working copies and conflict store
+- the edit body is read token by token like the others, at most
+  `maxImportEditRequestBytes` (65536), each field once and spelled exactly:
+  `root`, `directory?`, `entryPoint`, `sha256` (the graph's), `action`
+  (`edit`, `insert`, `delete`), and exactly `blockId` and `settings` for an
+  edit, `type` and `settings` for an insert, `blockId` for a delete; anything
+  else is `invalid`. `type` and every settings key match
+  `^[A-Za-z][A-Za-z0-9]{0,62}$`, because a refusal's message can name them,
+  and `settings` hold no key twice at any depth
+- failures answer `ImportEditError` kinds with fixed sentences from
+  `importEditFailures`: every import kind as `importFailures` has it, `changed`
+  409 (the text the edit was made on is no longer the graph's), `refused` 422
+  with `refusal` (the write-back's reason word, its own sentence, and the new
+  text's `pipeline` when it did not read back), `tooMany` 422, and `link`,
+  `generated`, `reserved`, `notRegularFile` and `unreadable` at the working
+  copy's statuses; `reason` exactly with `rootUnavailable`. An edit the
+  file's conflict report stops (the file does not parse, or has a conflict)
+  answers the conflicts schema's `ConflictError` kind `conflict` 409 with the
+  report, as a blocked apply does. Logs carry kinds only; no answer carries a
+  path or file text beyond the mapped pipeline, whose opaque blocks hold
+  their text by design. `importedit_test.go` has the routes end to end,
+  the rejection matrix and the leak test; `import_fixtures_test.go` holds
+  the new shapes' fixtures
+
 The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
 
 - `GET /api/pipelines/conflicts?root=&directory=&path=` with a `path` derives
@@ -398,7 +438,17 @@ The conflict endpoints and the apply gate (`conflicts.go`, #44, slice 1)
 - `POST /api/pipelines/conflicts/resolve` takes `{root, directory?,
 resolutions}`, each resolution exactly `path`, `blockId` and `choice`
   (`keepGraph` or `keepSource`), read token by token, at most 262144 bytes.
-  It applies all of them or none
+  It applies all of them or none. It hands the conflict store
+  `ImportEdits.Writer` (nil without the service), which stages the text a
+  resolve in an imported file plans; `internal/conflicts/CLAUDE.md` has the
+  model. For an import, `invalid` also covers a version that cannot be
+  written into the source and `changed` a file that changed since the check
+- after `workcopy.Apply` answers, the apply route calls
+  `Conflicts.Applied` with every path the report says `written`, an
+  incomplete report included, so an applied staged edit is the file's graph
+  without waiting for a trigger
+- the query's `path` form derives a pipeline's file; an import is rechecked
+  by the form without a path
 - `POST /api/workcopies/apply` runs `conflicts.Precheck` first
   (`workcopies.go`), which compares and takes no update: the next query
   reports and takes it. A blocked report answers the `ConflictError` kind

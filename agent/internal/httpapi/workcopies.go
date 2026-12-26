@@ -16,9 +16,11 @@ import (
 // copy and remove a snapshot. They go through the *workcopy.Store in
 // Options.Workcopies and are registered by newHandler beside the source
 // endpoints, inside the same wrap, for the reason directoriesPattern gives.
-// No route stages a change: staging is the in-process workcopy.Store.Stage,
-// which #77 and #97 call (internal/workcopy/source_test.go holds that this
-// package names no staging method). Every shape is generated from
+// No route stages a change: staging is the in-process workcopy.Store.Stage
+// and StageImported, which only internal/importedit calls today (#97; #77
+// will call Stage), and internal/workcopy/source_test.go holds that this
+// package names no staging method. The import edit route stages through
+// that service, never here. Every shape is generated from
 // schema/workcopy.schema.json.
 //
 // Apply, restore, discard and snapshot removal change state, so #58's
@@ -216,6 +218,18 @@ func (g *guard) workcopyApplyRoute() http.HandlerFunc {
 		if err != nil {
 			writeWorkcopyError(w, err)
 			return
+		}
+		// The conflict store learns which files the apply wrote, an
+		// incomplete apply's included, so an import's staged edit becomes
+		// the snapshot it is compared against from now on (#97).
+		if g.conflicts != nil {
+			written := []string{}
+			for _, file := range report.Files {
+				if file.Result == workcopy.Written {
+					written = append(written, file.Path)
+				}
+			}
+			g.conflicts.Applied(location, written)
 		}
 		writeJSON(w, reportOf(report))
 	}

@@ -47,9 +47,11 @@ func TestTheLowerPackagesDoNotImportThisPackage(t *testing.T) {
 	}
 }
 
-// Staging is an in-process method that #77 and #97 call; no HTTP route
-// stages. internal/httpapi may hold a *workcopy.Store to list, review,
-// apply, restore and discard, but no selector in it names Stage.
+// Staging is an in-process method that internal/importedit calls (#97) and
+// #77 will; no HTTP route stages, the import edit route included, which
+// calls that service. internal/httpapi may hold a *workcopy.Store to list, review,
+// apply, restore and discard, but no selector in it names Stage or
+// StageImported.
 func TestHttpapiCallsNoStagingMethod(t *testing.T) {
 	t.Parallel()
 	httpapi := filepath.Join("..", "httpapi")
@@ -61,12 +63,12 @@ func TestHttpapiCallsNoStagingMethod(t *testing.T) {
 		ast.Inspect(file, func(node ast.Node) bool {
 			switch node := node.(type) {
 			case *ast.SelectorExpr:
-				if node.Sel.Name == "Stage" {
-					t.Errorf("internal/httpapi names Stage, the staging method: no route stages")
+				if node.Sel.Name == "Stage" || node.Sel.Name == "StageImported" {
+					t.Errorf("internal/httpapi names %s, a staging method: no route stages", node.Sel.Name)
 				}
 			case *ast.Ident:
-				if node.Name == "Stage" {
-					t.Errorf("internal/httpapi names Stage: no route stages")
+				if node.Name == "Stage" || node.Name == "StageImported" {
+					t.Errorf("internal/httpapi names %s: no route stages", node.Name)
 				}
 			}
 			return true

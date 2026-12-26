@@ -48,7 +48,7 @@ const maxConflictsRequestBytes = 262144
 // nothing from an underlying error and no path.
 var conflictFailures = map[ConflictErrorKind]sourceFailure{
 	ConflictErrorKindInvalid: {http.StatusBadRequest,
-		"name a listed root, its pipeline directory, a source file of it and, for a resolve, one choice per stage, keepGraph only for a stage the graph holds"},
+		"name a listed root, its pipeline directory, a source file of it and, for a resolve, one choice per stage, keepGraph only for a stage the graph holds a version of that can be written into the source"},
 	ConflictErrorKindNotAuthorized: {http.StatusForbidden,
 		"this is not an authorized project directory"},
 	ConflictErrorKindRootUnavailable: {http.StatusConflict,
@@ -62,7 +62,7 @@ var conflictFailures = map[ConflictErrorKind]sourceFailure{
 	ConflictErrorKindLink: {http.StatusConflict,
 		"a symbolic link on the way to the source file, or the file itself, is never followed"},
 	ConflictErrorKindChanged: {http.StatusConflict,
-		"a directory on the way to the source file changed while it was being read"},
+		"a directory on the way to the source file changed while it was being read, or the file changed since the check"},
 	ConflictErrorKindNotRegularFile: {http.StatusUnprocessableEntity,
 		"this path names a directory, FIFO, socket or device, not a file"},
 	ConflictErrorKindTooLarge: {http.StatusRequestEntityTooLarge,
@@ -151,7 +151,14 @@ func (g *guard) conflictsResolveRoute() http.HandlerFunc {
 			writeConflictError(w, &conflicts.Error{Kind: conflicts.KindInvalid})
 			return
 		}
-		report, err := g.conflicts.Resolve(location, resolutions)
+		// In an import the choices are a text to stage, which the import
+		// edit service writes back and stages; without it such a resolve is
+		// unavailable. A pipeline's resolve never calls it.
+		var write conflicts.Writer
+		if g.importEdits != nil {
+			write = g.importEdits.Writer(r.Context(), location)
+		}
+		report, err := g.conflicts.Resolve(location, resolutions, write)
 		if err != nil {
 			g.logger.Debug("conflicts were not resolved", "kind", string(conflicts.KindOf(err)))
 			writeConflictError(w, err)

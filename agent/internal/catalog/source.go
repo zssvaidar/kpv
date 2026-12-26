@@ -121,6 +121,20 @@ func isMessagesFile(segments []string) bool {
 // past the limit; bytes that are not UTF-8 or hold a NUL KindNotText. The
 // bytes are answered exactly as read.
 func (c *Catalog) ReadSource(location Location, path string) (*SourceFile, error) {
+	return c.readSource(location, path, c.pinPipelineDirectory)
+}
+
+// ReadImportedSource is ReadSource in the importable directory at location
+// (#97), pinned as PinImportable pins it, so a pipeline directory is refused
+// (KindRootIsPipeline) and nothing but an importable directory is read
+// through it. Every other refusal is ReadSource's, checked the same way, and
+// the root is asked about again after the read.
+func (c *Catalog) ReadImportedSource(location Location, path string) (*SourceFile, error) {
+	return c.readSource(location, path, c.pinImportableDirectory)
+}
+
+// readSource is ReadSource with the directory pinned by pin.
+func (c *Catalog) readSource(location Location, path string, pin func(Location) (projectfs.Path, func(), error)) (*SourceFile, error) {
 	segments, ok := sourceSegments(path)
 	if !ok || !validLocation(location) {
 		return nil, &Error{Kind: KindInvalid}
@@ -128,7 +142,7 @@ func (c *Catalog) ReadSource(location Location, path string) (*SourceFile, error
 	if isReserved(segments) || isMessagesFile(segments) {
 		return nil, &Error{Kind: KindReserved}
 	}
-	dir, release, err := c.pinPipelineDirectory(location)
+	dir, release, err := pin(location)
 	if err != nil {
 		return nil, err
 	}
