@@ -56,21 +56,18 @@ export function confirmAndResolve(
 }
 
 /**
- * Whether a version is the two-field object an unreadable stage has,
- * `{sha256, reason?}`, rather than a stage's configuration.
+ * Whether a version is an unreadable stage's, `{sha256, reason?}`, rather
+ * than a stage's configuration: any version of an unreliable finding that
+ * has a `sha256` key, whatever the key's type and whatever other keys there
+ * are, so an unreadable version is never listed as settings, its hash
+ * included. Its reason is used only when it is text.
  */
 function opaqueVersion(
   finding: ConflictFinding,
   version: Record<string, unknown>,
 ): { reason: string | undefined } | null {
   if (finding.reliability !== 'unreliable') return null;
-  const keys = Object.keys(version);
-  if (
-    typeof version.sha256 !== 'string' ||
-    !keys.every((key) => key === 'sha256' || key === 'reason')
-  ) {
-    return null;
-  }
+  if (!Object.hasOwn(version, 'sha256')) return null;
   return {
     reason: typeof version.reason === 'string' ? version.reason : undefined,
   };

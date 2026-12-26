@@ -511,6 +511,62 @@ describe('the conflicts panel', () => {
     expect(html).not.toContain('sha256');
   });
 
+  const unreadable = (source: object, reliability = 'unreliable') =>
+    draw(
+      state({
+        report: reportOf({
+          files: [
+            fileOf({
+              findings: [
+                conflictFinding({
+                  reliability: reliability as ConflictFinding['reliability'],
+                  reason: 'unreliableSource',
+                  source,
+                }),
+              ],
+            }),
+          ],
+        }),
+      }),
+    );
+
+  it.each([
+    [
+      'an extra key',
+      { sha256: hash, reason: 'the parser stopped', extraKey: 'leaked' },
+    ],
+    ['a sha256 that is not text', { sha256: 7, extraKey: 'leaked' }],
+    ['no reason', { sha256: hash, extraKey: 'leaked' }],
+  ])(
+    'never lists an unreadable version with %s as settings',
+    (_name, source) => {
+      const html = unreadable(source);
+      expect(html).toContain(conflictsWords.opaque);
+      expect(html).not.toContain(hash);
+      expect(html).not.toContain('sha256');
+      expect(html).not.toContain('extraKey');
+      expect(html).not.toContain('leaked');
+      // The readable side is still shown setting by setting.
+      expect(html).toContain(
+        '<dt>expression</dt><dd><code>a &gt; 1</code></dd>',
+      );
+    },
+  );
+
+  it('uses an unreadable version reason only when it is text', () => {
+    const html = unreadable({ sha256: hash, reason: 42 });
+    expect(html).toContain(
+      `<p class="conflicts-message">${conflictsWords.opaque}</p>`,
+    );
+    expect(html).not.toContain('>42<');
+  });
+
+  it('shows a reliable finding setting by setting, even with a sha256 key', () => {
+    const html = unreadable({ sha256: 'plain', expression: 'a > 2' }, 'reliable');
+    expect(html).toContain('<dt>expression</dt><dd><code>a &gt; 2</code></dd>');
+    expect(html).toContain('<dt>sha256</dt>');
+  });
+
   it('offers no Keep the graph for a stage only the source has', () => {
     const html = draw(
       state({
