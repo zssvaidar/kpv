@@ -7,6 +7,7 @@
 import type {
   DeployError,
   DeployErrorKind,
+  DeployFindingLevel,
   DeployProblem,
   DeployProblemKind,
   DeployStepName,
@@ -14,6 +15,7 @@ import type {
 
 import { unavailableWords } from '../picker/words.ts';
 import type { DeployStepState } from './channel.ts';
+import type { FindingCounts } from './findings.ts';
 
 /** What the page can start. No answer names it: `operationOf` in
  * `restart.ts` reads it from a report's steps. */
@@ -159,4 +161,41 @@ export const deployWords = {
   runsUnknown: 'It is not known whether the pipeline runs.',
   noOutput: 'No output yet.',
   unavailable: (offline: string) => `Unavailable: ${offline}`,
+} as const;
+
+/** A finding's level as a word (#36); the colour only repeats it. */
+export const findingLevelWords: Record<DeployFindingLevel, string> = {
+  error: 'Error',
+  warning: 'Warning',
+};
+
+/** How many errors and warnings, leaving out a zero: "1 error, 2
+ * warnings". Empty when both are zero. */
+export const findingCountWords = (counts: FindingCounts): string =>
+  [
+    counts.errors === 0
+      ? null
+      : `${counts.errors} ${counts.errors === 1 ? 'error' : 'errors'}`,
+    counts.warnings === 0
+      ? null
+      : `${counts.warnings} ${counts.warnings === 1 ? 'warning' : 'warnings'}`,
+  ]
+    .filter((part) => part !== null)
+    .join(', ');
+
+/** The deploy summary's count of what the last run found. */
+export const lastRunFindings = (counts: FindingCounts): string =>
+  `Last run: ${findingCountWords(counts)}`;
+
+/** The words of the findings list and of a block's mark (#36). The
+ * findings are from the last run: the page may show edits made since. */
+export const findingWords = {
+  title: 'Found by the last run',
+  note: 'These are from the last run. Changes made since then are checked on the next one.',
+  wholePipeline: 'The whole pipeline',
+  notShown: '(not in the pipeline shown)',
+  selectBlock: (kind: string, id: string) =>
+    `Select ${kind} ${id} on the graph`,
+  markTitle: (messages: readonly string[]) =>
+    `From the last run: ${messages.join('; ')}`,
 } as const;

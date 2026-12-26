@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/zssvaidar/kpv/agent/internal/connectionenv"
 	"github.com/zssvaidar/kpv/agent/internal/expression"
@@ -211,16 +213,21 @@ func unescapePointerToken(token string) string {
 }
 
 // requiredConfigFindings reports the required configuration beyond what
-// the pipeline schema states, the same list the generators refuse during
-// generation, in step order: a custom-code step without customCode, a
-// custom-code step with an empty entrypoint, a validate step routing
-// invalid messages to a dead-letter topic without naming one, and an
-// expression or field path that does not parse (expressionFindings).
+// the pipeline schema states, in step order. It is what the generators
+// (internal/codegen/python, typescript and golang) would refuse later on
+// a step the schema allows: a custom-code step without customCode, a
+// customCode.path on any step that no generator takes (referenceProblem),
+// an empty entrypoint or, in Go, one that is not exported, a validate step
+// routing invalid messages to a dead-letter topic without naming one, and
+// an expression or field path that does not parse (expressionFindings).
+// This package imports no generator, so the rules are written again here;
+// TestTheGeneratorsRefuseWhatRequiredConfigReports holds the two together.
 func requiredConfigFindings(document map[string]any) []Finding {
 	steps, ok := document["processingSteps"].([]any)
 	if !ok {
 		return nil
 	}
+	language, _ := document["language"].(string)
 	findings := make([]Finding, 0)
 	for _, raw := range steps {
 		step, ok := raw.(map[string]any)
@@ -236,14 +243,22 @@ func requiredConfigFindings(document map[string]any) []Finding {
 				Message: message,
 			})
 		}
+		if message := referenceProblem(referencePath(step), language); message != "" {
+			appendFinding(message)
+		}
 		configuration, _ := step["configuration"].(map[string]any)
 		switch typ, _ := step["type"].(string); typ {
 		case "customCode":
 			if customCode, ok := step["customCode"]; !ok || customCode == nil {
 				appendFinding(messageNoCustomCode)
 			}
-			if entrypoint, ok := configuration["entrypoint"].(string); ok && entrypoint == "" {
-				appendFinding(messageNoEntrypoint)
+			if entrypoint, ok := configuration["entrypoint"].(string); ok {
+				switch {
+				case entrypoint == "":
+					appendFinding(messageNoEntrypoint)
+				case language == string(pipeline.LanguageGo) && !unicode.IsUpper(rune(entrypoint[0])):
+					appendFinding(messageGoEntrypoint)
+				}
 			}
 		case "validate":
 			if onInvalid, _ := configuration["onInvalid"].(string); onInvalid == "deadLetter" {
@@ -257,6 +272,44 @@ func requiredConfigFindings(document map[string]any) []Finding {
 		}
 	}
 	return findings
+}
+
+// sourceExtensions is the extension a custom-code file needs in each
+// language.
+var sourceExtensions = map[string]string{
+	string(pipeline.LanguagePython):     ".py",
+	string(pipeline.LanguageTypescript): ".ts",
+	string(pipeline.LanguageGo):         ".go",
+}
+
+// referencePath is the customCode.path of a step of any type, or "" when
+// it has none that is a non-empty string.
+func referencePath(step map[string]any) string {
+	customCode, _ := step["customCode"].(map[string]any)
+	name, _ := customCode["path"].(string)
+	return name
+}
+
+// referenceProblem answers the sentence for a customCode.path every
+// generator refuses, or "" for one they take: a path under generated/ or
+// pipeline.yaml itself, ignoring letter case because the disk may, or a
+// path without the language's extension. An empty path and an unknown
+// language are the schema's findings.
+func referenceProblem(name, language string) string {
+	if name == "" {
+		return ""
+	}
+	first, _, _ := strings.Cut(name, "/")
+	extension, known := sourceExtensions[language]
+	switch {
+	case strings.EqualFold(first, "generated"):
+		return messageGeneratedCode
+	case strings.EqualFold(name, "pipeline.yaml"):
+		return messagePipelineFile
+	case known && path.Ext(name) != extension:
+		return messageWrongExtension
+	}
+	return ""
 }
 
 // expressionFindings answers the sentences for one step's expressions and

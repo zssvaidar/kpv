@@ -17,6 +17,9 @@
 //
 // The agent gets a scratch HOME and XDG_CONFIG_HOME, as in import.test.ts,
 // and the project, Vite's cache and Chrome's profile are inside that home too.
+// A stand-in `docker` is first on the agent's PATH, in that home: it answers
+// the deploy's prerequisites and nothing else, so a deploy the validation
+// refuses reaches no real Docker (#36).
 // Without Chrome the cases are skipped, except under CI, where they fail.
 //
 // A wait that times out reports what led up to it and what the page shows:
@@ -28,7 +31,14 @@
 // is opened with carries the session token, and the token is replaced in the
 // final text as a last guard.
 
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -72,6 +82,19 @@ def forward(message):
     producer.produce("billing", message.value())
 `,
 };
+
+/**
+ * The docker command the agent finds first: it answers the deploy's
+ * prerequisites, `info` and `compose version`, and fails anything else.
+ */
+const dockerScript = `#!/bin/sh
+case "$*" in
+  info*) echo 29.0 ;;
+  'compose version') echo 'Docker Compose version v5.0' ;;
+  *) exit 1 ;;
+esac
+exit 0
+`;
 
 /** The shared fixture with every block type: six blocks. */
 async function everyBlockType(): Promise<unknown> {
@@ -359,12 +382,16 @@ describe.skipIf(chromeBinary === null && !inCI)(
         join(project, 'saved', 'pipeline.yaml'),
         JSON.stringify(await everyBlockType(), null, 2),
       );
+      const bin = join(home, 'bin');
+      await mkdir(bin);
+      await writeFile(join(bin, 'docker'), dockerScript);
+      await chmod(join(bin, 'docker'), 0o755);
 
       dev = await startDev({
         port: 0,
         agentLog: () => undefined,
         environment: {
-          PATH: process.env['PATH'] ?? '',
+          PATH: `${bin}:${process.env['PATH'] ?? ''}`,
           HOME: home,
           XDG_CONFIG_HOME: join(home, '.config'),
         },
@@ -423,6 +450,99 @@ describe.skipIf(chromeBinary === null && !inCI)(
           'the opened graph',
           appearTimeout,
         );
+        await expectGraphDrawn(page, '.pipeline-graph', 6);
+      },
+      caseTimeout,
+    );
+
+    it(
+      'marks the block a refused deploy names, and selects it from the list',
+      async () => {
+        const page = chrome!;
+        await page.navigate(dev!.openUrl);
+        await waitFor(
+          page,
+          clickWhenReady(buttonNamed('Open')),
+          'the Open button',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          `!!document.querySelector('.pipeline-graph .react-flow__node')`,
+          'the opened graph',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          clickWhenReady(
+            `[...document.querySelectorAll('.deploy-summary button')].find((b) => b.textContent.trim() === 'Deploy' && !b.disabled)`,
+          ),
+          'the Deploy button',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          `(document.querySelector('.deploy-summary')?.textContent ?? '').includes('Last run: 2 errors')`,
+          'the refused deploy’s count in the summary',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          clickWhenReady(buttonNamed('Logs and controls')),
+          'the Logs and controls button',
+          appearTimeout,
+        );
+        const listed = await waitFor<{ level: string; text: string }[]>(
+          page,
+          `(() => {
+            const items = [...document.querySelectorAll('.deploy-findings li')];
+            return items.length === 0 ? null : items.map((li) => ({
+              level: li.getAttribute('data-level'),
+              text: li.textContent.replace(/\\s+/g, ' ').trim(),
+            }));
+          })()`,
+          'the findings list',
+          appearTimeout,
+        );
+        expect(listed).toEqual([
+          {
+            level: 'error',
+            text: "Error apply-discounts: this custom-code step's entrypoint does not start with an upper-case letter, which Go needs",
+          },
+          {
+            level: 'error',
+            text: 'Error apply-discounts: the custom code file this step names does not exist',
+          },
+        ]);
+        const marks = await page.evaluate<
+          { node: string | null; text: string }[]
+        >(
+          `[...document.querySelectorAll('.pipeline-graph .finding-mark')].map((mark) => ({
+            node: mark.closest('.react-flow__node')?.getAttribute('data-id') ?? null,
+            text: mark.textContent,
+          }))`,
+        );
+        expect(marks).toEqual([
+          { node: 'step:apply-discounts', text: '2 errors' },
+        ]);
+        await waitFor(
+          page,
+          clickWhenReady(
+            `document.querySelector('.deploy-findings button[aria-label="Select Custom code apply-discounts on the graph"]')`,
+          ),
+          'the finding’s block button',
+          appearTimeout,
+        );
+        await waitFor(
+          page,
+          `document.querySelector('.react-flow__node.selected')?.getAttribute('data-id') === 'step:apply-discounts'`,
+          'the block selected on the graph',
+          appearTimeout,
+        );
+        const said = await page.evaluate<string>(
+          `document.querySelector('.selection')?.textContent ?? ''`,
+        );
+        expect(said).toBe('Selected: Custom code apply-discounts');
         await expectGraphDrawn(page, '.pipeline-graph', 6);
       },
       caseTimeout,

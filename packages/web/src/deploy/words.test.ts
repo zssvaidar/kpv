@@ -17,6 +17,11 @@ const calls: Record<string, () => string> = {
     }),
   problemSentence: () =>
     words.problemSentence({ kind: 'downFailed', processKind: 'exited' }),
+  findingCountWords: () => words.findingCountWords({ errors: 1, warnings: 2 }),
+  lastRunFindings: () => words.lastRunFindings({ errors: 2, warnings: 1 }),
+  selectBlock: () => words.findingWords.selectBlock('Kafka source', 'orders'),
+  markTitle: () =>
+    words.findingWords.markTitle(['this custom-code step names no entrypoint']),
 };
 
 const everyWord = (value: unknown, name: string): string[] => {

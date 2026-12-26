@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import type { DeployReport } from '@kpv/schema';
+
 import { reopenAdvice } from '../connection/describe.ts';
 import { createConnectionMonitor } from '../connection/monitor.ts';
 import { fakeAgent, json } from '../picker/fake-agent.ts';
@@ -681,7 +683,7 @@ describe('the generated files of an opened pipeline (#70)', () => {
 });
 
 describe('the deploy entry of an opened pipeline (#32)', () => {
-  async function openedWithDeploy(running = false) {
+  async function openedWithDeploy(running = false, report?: DeployReport) {
     const agent = fakeAgent();
     const controller = createPipelinesController(agent.client);
     controller.setOnline(true);
@@ -731,6 +733,7 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
               tail: [],
               state: 'neverDeployed',
               derivedAt: '2026-12-19T00:00:00Z',
+              ...(report === undefined ? {} : { deployId: 'd0', report }),
             },
       ),
     );
@@ -758,6 +761,45 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
     const html = await openedWithDeploy(true);
     expect(text(html)).toContain(deployWords.running('up'));
     expect(html).toContain(`>${deployWords.show}</button>`);
+  });
+
+  const refused: DeployReport = {
+    steps: [
+      { step: 'prerequisites', status: 'ok' },
+      { step: 'validation', status: 'failed' },
+    ],
+    findings: [
+      {
+        level: 'warning',
+        kind: 'syntaxUnchecked',
+        blockId: 'apply-discounts',
+        message:
+          "this step's custom code was not checked, because its syntax check could not run",
+      },
+      {
+        level: 'error',
+        kind: 'requiredConfig',
+        blockId: 'apply-discounts',
+        message: 'this custom-code step names no entrypoint',
+      },
+      {
+        level: 'error',
+        kind: 'schema',
+        message: 'the pipeline does not match the pipeline schema',
+      },
+    ],
+    problem: { kind: 'validationFailed' },
+  };
+
+  it('counts what the last run found in the entry, with the panel closed (#36)', async () => {
+    const html = await openedWithDeploy(false, refused);
+    expect(text(html)).toContain('Last run: 2 errors, 1 warning');
+    expect(html).toContain(`>${deployWords.deploy}</button>`);
+  });
+
+  it('counts no findings in the entry while a run is going (#36)', async () => {
+    const html = await openedWithDeploy(true);
+    expect(text(html)).not.toContain('Last run:');
   });
 
   it('shows no deploy entry for a fixture pipeline with no opened entry', () => {

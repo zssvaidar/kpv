@@ -1,7 +1,7 @@
 // Package predeploy runs the pre-deploy validation (#36): the pipeline
 // schema's validation, the required-configuration checks the generators
-// would otherwise refuse later during generation (expressions and field
-// paths that do not parse among them), the connection refusals
+// would otherwise refuse later during generation (custom-code paths and
+// expressions among them), the connection refusals
 // connectionenv answered, and a read and syntax check of each custom-code
 // file, reported as structured findings before a deploy writes the
 // environment or generates anything. It opens no file and starts no
@@ -37,7 +37,7 @@ const (
 	// identifiers included.
 	KindSchema Kind = "schema"
 	// KindRequiredConfig is a required configuration the schema does not
-	// state itself.
+	// state itself, or one it allows and no generator takes.
 	KindRequiredConfig Kind = "requiredConfig"
 	// KindConnection is a connection reference that does not resolve to a
 	// usable connection.

@@ -108,15 +108,16 @@ func (j *DeployError) UnmarshalJSON(value []byte) error {
 // path. level is error (blocks the deploy) or warning (deployment proceeds). kind
 // names the check that produced it: schema (pipeline schema validation, including
 // duplicate step identifiers), requiredConfig (a required configuration beyond the
-// schema's own rules missing, or an expression or field path that does not parse),
-// connection (a connection reference that does not resolve to a usable connection,
-// or a reserved environment variable name in the pipeline), syntax (custom-code
-// syntax that does not parse), syntaxUnchecked (a syntax check that could not run:
-// its program is absent, crashed or timed out, or it failed on the file itself; a
-// warning only) or source (a custom-code file that cannot be read). blockId names
-// the block the finding belongs to; it is absent for a schema finding about the
-// pipeline and for a connection finding about a reserved environment variable
-// name, and never points at an arbitrary block.
+// schema's own rules missing, a custom-code path or entrypoint no generator takes,
+// or an expression or field path that does not parse), connection (a connection
+// reference that does not resolve to a usable connection, or a reserved
+// environment variable name in the pipeline), syntax (custom-code syntax that does
+// not parse), syntaxUnchecked (a syntax check that could not run: its program is
+// absent, crashed or timed out, or it failed on the file itself; a warning only)
+// or source (a custom-code file that cannot be read). blockId names the block the
+// finding belongs to; it is absent for a schema finding about the pipeline and for
+// a connection finding about a reserved environment variable name, and never
+// points at an arbitrary block.
 type DeployFinding struct {
 	// The id of the block the finding belongs to. Absent for a schema finding about
 	// the pipeline rather than a block, and for a connection finding about a reserved

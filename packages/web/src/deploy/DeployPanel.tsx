@@ -9,11 +9,16 @@
 
 import { useId, type ReactNode } from 'react';
 
+import type { DeployFinding, Pipeline } from '@kpv/schema';
+
 import './deploy.css';
 
+import { blockKindLabel } from '../blocks/BlockNode.tsx';
 import { problemWords } from '../blocks/source-buffer.ts';
+import { nodeId } from '../graph/layout.ts';
 import type { StatusView } from '../status/controller.ts';
 import type { DeployController, DeployState } from './controller.ts';
+import { findingBlocks, orderedFindings } from './findings.ts';
 import {
   confirmRecreate,
   operationOf,
@@ -24,6 +29,8 @@ import {
   completedWords,
   deployErrorSentence,
   deployWords,
+  findingLevelWords,
+  findingWords,
   problemSentence,
   stepStateWords,
   stepWords,
@@ -43,6 +50,11 @@ export function DeployPanel(props: {
   status: StatusView | null;
   /** Asks the question before a recreate; yes sends it. */
   confirm: (question: string) => boolean;
+  /** The pipeline as edited, which the findings are placed on; null when
+   * none is shown. */
+  pipeline: Pipeline | null;
+  /** Selects a node of the graph, from a finding's block. */
+  onSelectBlock: (node: string) => void;
   /** Drawn after the actions, e.g. the container log (#34). */
   children?: ReactNode;
 }) {
@@ -103,6 +115,14 @@ export function DeployPanel(props: {
           )}
           {left === null ? null : <p>{left}</p>}
         </div>
+      )}
+      {/* Outside the report: a live region holds no buttons. */}
+      {state.report === null || state.report.findings.length === 0 ? null : (
+        <FindingList
+          findings={state.report.findings}
+          pipeline={props.pipeline}
+          onSelectBlock={props.onSelectBlock}
+        />
       )}
       <div className="deploy-actions">
         <button
@@ -173,5 +193,83 @@ export function DeployPanel(props: {
       </div>
       {props.children ?? null}
     </section>
+  );
+}
+
+/** What the last run's validation found (#36): errors first, each with
+ * its level as a word, the block it is about and the agent's sentence. */
+function FindingList(props: {
+  findings: readonly DeployFinding[];
+  pipeline: Pipeline | null;
+  onSelectBlock: (node: string) => void;
+}) {
+  const headingId = useId();
+  return (
+    <section className="deploy-findings" aria-labelledby={headingId}>
+      <h3 id={headingId}>{findingWords.title}</h3>
+      <p>{findingWords.note}</p>
+      <ol>
+        {orderedFindings(props.findings).map((finding, i) => (
+          // Two findings can be identical, so the index is the key.
+          <li key={i} data-level={finding.level}>
+            <span className="deploy-finding-level">
+              {findingLevelWords[finding.level]}
+            </span>{' '}
+            <FindingBlock
+              finding={finding}
+              pipeline={props.pipeline}
+              onSelectBlock={props.onSelectBlock}
+            />
+            : {finding.message}
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+/** The block a finding is about: text for the whole pipeline or for an id
+ * the pipeline shown does not have, else a button per block it can be,
+ * naming the type when there is more than one. */
+function FindingBlock(props: {
+  finding: DeployFinding;
+  pipeline: Pipeline | null;
+  onSelectBlock: (node: string) => void;
+}) {
+  const { finding, pipeline } = props;
+  if (finding.blockId === undefined) {
+    return <span>{findingWords.wholePipeline}</span>;
+  }
+  const blocks = pipeline === null ? [] : findingBlocks(pipeline, finding);
+  if (blocks.length === 0) {
+    return (
+      <span>
+        {finding.blockId} {findingWords.notShown}
+      </span>
+    );
+  }
+  const id = finding.blockId;
+  return (
+    <>
+      {blocks.map((placed, i) => {
+        const kind = blockKindLabel[placed.block.type];
+        const node = nodeId(placed);
+        return (
+          <span key={node}>
+            {i === 0 ? null : ' '}
+            <button
+              type="button"
+              className="deploy-finding-block"
+              aria-label={findingWords.selectBlock(kind, id)}
+              onClick={() => {
+                props.onSelectBlock(node);
+              }}
+            >
+              {blocks.length === 1 ? id : `${kind} ${id}`}
+            </button>
+          </span>
+        );
+      })}
+    </>
   );
 }

@@ -8,12 +8,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type {
+  DeployFinding,
   DeployProblem,
   DeployReport,
   DeployStepStatus,
+  Pipeline,
   RuntimeState,
 } from '@kpv/schema';
 
+import { graphFixtures } from '../graph/fixtures.ts';
 import type { StatusView } from '../status/controller.ts';
 import { DeployPanel } from './DeployPanel.tsx';
 import type { DeployState } from './controller.ts';
@@ -60,10 +63,13 @@ const known = (state: RuntimeState): StatusView => ({
   status: { state, derivedAt: '2026-12-19T00:00:00Z' },
 });
 
+const everyBlock = graphFixtures['every-block-type'];
+
 const render = (
   state: DeployState,
   offline: string | null = null,
   status: StatusView | null = known('running'),
+  pipeline: Pipeline | null = everyBlock,
 ) =>
   renderToStaticMarkup(
     <DeployPanel
@@ -72,6 +78,8 @@ const render = (
       offline={offline}
       status={status}
       confirm={() => false}
+      pipeline={pipeline}
+      onSelectBlock={() => undefined}
     />,
   );
 
@@ -289,5 +297,152 @@ describe('Stop and Recreate (#33)', () => {
       expect(html).not.toContain(notStopped);
       expect(html).not.toContain(gone);
     }
+  });
+});
+
+describe('what the last run found (#36)', () => {
+  const title = 'Found by the last run';
+  const note =
+    'These are from the last run. Changes made since then are checked on the next one.';
+  const unchecked: DeployFinding = {
+    level: 'warning',
+    kind: 'syntaxUnchecked',
+    blockId: 'apply-discounts',
+    message:
+      "this step's custom code was not checked, because its syntax check could not run",
+  };
+  const noFile: DeployFinding = {
+    level: 'error',
+    kind: 'source',
+    blockId: 'apply-discounts',
+    message: 'the custom code file this step names does not exist',
+  };
+  const refused = (findings: DeployFinding[]): DeployReport => ({
+    steps: [
+      { step: 'prerequisites', status: 'ok' },
+      { step: 'validation', status: 'failed' },
+    ],
+    findings,
+    problem: { kind: 'validationFailed' },
+  });
+  /** The findings section's markup, or undefined when there is none. */
+  const section = (html: string) =>
+    /<section class="deploy-findings"[^>]*>(.*?)<\/section>/.exec(html)?.[1];
+  const items = (html: string) =>
+    [...(section(html) ?? '').matchAll(/<li[^>]*>(.*?)<\/li>/g)].map(
+      (match) => match[0],
+    );
+
+  it('lists a refused deploy’s error before its warning, whatever the agent’s order', () => {
+    const html = render(baseState({ report: refused([unchecked, noFile]) }));
+    expect(html).toContain(`<h3 id=`);
+    expect(section(html)).toContain(`>${title}</h3>`);
+    expect(section(html)).toContain(`<p>${note}</p>`);
+    const [first, second] = items(html);
+    expect(first).toContain('data-level="error"');
+    expect(first).toContain('>Error</span>');
+    expect(first).toContain(noFile.message);
+    expect(second).toContain('data-level="warning"');
+    expect(second).toContain('>Warning</span>');
+    expect(second).toContain('this step&#x27;s custom code was not checked');
+  });
+
+  it('lists a warning beside the sentence of a deploy that completed', () => {
+    const html = render(
+      baseState({ report: { ...cleanReport, findings: [unchecked] } }),
+    );
+    expect(html).toContain('Deployed: every step completed.');
+    expect(items(html)).toHaveLength(1);
+  });
+
+  it('draws no section without findings', () => {
+    const html = render(baseState({ report: cleanReport }));
+    expect(html).not.toContain(title);
+    expect(html).not.toContain('deploy-findings');
+  });
+
+  it('names one matching block by a button that says what it selects', () => {
+    const [item] = items(render(baseState({ report: refused([noFile]) })));
+    expect(item).toContain(
+      'aria-label="Select Custom code apply-discounts on the graph">apply-discounts</button>',
+    );
+  });
+
+  it('names the whole pipeline without a button', () => {
+    const [item] = items(
+      render(
+        baseState({
+          report: refused([
+            {
+              level: 'error',
+              kind: 'schema',
+              message: 'a required field is missing',
+            },
+          ]),
+        }),
+      ),
+    );
+    expect(item).toContain('The whole pipeline');
+    expect(item).not.toContain('<button');
+  });
+
+  it('gives each block a shared id can be its own button, naming its type', () => {
+    const shared: Pipeline = {
+      ...everyBlock,
+      destination: { ...everyBlock.destination, id: 'orders' },
+    };
+    const [item] = items(
+      render(
+        baseState({
+          report: refused([
+            {
+              level: 'error',
+              kind: 'connection',
+              blockId: 'orders',
+              message: 'this block names a connection the agent does not have',
+            },
+          ]),
+        }),
+        null,
+        known('running'),
+        shared,
+      ),
+    );
+    expect(item?.split('<button').length).toBe(3);
+    expect(item).toContain('>Kafka source orders</button>');
+    expect(item).toContain('>Kafka destination orders</button>');
+    expect(item).toContain(
+      'aria-label="Select Kafka destination orders on the graph"',
+    );
+  });
+
+  it('names an id the pipeline shown no longer has, without a button', () => {
+    const [item] = items(
+      render(baseState({ report: refused([{ ...noFile, blockId: 'gone' }]) })),
+    );
+    expect(item).toContain('gone (not in the pipeline shown)');
+    expect(item).not.toContain('<button');
+  });
+
+  it('keeps its buttons out of the report’s live region', () => {
+    const html = render(baseState({ report: refused([noFile]) }));
+    const status = /<div class="deploy-report" role="status">(.*?)<\/div>/.exec(
+      html,
+    )?.[1];
+    expect(status).toBeDefined();
+    expect(status).not.toContain(title);
+    expect(status).not.toContain('<button');
+    expect(html.indexOf('deploy-report')).toBeLessThan(
+      html.indexOf('deploy-findings'),
+    );
+  });
+
+  it('still lists the findings while disconnected', () => {
+    const html = render(
+      baseState({ report: refused([noFile]) }),
+      'Agent unreachable',
+    );
+    expect(html).toContain('Unavailable: Agent unreachable');
+    expect(items(html)).toHaveLength(1);
   });
 });

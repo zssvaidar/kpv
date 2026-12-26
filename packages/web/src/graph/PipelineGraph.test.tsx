@@ -2,6 +2,7 @@ import type { NodeChange } from '@xyflow/react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
+import type { FindingMark } from '../deploy/findings.ts';
 import { Shell } from '../shell/App.tsx';
 import { graphFixtures } from './fixtures.ts';
 import { EditControls } from './EditControls.tsx';
@@ -61,6 +62,78 @@ describe('PipelineGraph', () => {
     expect(nodes).toContain('customCode');
     expect(slots).toHaveLength(nodes.length);
     expect(render(null)).not.toContain('block-status');
+  });
+
+  describe('what the last run found (#36)', () => {
+    const withFindings = (findings?: ReadonlyMap<string, FindingMark>) =>
+      renderToStaticMarkup(
+        <PipelineGraph
+          pipeline={graphFixtures['every-block-type']}
+          selected={null}
+          onSelect={() => undefined}
+          onEdit={() => undefined}
+          {...(findings === undefined ? {} : { findings })}
+        />,
+      );
+    /** Each node's id with its wrapper's opening tag and its markup. */
+    const nodesOf = (html: string) =>
+      html
+        .split('<div class="react-flow__node ')
+        .slice(1)
+        .map((part) => ({
+          id: /data-id="([^"]+)"/.exec(part)?.[1],
+          tag: part.slice(0, part.indexOf('>')),
+          html: part,
+        }));
+    const marks = new Map<string, FindingMark>([
+      [
+        'step:apply-discounts',
+        {
+          errors: 1,
+          warnings: 2,
+          messages: ['no entrypoint', 'not checked', 'not checked either'],
+        },
+      ],
+      [
+        'step:only-paid',
+        { errors: 0, warnings: 1, messages: ['an expression is odd'] },
+      ],
+    ]);
+
+    it('marks only the nodes named, custom code included, beside the card', () => {
+      const nodes = nodesOf(withFindings(marks));
+      const marked = nodes.filter((node) => node.html.includes('finding-mark'));
+      expect(marked.map((node) => node.id)).toEqual([
+        'step:only-paid',
+        'step:apply-discounts',
+      ]);
+      const code = marked[1]?.html ?? '';
+      expect(code).toContain(
+        '<span class="finding-mark" data-level="error" title="From the last run: no entrypoint; not checked; not checked either">1 error, 2 warnings</span>',
+      );
+      // Beside the card, not in it: the mark comes before the block node.
+      expect(code.indexOf('finding-mark')).toBeLessThan(
+        code.indexOf('class="block-node"'),
+      );
+      expect(marked[0]?.html).toContain(
+        'data-level="warning" title="From the last run: an expression is odd">1 warning</span>',
+      );
+    });
+
+    it('marks nothing without the prop', () => {
+      expect(withFindings()).not.toContain('finding-mark');
+    });
+
+    it('leaves every node its width and height', () => {
+      const size = (html: string) =>
+        nodesOf(html).map(
+          (node) => /width:[^;]+;height:[^;"]+/.exec(node.tag)?.[0],
+        );
+      const before = size(withFindings());
+      expect(before).toHaveLength(6);
+      expect(before.every((value) => value !== undefined)).toBe(true);
+      expect(size(withFindings(marks))).toEqual(before);
+    });
   });
 
   it("draws each node with its block's own component", () => {
