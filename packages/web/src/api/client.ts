@@ -408,8 +408,9 @@ export interface AgentClient {
    * Imports one entry point: `POST /api/imports` (#96). The answer is the
    * project file's mapped pipeline; its `pipeline` is a plain object the
    * caller parses with the mapped-pipeline schema. The page draws an import
-   * through `importGraph`, which also says what is staged (#97). Nothing is written into the project and nothing is kept: the
-   * agent re-detects, re-parses and re-maps on every request.
+   * through `importGraph`, which also says what is staged (#97). Nothing
+   * is written into the project and nothing is kept: the agent re-detects,
+   * re-parses and re-maps on every request.
    */
   importEntryPoint(
     request: ImportEntryPoint,
