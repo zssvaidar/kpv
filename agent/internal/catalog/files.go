@@ -17,10 +17,17 @@ import (
 // pipeline.yaml at the top may be read and written, because #77 rewrites it,
 // and generated/ is refused, because internal/codegen owns it.
 //
-// A Files exists only inside WithFiles, which holds Catalog.source for the
-// whole of it, so an apply and a WriteSource to the same agent never
-// interleave. It is not safe for use outside the function it was handed to.
-// WriteSource's own code path is not changed by any of this.
+// A Files exists only inside WithFiles or WithImportedFiles, which hold
+// Catalog.source for the whole of it, so an apply and a WriteSource to the
+// same agent never interleave. It is not safe for use outside the function
+// it was handed to. WriteSource's own code path is not changed by any of
+// this.
+//
+// An imported Files (WithImportedFiles, #97) is over an importable directory,
+// one holding no pipeline.yaml, and keeps it one: pipeline.yaml at the top,
+// in any letter case, is KindReserved in Read, Write and Remove, so staging
+// never turns an import into a pipeline, and Verify also refuses a directory
+// that has become a pipeline since it was pinned.
 type Files struct {
 	c        *Catalog
 	location Location
@@ -28,6 +35,7 @@ type Files struct {
 	dirInfo  fs.FileInfo
 	pins     map[string]*heldPin
 	order    []string
+	imported bool
 }
 
 // heldPin is one directory on a path, held from the first time it was
@@ -97,12 +105,34 @@ func CheckStagedText(data []byte) ErrorKind {
 // KindInvalid, KindNotAuthorized, KindRootUnavailable, KindNotFound,
 // KindLink, KindChanged, KindUnreadable. Otherwise it answers what fn does.
 func (c *Catalog) WithFiles(location Location, fn func(*Files) error) error {
+	return c.withFiles(location, false, fn)
+}
+
+// WithImportedFiles is WithFiles over the importable directory at location
+// (#97), pinned as PinImportable pins it, so a pipeline directory is never
+// handed out here: the directory answers as PinImportable's does
+// (KindInvalid, KindNotAuthorized, KindRootUnavailable, KindNotFound,
+// KindLink, KindChanged, KindUnreadable, and KindRootIsPipeline for a
+// directory holding pipeline.yaml). The Files it hands fn refuses
+// pipeline.yaml at the top as KindReserved. Otherwise it answers what fn
+// does.
+func (c *Catalog) WithImportedFiles(location Location, fn func(*Files) error) error {
+	return c.withFiles(location, true, fn)
+}
+
+// withFiles is WithFiles, or WithImportedFiles when imported is set: they
+// differ only in how the directory is pinned and in the imported flag.
+func (c *Catalog) withFiles(location Location, imported bool, fn func(*Files) error) error {
 	if !validLocation(location) {
 		return &Error{Kind: KindInvalid}
 	}
 	c.source.Lock()
 	defer c.source.Unlock()
-	dir, release, err := c.pinPipelineDirectory(location)
+	pin := c.pinPipelineDirectory
+	if imported {
+		pin = c.pinImportableDirectory
+	}
+	dir, release, err := pin(location)
 	if err != nil {
 		return err
 	}
@@ -111,7 +141,7 @@ func (c *Catalog) WithFiles(location Location, fn func(*Files) error) error {
 	if err != nil {
 		return c.unlessRootGone(location.Root, KindChanged)
 	}
-	files := &Files{c: c, location: location, dir: dir, dirInfo: info, pins: map[string]*heldPin{}}
+	files := &Files{c: c, location: location, dir: dir, dirInfo: info, pins: map[string]*heldPin{}, imported: imported}
 	defer files.release()
 	return fn(files)
 }
@@ -124,12 +154,17 @@ func (f *Files) release() {
 	f.order = nil
 }
 
-// segmentsOf checks a staged path for Read, Write and Remove.
-func segmentsOf(path string) ([]string, error) {
+// segmentsOf checks a staged path for Read, Write and Remove: the rules of
+// CheckStagedPath, and in an imported Files pipeline.yaml at the top is
+// KindReserved too.
+func (f *Files) segmentsOf(path string) ([]string, error) {
 	if kind := CheckStagedPath(path); kind != "" {
 		return nil, &Error{Kind: kind}
 	}
 	segments, _ := sourceSegments(path)
+	if f.imported && isReserved(segments) {
+		return nil, &Error{Kind: KindReserved}
+	}
 	return segments, nil
 }
 
@@ -184,7 +219,7 @@ func (f *Files) parent(directories []string, create bool) (dir projectfs.Path, m
 // (KindLink, KindChanged, KindUnreadable), the root gone
 // (KindNotAuthorized, KindRootUnavailable), or KindIO.
 func (f *Files) Read(path string) (Current, error) {
-	segments, err := segmentsOf(path)
+	segments, err := f.segmentsOf(path)
 	if err != nil {
 		return Current{}, err
 	}
@@ -215,6 +250,11 @@ func (f *Files) Read(path string) (Current, error) {
 // directory under its name, and that every directory walked so far is still
 // the one pinned under its name: a link is KindLink, anything else
 // KindChanged, and the root answers for itself.
+//
+// An imported Files also checks that the directory is still importable: one
+// that now holds pipeline.yaml is KindRootIsPipeline, and a directory inside
+// a root that now holds one is KindNotFound, as PinImportable answers both.
+// A failure to look for pipeline.yaml is refused, never read as its absence.
 func (f *Files) Verify() error {
 	root := f.location.Root
 	if fault := f.c.rootStatus(root); fault != nil {
@@ -225,6 +265,11 @@ func (f *Files) Verify() error {
 		return f.c.rootFault(root, failed)
 	}
 	defer func() { _ = rootPin.Close() }()
+	if f.imported && f.location.Directory != "" {
+		if fault := f.importable(rootPin.Path(), KindNotFound); fault != nil {
+			return fault
+		}
+	}
 	var now fs.FileInfo
 	var err error
 	if f.location.Directory == "" {
@@ -239,6 +284,11 @@ func (f *Files) Verify() error {
 	if fault := f.same(now, err, f.dirInfo); fault != nil {
 		return fault
 	}
+	if f.imported {
+		if fault := f.importable(f.dir, KindRootIsPipeline); fault != nil {
+			return fault
+		}
+	}
 	for _, key := range f.order {
 		held := f.pins[key]
 		named, err := held.parent.Join(held.name)
@@ -249,6 +299,23 @@ func (f *Files) Verify() error {
 		if fault := f.same(now, err, held.info); fault != nil {
 			return fault
 		}
+	}
+	return nil
+}
+
+// importable is nil when the pinned directory dir holds no pipeline.yaml,
+// and an *Error of kind when it holds one. A failure to look is never read
+// as absence: a refusal from the disk is the root's fault, anything else
+// KindUnreadable, as PinImportable answers it.
+func (f *Files) importable(dir projectfs.Path, kind ErrorKind) error {
+	holds, failed := holdsPipelineYAML(dir)
+	switch {
+	case failed == projectfs.KindForbidden:
+		return f.c.rootFault(f.location.Root, projectfs.KindForbidden)
+	case failed != "":
+		return f.c.unlessRootGone(f.location.Root, KindUnreadable)
+	case holds:
+		return f.c.unlessRootGone(f.location.Root, kind)
 	}
 	return nil
 }
@@ -276,7 +343,7 @@ func (f *Files) same(now fs.FileInfo, err error, held fs.FileInfo) error {
 // errors are Read's, KindNotRegularFile for a file where a directory should
 // be, and KindIO for a write that failed, which leaves the previous bytes.
 func (f *Files) Write(path string, data []byte) error {
-	segments, err := segmentsOf(path)
+	segments, err := f.segmentsOf(path)
 	if err != nil {
 		return err
 	}
@@ -309,7 +376,7 @@ func (f *Files) Write(path string, data []byte) error {
 // KindLink and anything else not a regular file KindNotRegularFile, and
 // neither is removed.
 func (f *Files) Remove(path string) error {
-	segments, err := segmentsOf(path)
+	segments, err := f.segmentsOf(path)
 	if err != nil {
 		return err
 	}

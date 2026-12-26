@@ -97,5 +97,9 @@ func fromCatalog(err error) *Error {
 	case KindRootUnavailable:
 		return &Error{Kind: kind, Reason: fault.Reason}
 	}
+	if fault.Kind == catalog.KindRootIsPipeline {
+		// An import's directory became a pipeline after it was opened.
+		return &Error{Kind: KindChanged}
+	}
 	return &Error{Kind: KindIO}
 }

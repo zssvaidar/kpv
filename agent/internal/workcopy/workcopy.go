@@ -231,11 +231,15 @@ func New(pipelines *catalog.Catalog, tree *projectfs.PrivateTree, logger *slog.L
 // most a third larger whatever it holds.
 
 type storedCopy struct {
-	Version   int          `json:"version"`
-	Root      string       `json:"root"`
-	Directory string       `json:"directory"`
-	Revision  string       `json:"revision"`
-	Files     []storedFile `json:"files"`
+	Version   int    `json:"version"`
+	Root      string `json:"root"`
+	Directory string `json:"directory"`
+	// Imported is a working copy of an importable directory (#97), staged
+	// with StageImported and reached through catalog.WithImportedFiles; a
+	// file written before it existed reads as a pipeline's.
+	Imported bool         `json:"imported,omitempty"`
+	Revision string       `json:"revision"`
+	Files    []storedFile `json:"files"`
 }
 
 type storedFile struct {
@@ -247,12 +251,15 @@ type storedFile struct {
 }
 
 type storedSnapshot struct {
-	Version   int            `json:"version"`
-	Root      string         `json:"root"`
-	Directory string         `json:"directory"`
-	ID        string         `json:"id"`
-	Taken     time.Time      `json:"taken"`
-	Files     []snapshotFile `json:"files"`
+	Version   int    `json:"version"`
+	Root      string `json:"root"`
+	Directory string `json:"directory"`
+	// Imported is a snapshot an apply of an imported working copy took, so
+	// it is restored through catalog.WithImportedFiles.
+	Imported bool           `json:"imported,omitempty"`
+	ID       string         `json:"id"`
+	Taken    time.Time      `json:"taken"`
+	Files    []snapshotFile `json:"files"`
 }
 
 type snapshotFile struct {
@@ -326,7 +333,8 @@ func parseCopy(raw []byte, location catalog.Location) (*storedCopy, string) {
 		}
 		seen[file.Path] = true
 		switch {
-		case file.Base != "" && !sha256Pattern.MatchString(file.Base),
+		case stored.Imported && catalog.IsPipelineFile(file.Path),
+			file.Base != "" && !sha256Pattern.MatchString(file.Base),
 			file.Delete && (file.Base == "" || len(file.Data) != 0 || catalog.IsPipelineFile(file.Path)),
 			!file.Delete && catalog.CheckStagedText(file.Data) != "":
 			return nil, "corrupt"
@@ -353,7 +361,8 @@ func parseSnapshot(raw []byte, location catalog.Location, id string) (*storedSna
 		}
 		seen[file.Path] = true
 		switch {
-		case file.After != "" && !sha256Pattern.MatchString(file.After),
+		case stored.Imported && catalog.IsPipelineFile(file.Path),
+			file.After != "" && !sha256Pattern.MatchString(file.After),
 			file.BeforeAbsent && len(file.Before) != 0,
 			!file.BeforeAbsent && catalog.CheckStagedText(file.Before) != "":
 			return nil, "corrupt"
@@ -495,6 +504,33 @@ func (s *Store) saveCopy(location catalog.Location, stored *storedCopy) error {
 // deletion of a file that is not there and not staged is KindNotFound. More
 // than MaxFiles staged is KindTooMany. With no store, KindUnavailable.
 func (s *Store) Stage(location catalog.Location, changes ...Change) (string, error) {
+	return s.stage(location, false, changes)
+}
+
+// StageImported is Stage into the importable directory at location (#97),
+// one holding no pipeline.yaml, reached through catalog.WithImportedFiles,
+// so a pipeline directory is refused. pipeline.yaml at the top (ignoring
+// letter case) is KindReserved for a write as well as a deletion, before
+// anything is read, so staging never turns an import into a pipeline.
+//
+// A working copy holds one kind of directory: one with files staged by
+// Stage is KindChanged here, as one staged by StageImported is for Stage,
+// and nothing is staged. It is an in-process method, never an HTTP route.
+func (s *Store) StageImported(location catalog.Location, changes ...Change) (string, error) {
+	return s.stage(location, true, changes)
+}
+
+// withFiles is catalog.WithImportedFiles for an imported working copy or
+// snapshot and catalog.WithFiles for a pipeline's.
+func (s *Store) withFiles(location catalog.Location, imported bool, fn func(*catalog.Files) error) error {
+	if imported {
+		return s.catalog.WithImportedFiles(location, fn)
+	}
+	return s.catalog.WithFiles(location, fn)
+}
+
+// stage is Stage, or StageImported when imported is set.
+func (s *Store) stage(location catalog.Location, imported bool, changes []Change) (string, error) {
 	if s.tree == nil {
 		return "", &Error{Kind: KindUnavailable}
 	}
@@ -510,12 +546,12 @@ func (s *Store) Stage(location catalog.Location, changes ...Change) (string, err
 			return "", &Error{Kind: KindInvalid}
 		}
 		seen[change.Path] = true
+		if catalog.IsPipelineFile(change.Path) && (change.Delete || imported) {
+			return "", &Error{Kind: KindReserved}
+		}
 		if change.Delete {
 			if len(change.Text) != 0 {
 				return "", &Error{Kind: KindInvalid}
-			}
-			if catalog.IsPipelineFile(change.Path) {
-				return "", &Error{Kind: KindReserved}
 			}
 			continue
 		}
@@ -528,9 +564,14 @@ func (s *Store) Stage(location catalog.Location, changes ...Change) (string, err
 	defer s.mutex.Unlock()
 	stored := s.loadCopy(location)
 	if stored == nil {
-		stored = &storedCopy{Version: storeVersion, Root: location.Root, Directory: location.Directory}
+		stored = &storedCopy{Version: storeVersion, Root: location.Root, Directory: location.Directory, Imported: imported}
 	}
-	err := s.catalog.WithFiles(location, func(files *catalog.Files) error {
+	if stored.Imported != imported {
+		// The files staged are of the other kind of directory: the
+		// directory was opened as something else since.
+		return "", &Error{Kind: KindChanged}
+	}
+	err := s.withFiles(location, imported, func(files *catalog.Files) error {
 		for _, change := range changes {
 			index := -1
 			for i, file := range stored.Files {
@@ -617,6 +658,13 @@ func changeOf(file storedFile) ChangeKind {
 // Review answers what is staged for the pipeline at location, each file
 // with the project file as it is now, and its snapshots. A pipeline that is
 // not listed answers as catalog.WithFiles does. Nothing is written.
+//
+// An imported working copy (StageImported) is reviewed through
+// catalog.WithImportedFiles. With nothing staged the location is reviewed as
+// a pipeline; only when that is KindNotFound and the newest snapshot of the
+// location is an imported one is it reviewed as an import, so an applied
+// import still shows its snapshots and any other directory without a
+// pipeline.yaml stays KindNotFound.
 func (s *Store) Review(location catalog.Location) (*Review, error) {
 	if s.tree == nil {
 		return nil, &Error{Kind: KindUnavailable}
@@ -626,7 +674,8 @@ func (s *Store) Review(location catalog.Location) (*Review, error) {
 	review := &Review{Location: location, Files: []FileReview{}}
 	stored := s.loadCopy(location)
 	review.Unreadable = s.isLost(location)
-	err := s.catalog.WithFiles(location, func(files *catalog.Files) error {
+	snapshots := s.storedSnapshots(location)
+	read := func(files *catalog.Files) error {
 		if stored == nil {
 			return nil
 		}
@@ -648,18 +697,40 @@ func (s *Store) Review(location catalog.Location) (*Review, error) {
 			review.Files = append(review.Files, entry)
 		}
 		return nil
-	})
+	}
+	var err error
+	if stored != nil {
+		err = s.withFiles(location, stored.Imported, read)
+	} else {
+		err = s.catalog.WithFiles(location, read)
+		if catalog.KindOf(err) == catalog.KindNotFound && len(snapshots) > 0 && snapshots[0].Imported {
+			err = s.catalog.WithImportedFiles(location, read)
+		}
+	}
 	if err != nil {
 		return nil, fromCatalog(err)
 	}
-	review.Snapshots = s.snapshots(location)
+	review.Snapshots = summaries(snapshots)
 	return review, nil
 }
 
-// snapshots lists location's snapshots newest first, moving aside any that
-// cannot be read.
-func (s *Store) snapshots(location catalog.Location) []SnapshotSummary {
-	out := []SnapshotSummary{}
+// summaries is the review's view of stored snapshots, in their order.
+func summaries(stored []*storedSnapshot) []SnapshotSummary {
+	out := make([]SnapshotSummary, 0, len(stored))
+	for _, snapshot := range stored {
+		paths := make([]string, 0, len(snapshot.Files))
+		for _, file := range snapshot.Files {
+			paths = append(paths, file.Path)
+		}
+		out = append(out, SnapshotSummary{ID: snapshot.ID, Taken: snapshot.Taken.UTC(), Paths: paths})
+	}
+	return out
+}
+
+// storedSnapshots reads location's snapshots newest first, moving aside any
+// that cannot be read.
+func (s *Store) storedSnapshots(location catalog.Location) []*storedSnapshot {
+	out := []*storedSnapshot{}
 	names, err := s.tree.Names()
 	if err != nil {
 		s.logger.Warn("the snapshots could not be listed", "kind", string(projectfs.KindOf(err)))
@@ -672,11 +743,7 @@ func (s *Store) snapshots(location catalog.Location) []SnapshotSummary {
 		}
 		id := strings.TrimSuffix(strings.TrimPrefix(name, prefix), fileSuffix)
 		if stored := s.loadSnapshot(location, id); stored != nil {
-			paths := make([]string, 0, len(stored.Files))
-			for _, file := range stored.Files {
-				paths = append(paths, file.Path)
-			}
-			out = append(out, SnapshotSummary{ID: id, Taken: stored.Taken.UTC(), Paths: paths})
+			out = append(out, stored)
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
@@ -759,7 +826,7 @@ func (s *Store) List() (*List, error) {
 			continue
 		}
 		summary := Summary{Location: location, Revision: stored.Revision, Files: len(stored.Files), Available: true}
-		if err := s.catalog.WithFiles(location, func(*catalog.Files) error { return nil }); err != nil {
+		if err := s.withFiles(location, stored.Imported, func(*catalog.Files) error { return nil }); err != nil {
 			fault := fromCatalog(err)
 			summary.Available, summary.Reason, summary.RootReason = false, fault.Kind, fault.Reason
 		}

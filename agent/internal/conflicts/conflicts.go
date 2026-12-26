@@ -271,6 +271,11 @@ type snapshot struct {
 	// established is whether the file has held a good parse at least once.
 	// A parse failure or a missing file never sets it, and nothing resets it.
 	established bool
+	// language is the language an imported file (#97) was derived with,
+	// which its reparse keeps; one import can have entry points in several
+	// languages. It is empty for a pipeline's file, whose language is the
+	// pipeline's.
+	language pipeline.Language
 }
 
 // Store keeps the snapshots of every pipeline opened in this agent session.
@@ -347,14 +352,100 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 	if fault != nil {
 		return nil, fault
 	}
+	// The directory was opened as a pipeline, so what was derived there as
+	// an import is dropped.
+	s.dropKind(location, true)
 	files := s.sessions[key(location)]
 	_, tracked := files[path]
-	if fault := s.visit(ctx, location, language, path, tracked, isStaged(staged, path)); fault != nil {
+	if fault := s.visit(ctx, location, language, false, path, tracked, isStaged(staged, path)); fault != nil {
 		return nil, fault
 	}
 	report := s.reportLocked(location)
 	s.advancePending(location)
 	return report, nil
+}
+
+// DeriveImported is Derive for one source file of the importable directory
+// at location (#97), one holding no pipeline.yaml, parsed with the parser of
+// language: an import has no pipeline.yaml to declare one, and one import
+// can have entry points in several languages, so each file keeps the
+// language it was first derived with. The path checks are Derive's. A
+// language with no parser wired is KindUnavailable, and a path already
+// derived here with another language is KindInvalid.
+//
+// The directory is pinned through the catalog (PinImportable, and the file
+// read with ReadImportedSource), so a pipeline directory is refused
+// (KindChanged: it is no longer the import it was opened as) and every other
+// location refusal is the catalog's. What was derived at the location as a
+// pipeline is dropped, because the directory was opened again as an import.
+// The first derivation of a path establishes its snapshot and finds nothing;
+// a later one compares as Derive does. Nothing is written.
+func (s *Store) DeriveImported(ctx context.Context, location catalog.Location, language pipeline.Language, path string, staged func(path string) bool) (*Report, error) {
+	if kind := catalog.CheckStagedPath(path); kind != "" {
+		return nil, &Error{Kind: ErrorKind(kind)}
+	}
+	if catalog.IsPipelineFile(path) {
+		return nil, &Error{Kind: KindReserved}
+	}
+	if language == "" {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if _, wired := s.parsers[language]; !wired {
+		s.logger.Debug("no parser is wired for an import's language", "kind", string(KindUnavailable))
+		return nil, &Error{Kind: KindUnavailable}
+	}
+	pinned, err := s.catalog.PinImportable(location)
+	if err != nil {
+		fault := fromCatalog(err)
+		s.logger.Debug("an import was not pinned for a conflict check", "kind", string(fault.Kind))
+		return nil, fault
+	}
+	_ = pinned.Close()
+	files := s.sessions[key(location)]
+	file, tracked := files[path]
+	if tracked && file.language != "" && file.language != language {
+		return nil, &Error{Kind: KindInvalid}
+	}
+	s.dropKind(location, false)
+	_, tracked = s.sessions[key(location)][path]
+	if fault := s.visit(ctx, location, language, true, path, tracked, isStaged(staged, path)); fault != nil {
+		return nil, fault
+	}
+	if file := s.sessions[key(location)][path]; file != nil {
+		file.language = language
+	}
+	files = s.kindOf(location, true)
+	report := s.reportOf(location, files)
+	advancePending(files)
+	return report, nil
+}
+
+// dropKind drops a location's snapshots of one kind: imported files when
+// imported is set, a pipeline's otherwise. The caller holds the mutex.
+func (s *Store) dropKind(location catalog.Location, imported bool) {
+	files := s.sessions[key(location)]
+	for path, file := range files {
+		if (file.language != "") == imported {
+			delete(files, path)
+		}
+	}
+}
+
+// kindOf is a location's snapshots of one kind: imported files when imported
+// is set, a pipeline's otherwise. The other kind's are left where they are:
+// a directory that changed kind without being derived again keeps them, and
+// they are neither compared nor reported until it is. The caller holds the
+// mutex.
+func (s *Store) kindOf(location catalog.Location, imported bool) map[string]*snapshot {
+	out := map[string]*snapshot{}
+	for path, file := range s.sessions[key(location)] {
+		if (file.language != "") == imported {
+			out[path] = file
+		}
+	}
+	return out
 }
 
 // Check runs the staged-edit trigger and the query route's recheck: every
@@ -373,6 +464,17 @@ func (s *Store) Derive(ctx context.Context, location catalog.Location, path stri
 // only that nothing was derived here to compare with.
 //
 // The cost is one read of pipeline.yaml per call, tracked or not.
+//
+// Only when the catalog answers KindNotFound is the location tried as an
+// import (#97): an importable directory, pinned with PinImportable and
+// released at once, has its imported files compared, each with the language
+// it was derived with and read with ReadImportedSource, and with nothing
+// imported tracked answers an empty report with no error, because a working
+// copy survives an agent restart and these snapshots do not. A directory that
+// is neither answers that first KindNotFound, and so does one whose
+// pipeline's files are still tracked here (a pipeline that went away). The
+// files of the other kind of directory are left as they are, not compared
+// and not reported.
 //
 // staged is Derive's: whether a path has a staged change, nil for none.
 //
@@ -410,17 +512,21 @@ func (s *Store) Precheck(ctx context.Context, location catalog.Location, staged 
 func (s *Store) check(ctx context.Context, location catalog.Location, staged func(path string) bool, advance bool) (*Report, error) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	language, fault := s.languageOf(location)
+	language, imported, fault := s.locate(location)
 	if fault != nil {
 		return nil, fault
 	}
-	files := s.sessions[key(location)]
+	files := s.kindOf(location, imported)
 	if len(files) == 0 {
-		return s.reportLocked(location), nil
+		return s.reportOf(location, files), nil
 	}
 	var first *Error
 	for _, path := range sortedPaths(files) {
-		fault := s.visit(ctx, location, language, path, true, isStaged(staged, path))
+		fileLanguage := language
+		if imported {
+			fileLanguage = files[path].language
+		}
+		fault := s.visit(ctx, location, fileLanguage, imported, path, true, isStaged(staged, path))
 		if fault == nil {
 			continue
 		}
@@ -431,21 +537,51 @@ func (s *Store) check(ctx context.Context, location catalog.Location, staged fun
 			first = fault
 		}
 	}
-	report := s.reportLocked(location)
+	report := s.reportOf(location, files)
 	if first != nil {
 		return report, first
 	}
 	if advance {
-		s.advancePending(location)
+		advancePending(files)
 	}
 	return report, nil
+}
+
+// locate opens the location as Check, Precheck and Resolve need it: as a
+// pipeline through the catalog, with its declared language, and only when
+// that is KindNotFound as an import (#97), pinned with PinImportable and
+// released at once, with imported set and no language (each imported file
+// keeps its own). A directory that is neither answers the first KindNotFound.
+// So does a directory that was opened as a pipeline in this session, whose
+// pipeline's files are still tracked here, and that holds no pipeline.yaml
+// any more: it is a pipeline that went away, as before, until it is derived
+// again as an import. The caller holds the mutex.
+func (s *Store) locate(location catalog.Location) (pipeline.Language, bool, *Error) {
+	language, fault := s.languageOf(location)
+	if fault == nil || fault.Kind != KindNotFound {
+		return language, false, fault
+	}
+	pinned, err := s.catalog.PinImportable(location)
+	if err != nil {
+		return "", false, fault
+	}
+	_ = pinned.Close()
+	if len(s.kindOf(location, false)) > 0 {
+		return "", false, fault
+	}
+	return "", true, nil
 }
 
 // advancePending takes every update the last compares found in the
 // pipeline: the graph side of each pending stage becomes its source side.
 // The caller holds the mutex and has already drawn the report.
 func (s *Store) advancePending(location catalog.Location) {
-	for _, file := range s.sessions[key(location)] {
+	advancePending(s.sessions[key(location)])
+}
+
+// advancePending takes every pending update of the files given.
+func advancePending(files map[string]*snapshot) {
+	for _, file := range files {
 		for _, found := range file.stages {
 			if !found.pending {
 				continue
@@ -495,7 +631,9 @@ func (s *Store) Forget(location catalog.Location) {
 // pipeline is opened through the catalog, as Check opens it, so a location
 // the catalog refuses answers its kind (KindInvalid for a malformed one,
 // KindNotAuthorized, KindRootUnavailable, KindNotFound) and never reads as a
-// missing conflict; that is one read of pipeline.yaml per resolve. Then
+// missing conflict; that is one read of pipeline.yaml per resolve. A
+// location the catalog does not find is tried as an import as Check tries
+// it, and then only the imported files are resolved in. Then
 // every resolution has to name a stage the standing report holds a conflict
 // for: a
 // path or block id it holds no conflict for is KindNotFound ("there is no
@@ -545,10 +683,11 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 	}
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	if _, fault := s.languageOf(location); fault != nil {
+	_, imported, fault := s.locate(location)
+	if fault != nil {
 		return nil, fault
 	}
-	files := s.sessions[key(location)]
+	files := s.kindOf(location, imported)
 	type target struct {
 		file  *snapshot
 		stage *stage
@@ -576,7 +715,7 @@ func (s *Store) Resolve(location catalog.Location, resolutions []Resolution) (*R
 		apply(targets[index].file, targets[index].stage, resolution.Choice)
 	}
 	s.logger.Debug("conflicts were resolved", "stages", len(resolutions))
-	return s.reportLocked(location), nil
+	return s.reportOf(location, files), nil
 }
 
 // apply records one choice on one stage and clears the finding it resolved.
@@ -652,7 +791,9 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 	return language, nil
 }
 
-// visit reads, parses, maps and compares one file. tracked says whether a
+// visit reads, parses, maps and compares one file, read with
+// ReadImportedSource when imported is set and ReadSource otherwise, and
+// parsed with language's parser. tracked says whether a
 // snapshot for it already exists: a file that is gone is KindNotFound for a
 // first derivation, which derived nothing, and the missing state for one that
 // was tracked, whose last good state stands. staged is whether the file has a
@@ -662,8 +803,16 @@ func (s *Store) languageOf(location catalog.Location) (pipeline.Language, *Error
 // answers the fault with its unparseable flag cleared and the rest of its
 // snapshot as it was: what the parser refused before is not what is on disk
 // now, so it no longer blocks a save. An untracked file gets no snapshot.
-func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, path string, tracked, staged bool) *Error {
-	file, err := s.catalog.ReadSource(location, path)
+func (s *Store) visit(ctx context.Context, location catalog.Location, language pipeline.Language, imported bool, path string, tracked, staged bool) *Error {
+	read := s.catalog.ReadSource
+	if imported {
+		read = s.catalog.ReadImportedSource
+	}
+	parse, wired := s.parsers[language]
+	if !wired {
+		return &Error{Kind: KindUnavailable}
+	}
+	file, err := read(location, path)
 	if err != nil {
 		fault := fromCatalog(err)
 		if fault.Kind == KindNotFound && tracked {
@@ -675,7 +824,7 @@ func (s *Store) visit(ctx context.Context, location catalog.Location, language p
 		return fault
 	}
 	source := []byte(file.Text)
-	result, parseErr := s.parsers[language].Parse(ctx, source)
+	result, parseErr := parse.Parse(ctx, source)
 	if parseErr != nil {
 		s.markParseFailed(location, path, file.SHA256, []string{parserSentence(parseErr)}, false)
 		return nil
@@ -1100,7 +1249,12 @@ func whitespaceBetween(source []byte, one, other block) bool {
 // reportLocked is the pipeline's report from the snapshots as they stand. The
 // caller holds the mutex.
 func (s *Store) reportLocked(location catalog.Location) *Report {
-	files := s.sessions[key(location)]
+	return s.reportOf(location, s.sessions[key(location)])
+}
+
+// reportOf is the report of the files given, which are the location's
+// snapshots of one kind. The caller holds the mutex.
+func (s *Store) reportOf(location catalog.Location, files map[string]*snapshot) *Report {
 	report := &Report{Location: location, Files: make([]File, 0, len(files))}
 	for _, path := range sortedPaths(files) {
 		file := files[path]

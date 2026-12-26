@@ -304,3 +304,13 @@ func (c *Catalog) PinImportable(location Location) (*ImportableDir, error) {
 	}
 	return &ImportableDir{path: dir, release: release}, nil
 }
+
+// pinImportableDirectory is PinImportable in the shape pinPipelineDirectory
+// answers: the pinned directory and the function that releases every pin.
+func (c *Catalog) pinImportableDirectory(location Location) (projectfs.Path, func(), error) {
+	pinned, err := c.PinImportable(location)
+	if err != nil {
+		return projectfs.Path{}, func() {}, err
+	}
+	return pinned.Path(), func() { _ = pinned.Close() }, nil
+}

@@ -38,7 +38,7 @@ func (s *Store) Apply(location catalog.Location, revision string) (*Report, erro
 		return nil, &Error{Kind: KindChanged}
 	}
 	var report *Report
-	err := s.catalog.WithFiles(location, func(files *catalog.Files) error {
+	err := s.withFiles(location, stored.Imported, func(files *catalog.Files) error {
 		currents := make([]catalog.Current, len(stored.Files))
 		var drift []Drift
 		for index, file := range stored.Files {
@@ -60,7 +60,7 @@ func (s *Store) Apply(location catalog.Location, revision string) (*Report, erro
 		if err := files.Verify(); err != nil {
 			return err
 		}
-		snapshot := storedSnapshot{Version: storeVersion, Root: location.Root, Directory: location.Directory, Taken: s.now().UTC()}
+		snapshot := storedSnapshot{Version: storeVersion, Root: location.Root, Directory: location.Directory, Imported: stored.Imported, Taken: s.now().UTC()}
 		for index, file := range stored.Files {
 			entry := snapshotFile{Path: file.Path, BeforeAbsent: !currents[index].Present, Before: currents[index].Data}
 			if !file.Delete {
@@ -169,7 +169,7 @@ func (s *Store) Restore(location catalog.Location, id string) (*Report, error) {
 		return nil, &Error{Kind: KindNotFound}
 	}
 	var report *Report
-	err := s.catalog.WithFiles(location, func(files *catalog.Files) error {
+	err := s.withFiles(location, snapshot.Imported, func(files *catalog.Files) error {
 		restore := make([]bool, len(snapshot.Files))
 		var drift []Drift
 		for index, file := range snapshot.Files {
