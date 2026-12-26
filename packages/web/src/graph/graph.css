@@ -39,3 +39,36 @@
   border-left: 3px solid CanvasText;
   padding-left: 0.5rem;
 }
+
+/* What the last run found on a block (#36): above the node's top right
+   edge, outside the card (which hides overflow), its status slot (the
+   runtime badge's), the selection outline (3px out) and the code panel
+   hanging below a custom-code card. Absolute in the node's own element, so
+   no node changes size. The word carries the meaning; the colour, the
+   status badge's down and pending pairs, only repeats it. */
+.finding-mark {
+  --finding-ink: light-dark(#d1242f, #f85149);
+  --finding-surface: light-dark(#ffebe9, #25171c);
+  --finding-border: light-dark(#ff8182, #da3633);
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 5px);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 0.4rem;
+  border: 1px solid var(--finding-border);
+  border-radius: 999px;
+  background: var(--finding-surface);
+  color: var(--finding-ink);
+  font-family: system-ui, sans-serif;
+  font-size: 0.7rem;
+  line-height: 1.4;
+}
+
+.finding-mark[data-level='warning'] {
+  --finding-ink: light-dark(#9a6700, #d29922);
+  --finding-surface: light-dark(#fff8c5, #272115);
+  --finding-border: light-dark(#d4a72c, #9e6a03);
+}

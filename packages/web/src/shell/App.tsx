@@ -158,7 +158,7 @@ import {
   type DeployController,
 } from '../deploy/controller.ts';
 import { DeployPanel } from '../deploy/DeployPanel.tsx';
-import { findingCounts } from '../deploy/findings.ts';
+import { findingCounts, findingMarks } from '../deploy/findings.ts';
 import { deployWords, lastRunFindings } from '../deploy/words.ts';
 import {
   createLogsController,
@@ -1011,6 +1011,15 @@ export function Shell(props: {
       ),
     [openedStatus, offline],
   );
+  // What the last run found, by node id (#36), placed on the pipeline as
+  // edited; none when there is nothing to mark.
+  const lastFindings = deployState?.report?.findings ?? null;
+  const findingsByNode = useMemo(() => {
+    if (pipeline === null || lastFindings === null) return null;
+    if (lastFindings.length === 0) return null;
+    const marks = findingMarks(pipeline, lastFindings);
+    return marks.size === 0 ? null : marks;
+  }, [pipeline, lastFindings]);
   const statusLine =
     openedStatus === null ? null : (
       <StatusLine view={openedStatus} offline={offline} />
@@ -1029,6 +1038,7 @@ export function Shell(props: {
         onEdit={onEdit}
         {...(code === undefined ? {} : { code })}
         {...(statusBadge === null ? {} : { status: statusBadge })}
+        {...(findingsByNode === null ? {} : { findings: findingsByNode })}
       />
     );
   // How many files are staged and how many snapshots there are, with the
