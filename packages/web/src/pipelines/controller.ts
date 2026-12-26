@@ -31,7 +31,11 @@ import type {
   PipelinesError,
 } from '@kpv/schema';
 
-import type { AgentClient, AgentResult } from '../api/client.ts';
+import {
+  isPipelinesError,
+  type AgentClient,
+  type AgentResult,
+} from '../api/client.ts';
 import type { RequestProblem } from '../connection/describe.ts';
 import { samePipeline, schemaIssues } from '../graph/edit.ts';
 import {
@@ -377,7 +381,7 @@ export function createPipelinesController(
           });
           return;
         }
-        if (result.kind === 'error') {
+        if (result.kind === 'error' && isPipelinesError(result.error)) {
           set({
             saving: false,
             saveFailure:
@@ -385,6 +389,13 @@ export function createPipelinesController(
                 ? { kind: 'changed' }
                 : { kind: 'error', error: result.error },
           });
+          return;
+        }
+        if (result.kind === 'error') {
+          // A conflict gate's answer (#44) has no words here yet: it stays
+          // the general failure it was before the client could read it.
+          const problem = { kind: 'failed' as const, status: result.status };
+          set({ saving: false, saveFailure: { kind: 'problem', problem } });
           return;
         }
         const problem = problemOf(result) ?? { kind: 'unreachable' as const };

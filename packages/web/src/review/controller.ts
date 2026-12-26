@@ -8,13 +8,18 @@
 // them (shell/sources.ts).
 
 import type {
+  ConflictError,
   PipelineLocation,
   WorkcopyError,
   WorkcopyReport,
   WorkcopyReview,
 } from '@kpv/schema';
 
-import type { AgentClient, AgentResult } from '../api/client.ts';
+import {
+  isWorkcopyError,
+  type AgentClient,
+  type AgentResult,
+} from '../api/client.ts';
 import type { RequestProblem } from '../connection/describe.ts';
 
 export type ReviewAction = 'apply' | 'restore' | 'discard' | 'remove';
@@ -119,7 +124,7 @@ export function createReviewController(
 
   const send = <T>(
     action: ReviewAction,
-    request: () => Promise<AgentResult<T, WorkcopyError>>,
+    request: () => Promise<AgentResult<T, WorkcopyError | ConflictError>>,
     done: (value: T) => void,
   ) => {
     if (client === null || !state.online || state.busy !== null) return;
@@ -128,8 +133,12 @@ export function createReviewController(
       if (result.kind === 'ok') {
         set({ busy: null });
         done(result.value);
-      } else if (result.kind === 'error') {
+      } else if (result.kind === 'error' && isWorkcopyError(result.error)) {
         set({ busy: null, failure: { action, error: result.error } });
+      } else if (result.kind === 'error') {
+        // A conflict gate's answer (#44) has no words here yet: it stays
+        // the general failure it was before the client could read it.
+        set({ busy: null, problem: { kind: 'failed', status: result.status } });
       } else {
         set({ busy: null, problem: problemOf(result) });
       }
