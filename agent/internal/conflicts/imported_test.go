@@ -123,8 +123,14 @@ func TestAFirstDeriveImportedFindsNothingAndAnExternalEditIsAutoUpdated(t *testi
 		finding.Graph["topic"] != "orders" || finding.Source["topic"] != "orders.v2" || again.Blocked {
 		t.Fatalf("the external edit: %+v", again)
 	}
-	// The update was taken: the next check finds the two sides equal.
+	// DeriveImported took no update, because its caller shows nobody the
+	// report: the next check reports it once and takes it, and the one after
+	// finds the two sides equal.
 	report, err := w.store.Check(context.Background(), w.app, nil)
+	if err != nil || onlyFinding(t, fileOf(t, report, "main.go")).Outcome != AutoUpdated {
+		t.Fatalf("Check after the derivation: %+v, %v", report, err)
+	}
+	report, err = w.store.Check(context.Background(), w.app, nil)
 	if err != nil || len(fileOf(t, report, "main.go").Findings) != 0 {
 		t.Fatalf("Check after the update: %+v, %v", report, err)
 	}
@@ -144,8 +150,8 @@ func TestTheSameEditInAStagedImportedFileIsAStagedChangeConflict(t *testing.T) {
 	if finding.Outcome != Conflict || finding.Reason != ReasonStagedChange || !report.Blocked {
 		t.Fatalf("a staged file's external edit: %+v", report)
 	}
-	// The import's conflict is resolved in the import.
-	resolved, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}})
+	// The import's conflict is resolved in the import, through a writer.
+	resolved, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}}, w.projectWriter(t))
 	if err != nil || resolved.Blocked || hasConflict(fileOf(t, resolved, "main.go")) {
 		t.Fatalf("Resolve = %+v, %v", resolved, err)
 	}
@@ -209,7 +215,7 @@ func TestAnImportWithNothingTrackedIsAnEmptyReport(t *testing.T) {
 			t.Fatalf("%s on a missing directory: %v", name, err)
 		}
 	}
-	_, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}})
+	_, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}}, nil)
 	if KindOf(err) != KindNotFound {
 		t.Fatalf("a resolve in an import with nothing tracked: %v", err)
 	}
@@ -258,7 +264,7 @@ func TestAPipelineYAMLThatAppearsLaterEndsTheImport(t *testing.T) {
 	if err != nil || len(report.Files) != 0 || report.Blocked {
 		t.Fatalf("Check in the new pipeline: %+v, %v", report, err)
 	}
-	if _, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}}); KindOf(err) != KindNotFound {
+	if _, err := w.store.Resolve(w.app, []Resolution{{Path: "main.go", BlockID: "kafkaSource-1", Choice: KeepSource}}, nil); KindOf(err) != KindNotFound {
 		t.Fatalf("a resolve of the import's file in the pipeline: %v", err)
 	}
 

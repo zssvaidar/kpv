@@ -151,7 +151,7 @@ func (g *guard) conflictsResolveRoute() http.HandlerFunc {
 			writeConflictError(w, &conflicts.Error{Kind: conflicts.KindInvalid})
 			return
 		}
-		report, err := g.conflicts.Resolve(location, resolutions)
+		report, err := g.conflicts.Resolve(location, resolutions, nil)
 		if err != nil {
 			g.logger.Debug("conflicts were not resolved", "kind", string(conflicts.KindOf(err)))
 			writeConflictError(w, err)

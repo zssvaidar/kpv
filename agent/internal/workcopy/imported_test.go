@@ -451,3 +451,90 @@ func (w *world) pipelineAt(root, name string) (string, catalog.Location) {
 	write(w.t, filepath.Join(root, name, "src", "main.py"), "print('hi')\n")
 	return root, catalog.Location{Root: root, Directory: name}
 }
+
+// sha is the SHA-256 of text, as a basis names it.
+func sha(text string) string { return digest([]byte(text)) }
+
+// A change with a basis is staged only while the project file and the staged
+// text are still what it was derived from, and its base then moves to the
+// project file as it is now, so an apply after an outside edit goes through
+// once the text has been derived again from that edit.
+func TestABasisIsCheckedAndMovesTheBase(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	root, location := w.imported()
+	main := filepath.Join(root, "app", "src", "main.py")
+	before := sourcetest.Snapshot(t, root)
+
+	// A basis that matches: nothing staged yet, the project as it is.
+	w.stageImported(location, Change{Path: "src/main.py", Text: []byte("one\n"), Basis: &Basis{Project: sha("print('hi')\n")}})
+	if got := w.review(location).Files[0]; got.State != Ready || string(got.Base) != "print('hi')\n" || string(got.Staged) != "one\n" {
+		t.Fatalf("the first staged text: %+v", got)
+	}
+
+	// The staged text changed: the basis names a text that is no longer
+	// staged, and nothing is staged.
+	_, err := w.store.StageImported(location, Change{Path: "src/main.py", Text: []byte("two\n"), Basis: &Basis{Project: sha("print('hi')\n")}})
+	_ = kindIs(t, err, KindChanged)
+	if got := w.review(location).Files[0]; string(got.Staged) != "one\n" {
+		t.Fatalf("a refused basis staged %q", got.Staged)
+	}
+
+	// The project file changed: the same.
+	write(t, main, "edited outside\n")
+	_, err = w.store.StageImported(location, Change{Path: "src/main.py", Text: []byte("two\n"), Basis: &Basis{Project: sha("print('hi')\n"), Staged: sha("one\n")}})
+	_ = kindIs(t, err, KindChanged)
+	if got := w.review(location).Files[0]; got.State != Changed {
+		t.Fatalf("the staged file after the outside edit: %+v", got)
+	}
+
+	// Derived again from the outside edit, the base moves to it, and the
+	// apply then goes through.
+	revision := w.stageImported(location, Change{Path: "src/main.py", Text: []byte("edited outside, and by the graph\n"),
+		Basis: &Basis{Project: sha("edited outside\n"), Staged: sha("one\n")}})
+	if got := w.review(location).Files[0]; got.State != Ready || string(got.Base) != "edited outside\n" {
+		t.Fatalf("the base did not move: %+v", got)
+	}
+	report, err := w.store.Apply(location, revision)
+	if err != nil || !report.Complete {
+		t.Fatalf("Apply = %+v, %v", report, err)
+	}
+	if got := readFile(t, main); got != "edited outside, and by the graph\n" {
+		t.Fatalf("src/main.py is %q", got)
+	}
+	sameTree(t, before, sourcetest.Snapshot(t, root), "app/src/main.py")
+}
+
+func TestATextEqualToTheNewBaseUnstages(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	root, location := w.imported()
+	w.stageImported(location, Change{Path: "src/main.py", Text: []byte("one\n"), Basis: &Basis{Project: sha("print('hi')\n")}})
+	write(t, filepath.Join(root, "app", "src", "main.py"), "edited outside\n")
+	w.stageImported(location, Change{Path: "src/main.py", Text: []byte("edited outside\n"), Basis: &Basis{Project: sha("edited outside\n"), Staged: sha("one\n")}})
+	// Nothing is staged and nothing was applied, so the import is not
+	// reviewable at all.
+	_, err := w.store.Review(location)
+	_ = kindIs(t, err, KindNotFound)
+	for _, name := range w.treeFiles() {
+		if strings.HasPrefix(name, copyPrefix) {
+			t.Fatalf("a text equal to the new base is still staged: %v", w.treeFiles())
+		}
+	}
+}
+
+func TestABasisIsOnlyForAnImportedText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	root, location := w.imported()
+	_, pipeline := w.pipelineAt(root, "orders")
+	before := sourcetest.Snapshot(t, root)
+	_, err := w.store.Stage(pipeline, Change{Path: "src/main.py", Text: []byte("x\n"), Basis: &Basis{Project: sha("print('hi')\n")}})
+	_ = kindIs(t, err, KindInvalid)
+	_, err = w.store.StageImported(location, Change{Path: "src/old.py", Delete: true, Basis: &Basis{Project: sha("old\n")}})
+	_ = kindIs(t, err, KindInvalid)
+	if files := w.treeFiles(); len(files) != 0 {
+		t.Fatalf("a refused basis stored %v", files)
+	}
+	sameTree(t, before, sourcetest.Snapshot(t, root))
+}

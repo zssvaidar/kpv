@@ -117,6 +117,18 @@ type Change struct {
 	Path   string
 	Text   []byte
 	Delete bool
+	// Basis is what Text was derived from, given only to StageImported and
+	// never with Delete. With it the change is staged only when the project
+	// file and the staged text still are what Text was derived from, and the
+	// file's base then becomes the project file as it is now.
+	Basis *Basis
+}
+
+// Basis is what a staged text was derived from: the SHA-256 of the project
+// file ("" for no file) and of the text staged for the path ("" when nothing
+// is staged there).
+type Basis struct {
+	Project, Staged string
 }
 
 // Summary is one working copy as List answers it.
@@ -502,7 +514,9 @@ func (s *Store) saveCopy(location catalog.Location, stored *storedCopy) error {
 // staged keeps the base it was first staged from. A change back to its base,
 // or a deletion of a file that was never there, unstages the path; a
 // deletion of a file that is not there and not staged is KindNotFound. More
-// than MaxFiles staged is KindTooMany. With no store, KindUnavailable.
+// than MaxFiles staged is KindTooMany. With no store, KindUnavailable. A
+// change with a Basis is KindInvalid here, and so is one with a Basis and
+// Delete for StageImported.
 func (s *Store) Stage(location catalog.Location, changes ...Change) (string, error) {
 	return s.stage(location, false, changes)
 }
@@ -549,6 +563,9 @@ func (s *Store) stage(location catalog.Location, imported bool, changes []Change
 		if catalog.IsPipelineFile(change.Path) && (change.Delete || imported) {
 			return "", &Error{Kind: KindReserved}
 		}
+		if change.Basis != nil && (!imported || change.Delete) {
+			return "", &Error{Kind: KindInvalid}
+		}
 		if change.Delete {
 			if len(change.Text) != 0 {
 				return "", &Error{Kind: KindInvalid}
@@ -580,7 +597,12 @@ func (s *Store) stage(location catalog.Location, imported bool, changes []Change
 				}
 			}
 			base := ""
-			if index >= 0 {
+			if change.Basis != nil {
+				if err := checkBasis(files, change, stored, index); err != nil {
+					return err
+				}
+				base = change.Basis.Project
+			} else if index >= 0 {
 				base = stored.Files[index].Base
 			} else {
 				current, err := files.Read(change.Path)
@@ -626,6 +648,37 @@ func (s *Store) stage(location catalog.Location, imported bool, changes []Change
 	s.clearLost(location)
 	s.logger.Debug("changes were staged", "files", len(stored.Files))
 	return stored.Revision, nil
+}
+
+// checkBasis checks a change's Basis against the project file as it is now
+// and the text staged for its path (index, -1 for none): KindChanged when
+// either is no longer what the text was derived from. A file that cannot be
+// read answers its kind. The caller holds the store's lock and the catalog's
+// files.
+func checkBasis(files *catalog.Files, change Change, stored *storedCopy, index int) error {
+	current, err := files.Read(change.Path)
+	if err != nil {
+		return err
+	}
+	if current.Kind != "" {
+		return &catalog.Error{Kind: current.Kind}
+	}
+	project := ""
+	if current.Present {
+		project = digest(current.Data)
+	}
+	staged := ""
+	if index >= 0 {
+		staged = digest(stored.Files[index].Data)
+		if stored.Files[index].Delete {
+			// A staged deletion is no text a basis can name.
+			staged = "deleted"
+		}
+	}
+	if project != change.Basis.Project || staged != change.Basis.Staged {
+		return &Error{Kind: KindChanged}
+	}
+	return nil
 }
 
 // stateOf is what current is against a base hash ("" for no file).
