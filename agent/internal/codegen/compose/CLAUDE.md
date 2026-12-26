@@ -22,11 +22,11 @@ Dockerfile builds belongs to this slice — that proof is #20/#32's.
   string) and directory (`""` when the root is itself the pipeline), and
   `#70`'s generated service builds it per locate through the always-on
   factory `cmd/agent` wires. Output bytes are a function of that captured
-  pair plus `model.ID` and of nothing else — language, topics, steps,
-  connections, name, runtime configuration and block ids all proven
-  byte-invariant by test, including a re-parsed changed-steps model
-  regenerating unchanged. No filesystem, hostname, time or map order
-  reaches a byte
+  pair, `model.ID` and `model.RuntimeConfiguration.NetworkMode`, and of
+  nothing else — language, topics, steps, connections, name, block ids and
+  every other runtime-configuration field all proven byte-invariant by
+  test in both modes, including a re-parsed changed-steps model regenerating
+  unchanged. No filesystem, hostname, time or map order reaches a byte
 
 ## Naming: ProjectName, deploy's surface
 
@@ -58,7 +58,7 @@ sanitize(pipelineID) + "-" + 12 hex of sha256(root ‖ NUL ‖ directory ‖ NUL
 ## The emitted file
 
 Exactly `compose.yaml`, from the fixed template (Compose v2, no top-level
-`version:`):
+`version:`), with one shape per network mode. In docker mode:
 
 ```yaml
 name: <project>
@@ -71,10 +71,26 @@ services:
     env_file: ../.env
     container_name: <project>-container
     networks: [<project>-net]
+    extra_hosts: ['host.docker.internal:host-gateway']
 networks:
   <project>-net:
     name: <project>-net
     driver: bridge
+```
+
+In host mode:
+
+```yaml
+name: <project>
+services:
+  <project>:
+    build:
+      context: ..
+      dockerfile: generated/Dockerfile
+    image: <project>:latest
+    env_file: ../.env
+    container_name: <project>-container
+    network_mode: host
 ```
 
 - `context: ..` is the pipeline directory (`generated/`'s parent) and
@@ -84,12 +100,20 @@ networks:
 - `env_file` names the pipeline-root `.env`; no environment values are
   inlined anywhere, and nothing here runs `docker compose config` (which
   would expand them)
-- the bridge network is explicit, with its `name` spelled out. No `ports:`
-  anywhere — asserted absent: the pipeline model has no port field today,
-  so "unless explicitly configured" (#21) has no source; a future port
-  field is a model/schema decision, not a template tweak
+- docker mode's bridge network is explicit, with its `name` spelled out;
+  host mode names no network and no `extra_hosts`. Docker mode always emits
+  `extra_hosts: ['host.docker.internal:host-gateway']`, because the
+  generator sees no connection address and cannot know whether a bootstrap
+  is loopback; the name is there for `connectionenv`'s translation of one,
+  and it costs nothing when no address uses it. No `ports:` anywhere in
+  either mode — asserted absent: the pipeline model has no port field
+  today, so "unless explicitly configured" (#21) has no source; a future
+  port field is a model/schema decision, not a template tweak
 - no connection name, bootstrap address, credential, topic, step id or
-  expression literal reaches a byte (connection-invariance test)
+  expression literal reaches a byte (connection-invariance test, both
+  modes)
+- a `networkMode` that is neither `docker` nor `host` is refused with
+  `compose generator: unknown network mode` and emits no file
 
 ## The tests
 
@@ -100,12 +124,16 @@ networks:
   non-collision from parsed emitted YAML, byte-identity across model
   variation, and a root-is-itself-the-pipeline run
 - the emitted YAML is parsed with `yaml.v3` and held to exactly the
-  structure above, plus a golden fixture (`testdata/golden/compose.yaml`)
-  for fixed inputs; `ProjectName` has its own table for the inputs no
-  pipeline fixture can produce (empty directory, boundary lengths, off-
-  pattern IDs). No Docker and no network are needed: Compose semantics
-  beyond structure — context and env-file resolution, `up` behaviour — are
-  proven only in #32's docker tests
+  structure above per mode, plus two golden fixtures for fixed inputs,
+  `testdata/golden/compose.yaml` (docker) and
+  `testdata/golden/compose.host.yaml` (host); `ProjectName` has its own
+  table for the inputs no pipeline fixture can produce (empty directory,
+  boundary lengths, off-pattern IDs). The bytes are held invariant across
+  topics, steps, connections, language, name and the rest of the model in
+  both modes, and to change only with the mode and `(root, directory, ID)`.
+  No Docker and no network are needed: Compose semantics beyond structure
+  — context and env-file resolution, `up` behaviour — are proven only in
+  #32's docker tests
 - selection through the generated service (no false orphan/unowned for
   `compose.yaml`, Resolve regenerating it when the ID changes) is tested in
   `internal/generated` (`TestComposeJoinsTheSelection`), with a fixture

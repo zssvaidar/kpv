@@ -40,8 +40,17 @@ what the canonical client saw, never a promise about a Go deploy.
 ## Credentials and the env file
 
 - The stored connection's variables come only from
-  `connectionenv.Variables(runtimecontract.Source, connection)`; the probe
-  never builds a Kafka client configuration itself.
+  `connectionenv.VariablesIn(connectionenv.NetworkDocker, runtimecontract.Source, connection)`;
+  the probe never builds a Kafka client configuration itself.
+  The check answers for docker mode, the default: a stored loopback bootstrap
+  host (`localhost` in any case, `127.0.0.1`, `[::1]`) is written as
+  `host.docker.internal` with its port, as a docker-mode deploy writes it,
+  and `process.DockerRunProbe` gives the container the fixed
+  `--add-host host.docker.internal:host-gateway` pair. A connection belongs
+  to no pipeline, so it has no mode of its own and host mode is not checked
+  separately; the translations do not appear in the result. The host-side
+  attempt below keeps the stored addresses, where `localhost` means this
+  computer.
 - `envBytes` is the one place this package calls `Reveal`
   (`source_test.go` holds that). It writes one `KEY=value` line per variable
   in name order to `<scratch>/probe-<12 hex>.env`, a 0600 file in the private
@@ -83,10 +92,12 @@ Inside the container the script runs three phases, all inside `RunTimeout`:
 every seed is tried over TCP at the same time (5 s per socket, 10 s
 overall), then one metadata request (15 s), then every address the brokers
 advertised at the same time (3 s overall; a seed that already answered is
-not tried again). Name resolution ignores the socket timeout, so the overall
-bound of a phase is what bounds it, and an address with no answer by then
-counts as `timeout`. The host attempt (`reachableFromHost` below) comes after
-the container is gone and has its own `HostReachTimeout` (3 s).
+not tried again, and at most 64 advertised addresses are tried in broker id
+order, `MAX_TRIED`; a seed that answered uses up none of those places). Name
+resolution ignores the socket timeout, so the overall bound of a phase is
+what bounds it, and an address with no answer by then counts as `timeout`.
+The host attempt (`reachableFromHost` below) comes after the container is
+gone and has its own `HostReachTimeout` (3 s).
 
 The check is read-only: the script fetches metadata, probes TCP
 reachability to the seed and the advertised broker hosts, and never produces,
@@ -104,9 +115,11 @@ broker text stays inside the container and is never relayed.
   schema's `$defs/advertisedAddress`, at most 261 characters; a value outside
   the pattern is left out, never changed. At most eight (`MAX_ADVERTISED`,
   `MaxAdvertised`), in broker id order, one per broker id and no address
-  twice. Go checks the list again (`advertisedOf`) and answers `io` for an
-  empty, null or longer list, an entry outside the pattern, or a list beside
-  any other outcome.
+  twice; only the first 64 unreachable advertised addresses are tried
+  (`MAX_TRIED`), so a broker advertising more cannot extend the run. Go
+  checks the list again (`advertisedOf`) and answers `io` for an empty, null
+  or longer list, an entry outside the pattern, or a list beside any other
+  outcome.
 - The client's `debug` setting is exactly `"metadata"`: it logs the brokers
   the seed advertised, also when the request then fails. `"all"`, `"conf"`
   or `"security"` would log the configuration, credentials included
@@ -124,15 +137,17 @@ When the metadata request fails, the script decides in this order:
    that name each advertised broker with its `NodeId`: if one of those
    addresses does not answer within the advertised bound, the answer is
    `advertisedListener` with those addresses.
-3. The words of the error and the log, with the debug lines, thread names
-   (`[thrd:...]`) and broker names (`sasl_ssl://...` and the like) removed
-   (`for_classify`): "ssl", "certificate" or "tls" is `tls`, then
-   "authentication", "sasl" or "invalid credentials" is `auth`, and anything
-   else is `advertisedListener`. The names are removed because on every
-   SASL or TLS connection each log line's thread and broker names hold
-   "sasl" or "ssl", and the debug lines can hold any of the words, so with
-   them a wrong password on SASL_SSL read as a TLS failure. Only what
-   librdkafka says happened may decide.
+3. The words of the error and the log: the metadata debug lines are removed
+   from the log, and thread names (`[thrd:...]`) and broker names
+   (`sasl_ssl://...` and the like) are removed from both the log
+   (`for_classify`) and the error text (`classify`): "ssl", "certificate" or
+   "tls" is `tls`, then "authentication", "sasl" or "invalid credentials" is
+   `auth`, and anything else is `advertisedListener`. The names are removed
+   because on every SASL or TLS connection each log line's thread and broker
+   names hold "sasl" or "ssl", the error text can carry a broker name too,
+   and the debug lines can hold any of the words, so with them a wrong
+   password on SASL_SSL read as a TLS failure. Only what librdkafka says
+   happened may decide.
 
 `resultFromScript` refuses an unknown outcome, an outcome the request did not
 allow, a missing topic state for a requested topic, and anything that does
@@ -220,9 +235,8 @@ in `internal/process/CLAUDE.md`.
   `tls-listener-without-tls` entry). This is accepted.
 - A check that ends in `advertisedListener`, `auth` or `tls` can take 16 to
   19 s, because the metadata request uses its whole 15 s before it fails.
-- The page does not show `advertised` or `reachableFromHost` yet, and a
-  `localhost` bootstrap address is not translated to `host.docker.internal`;
-  both are later parts of #45.
+- The page does not show `advertised` or `reachableFromHost` yet; that is a
+  later part of #45.
 
 ## Tests
 
@@ -238,16 +252,21 @@ in `internal/process/CLAUDE.md`.
   relayed stderr and what was written to scratch, and tag/name/topic shapes.
 - `script_test.go`: `probe.py` itself, run by the host's `python3` against
   the stand-in module and a 127.0.0.1 seed: the advertised addresses it
-  reports (id order, the pattern, the cut at eight, a seed left out, one
+  reports (id order, the pattern, the cut at eight, the cut at 64 tried
+  advertised addresses, a seed left out and not using up an attempt, one
   advertised bound for several dead brokers), auth and tls told apart from
-  thread and broker names and debug lines, the bounds, the metadata-only
-  debug setting, PEM values as text, and that no broker text leaves it.
+  thread and broker names and debug lines (in the log and in the error
+  text), the bounds, the metadata-only debug setting, PEM values as text,
+  and that no broker text leaves it.
 - `hostreach_test.go`: the host attempt against a live listener (which
   receives no byte), a closed port, one dead and one live address, and a
   canceled request that returns at once; when the engine asks it
   (only after the script's own `dns` or `timeout`, never after a timed out or
   canceled run), the agent log free of every address, and the agent's check
-  of the script's `advertised` list.
+  of the script's `advertised` list. The env file the container reads names
+  `host.docker.internal` for a stored `localhost` bootstrap and leaves a
+  remote broker unchanged, while the host attempt still receives the stored
+  addresses.
 - `source_test.go`: import allowlist, `net` in `hostreach.go` alone for
   `net.Dialer`, the one `Reveal` call site, the one `process.RunProbe` entry
   point, and the pinned Dockerfile/script versions.
@@ -256,12 +275,17 @@ in `internal/process/CLAUDE.md`.
   daemon. It runs a real container to prove forced removal on timeout, the
   scratch directory empty afterwards, `docker save` layers free of the planted
   password, and `docker inspect` of a running probe carrying the value only in
-  `Config.Env`. The advertised-address and SASL_SSL cases start their own
-  `apache/kafka:4.0.0` brokers,
-  named `kpv-probe-test-<12 hex>` and removed afterwards; they skip when that
-  image is not on the machine and never pull it.
+  `Config.Env`. The advertised-address, SASL_SSL and docker-mode cases start
+  their own `apache/kafka:4.0.0` brokers, named `kpv-probe-test-<12 hex>` or
+  `kpv45-test-probe-kafka-<12 hex>` and removed afterwards; they skip when
+  that image is not on the machine and never pull it.
   `TestLiveTheCheckNamesTheAdvertisedAddress` reads the advertised address
   after metadata answered and after it failed, and a healthy broker;
+  `TestLiveTheCheckReachesAHostBrokerAsDockerModeDoes` starts one broker
+  advertising `host.docker.internal` and one advertising `localhost`, both
+  published on all interfaces, and holds that a stored `localhost` bootstrap
+  is `ok` against the first and `advertisedListener` with exactly
+  `localhost:<port>` against the second;
   `TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap` a listener on the
   host's 127.0.0.1, a closed port and a name that does not resolve;
   `TestLiveTheCheckTellsAWrongPasswordFromATLSFailure` a SASL_SSL broker with

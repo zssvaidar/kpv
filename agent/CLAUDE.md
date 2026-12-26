@@ -173,7 +173,8 @@ parsers as values.
   `cmd/agent` (`pythonparser.New`, `tsparser.New`, `goparser.New` paired
   by pipeline language), so no parser package is imported here. It is on
   `processImporters` for `process.RunCompose`,
-  `process.RunComposeStreaming` and `process.RunComposeFollowing`.
+  `process.RunComposeStreaming`, `process.RunComposeFollowing` and
+  `process.RemoveProjectNetwork`.
   Slice 2's streaming publishes through deploy's own `Publisher` seam
   (`stream.go`), and container logs (#34, slice 1) through the separate
   one-method `LogPublisher` seam (`logs.go`): `httpapi.New` backs both
