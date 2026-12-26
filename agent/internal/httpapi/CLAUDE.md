@@ -338,7 +338,15 @@ generation, lines}` or `{event: "ended", generation, seq, reason}`
   end-to-end route over a fake docker, `deploy_streaming_test.go` the
   status/cancel routes and the adapter over the real channel;
   `deploy_fixtures_test.go` holds the shared fixtures, including the
-  step order of each operation and the finding level/kind/block-id pairings
+  step order of each operation and the finding level/kind/block-id pairings.
+  The block id rule (`findingMayOmitBlock`, the same as `reportPaired`'s
+  in `deploy-fixtures.test.ts`): a finding without `blockId` is allowed
+  for kind `schema`, and for kind `connection` only when its message is
+  exactly the reserved-name sentence, `^the pipeline lists KPV_[A-Z0-9_]+,
+which is reserved for its connections, as an environment variable$`;
+  every other finding needs one. `deploy_test.go` takes each validation
+  finding kind but `schema` through the POST (Python only, under the fake
+  docker's `PATH`)
 
 The import endpoints (`importer.go`, #96, slice B)
 

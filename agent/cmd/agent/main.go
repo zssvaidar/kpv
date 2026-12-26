@@ -133,12 +133,20 @@ func start(out io.Writer, logger *slog.Logger) (*httpapi.Server, error) {
 	// beside compose (#21) and the image generator (#20) from the
 	// always-on factory — plus compose's ProjectName as its namer and
 	// the connection environment mapping (#68) over the connection
-	// store and the .env writer.
+	// store and the .env writer. Its pre-deploy validation (#36) parses
+	// each custom-code file, never running it, with one parser per
+	// pipeline language, built as the conflict store builds its own:
+	// Python's sidecar (#38), TypeScript's (#39) and Go's in-process
+	// parser (#40). deploy.New refuses a generator language without one.
 	mapping := connectionenv.New(store, secrets.New(guard, logger))
 	deployer, err := deploy.New(pipelines, guard, []deploy.LanguageGenerator{
 		{Language: pipeline.LanguagePython, Generator: codegenpython.New()},
 		{Language: pipeline.LanguageTypescript, Generator: codegentypescript.New()},
 		{Language: pipeline.LanguageGo, Generator: codegengolang.New()},
+	}, []deploy.LanguageParser{
+		{Language: pipeline.LanguagePython, Parser: pythonparser.New(parser.Options{})},
+		{Language: pipeline.LanguageTypescript, Parser: tsparser.New(parser.Options{})},
+		{Language: pipeline.LanguageGo, Parser: goparser.New(parser.Options{})},
 	}, func(location catalog.Location) []codegen.Generator {
 		return []codegen.Generator{codegencompose.NewFor(location.Root, location.Directory), codegenimage.New()}
 	}, codegencompose.ProjectName, mapping, logger)

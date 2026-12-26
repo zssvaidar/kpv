@@ -454,7 +454,7 @@ func TestRecreateThatFailsBeforeTheDownLeavesTheContainerAlone(t *testing.T) {
 			}
 		}, ProblemValidationFailed, []string{"prerequisites:ok", "validation:failed", "environment:skipped", "generate:skipped", "down:skipped", "up:skipped", "cleanup:skipped"}},
 		{"environment", func(t *testing.T, tree *deployTree) {
-			tree.writePipeline(t, "no-such-connection", "dst-conn")
+			appendUserLine(t, tree.pipe, "KPV_SOURCE_BOOTSTRAP_SERVERS=mine")
 		}, ProblemEnvironmentRefused, []string{"prerequisites:ok", "validation:ok", "environment:failed", "generate:skipped", "down:skipped", "up:skipped", "cleanup:skipped"}},
 		{"conflicts", func(t *testing.T, tree *deployTree) {
 			if err := os.WriteFile(filepath.Join(tree.pipe, "generated", "runtime.txt"), []byte("my hand edit\n"), 0o644); err != nil {
@@ -473,6 +473,10 @@ func TestRecreateThatFailsBeforeTheDownLeavesTheContainerAlone(t *testing.T) {
 			report := mustRecreate(t, tree)
 			wantSteps(t, report, c.steps...)
 			wantProblem(t, report, c.kind, "")
+			if c.kind == ProblemEnvironmentRefused && (report.Problem.Variable != "KPV_SOURCE_BOOTSTRAP_SERVERS" ||
+				report.Problem.BlockID != "source" || report.Problem.Connection != "src-conn") {
+				t.Errorf("problem is %+v, want the variable, block source and connection src-conn", report.Problem)
+			}
 			if got := upsAndDowns(t, tree); len(got) != 0 {
 				t.Errorf("the recreate ran %v, want neither a down nor an up", got)
 			}

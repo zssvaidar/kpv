@@ -29,7 +29,7 @@ export type DeployStepStatus = 'ok' | 'failed' | 'skipped';
  */
 export type DeployFindingLevel = 'error' | 'warning';
 /**
- * Which pre-deploy check a finding came from: schema is pipeline schema validation (pipeline.Validate, duplicate step identifiers included); requiredConfig is a required configuration the schema does not state; connection is a connection reference that does not resolve to a usable connection; syntax is custom-code text that does not parse; syntaxUnchecked is a syntax check that could not run because the language's toolchain is absent; source is a custom-code file the agent could not read. Slice 1 emits schema and requiredConfig only; the rest arrive with slice 2.
+ * Which pre-deploy check a finding came from: schema is pipeline schema validation (pipeline.Validate, duplicate step identifiers included); requiredConfig is a required configuration the schema does not state, or an expression or field path that does not parse; connection is a connection reference that does not resolve to a usable connection, or a reserved environment variable name in the pipeline; syntax is custom-code text that does not parse; syntaxUnchecked is a syntax check that could not run: its program is absent, crashed or timed out, or it failed on the file itself; source is a custom-code file the agent could not read.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployFindingKind".
@@ -42,7 +42,7 @@ export type DeployFindingKind =
   | 'syntaxUnchecked'
   | 'source';
 /**
- * Why an operation that ran did not complete: validationFailed is the pre-deploy validation reporting at least one error-level finding, listed in findings, which stops the deploy or recreate before the environment write and generation, touching no image, container or broker; conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy or recreate before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment mapping refusing (a dangling connection, a missing bootstrap variable, a reserved name, a value that cannot be written to one variable), which stops the deploy or recreate before anything is generated and names the variable, block and connection it is about, never a value; downFailed is the compose down of a stop or a recreate failing, so the container may still be running, and a recreate went no further (a failed cleanup is not downFailed); upFailed is the compose up run failing; in a recreate the old container is already gone, and after a failed up the cleanup step's down has already been attempted.
+ * Why an operation that ran did not complete: validationFailed is the pre-deploy validation reporting at least one error-level finding, listed in findings, which stops the deploy or recreate before the environment write and generation, touching no image, container or broker; conflicts is generated files that may not be overwritten (a hand-edited generated file among them), which stops the deploy or recreate before anything is built, with every conflicted path in paths; generatorFailed is a generator error inside generation, with its generator named; generateFailed is any other generation failure — refused generator paths, a manifest or generated/ problem, a guard refusal, a write that failed part-way — with the reported paths when there are any; environmentRefused is the connection environment write refusing on what validation cannot see without the .env (a missing bootstrap variable, a user line on a name its connections reserve), on a connection changed between validation and the write, or a run canceled after validation and before the write (with no other field); it stops the deploy or recreate before anything is generated and names the variable, block and connection it is about when it has them, never a value; a dangling connection, a value that cannot be written to one variable and a reserved name in the pipeline are found by validation instead, as connection findings; downFailed is the compose down of a stop or a recreate failing, so the container may still be running, and a recreate went no further (a failed cleanup is not downFailed); upFailed is the compose up run failing; in a recreate the old container is already gone, and after a failed up the cleanup step's down has already been attempted.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployProblemKind".
@@ -204,7 +204,7 @@ export interface DeployStep {
   output?: string;
 }
 /**
- * One finding of the pre-deploy validation (#36): structured data, never a formatted string, quoting no credential value, no file content and no absolute path. level is error (blocks the deploy) or warning (deployment proceeds). kind names the check that produced it: schema (pipeline schema validation, including duplicate step identifiers), requiredConfig (a required configuration beyond the schema's own rules missing), connection (a connection reference that does not resolve; slice 2), syntax (custom-code syntax that does not parse; slice 2), syntaxUnchecked (a syntax check that cannot run because its language toolchain is absent, a warning only; slice 2) or source (a custom-code file that cannot be read; slice 2). Slice 1 emits schema and requiredConfig findings only. blockId names the block the finding belongs to; it is absent for a pipeline-level finding, never pointed at an arbitrary block.
+ * One finding of the pre-deploy validation (#36): structured data, never a formatted string, quoting no credential value, no file content and no absolute path. level is error (blocks the deploy) or warning (deployment proceeds). kind names the check that produced it: schema (pipeline schema validation, including duplicate step identifiers), requiredConfig (a required configuration beyond the schema's own rules missing, or an expression or field path that does not parse), connection (a connection reference that does not resolve to a usable connection, or a reserved environment variable name in the pipeline), syntax (custom-code syntax that does not parse), syntaxUnchecked (a syntax check that could not run: its program is absent, crashed or timed out, or it failed on the file itself; a warning only) or source (a custom-code file that cannot be read). blockId names the block the finding belongs to; it is absent for a schema finding about the pipeline and for a connection finding about a reserved environment variable name, and never points at an arbitrary block.
  *
  * This interface was referenced by `DeployRequest`'s JSON-Schema
  * via the `definition` "deployFinding".
@@ -213,11 +213,11 @@ export interface DeployFinding {
   level: DeployFindingLevel;
   kind: DeployFindingKind;
   /**
-   * The id of the block the finding belongs to. Absent when the finding belongs to the pipeline rather than a block.
+   * The id of the block the finding belongs to. Absent for a schema finding about the pipeline rather than a block, and for a connection finding about a reserved environment variable name, which the pipeline lists; present on every other finding.
    */
   blockId?: string;
   /**
-   * A fixed sentence for the finding's kind and cause, the same for every finding of that kind and cause.
+   * A fixed sentence for the finding's kind and cause. Its one variable part is a KPV_ variable name, in the two connection sentences about a value that cannot be used and a reserved name; it never quotes a connection name, a value, a path or file content.
    */
   message: string;
 }

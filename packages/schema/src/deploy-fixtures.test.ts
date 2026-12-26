@@ -11,6 +11,7 @@ import type { ZodType } from 'zod';
 
 import type {
   DeployError,
+  DeployFinding,
   DeployLogs,
   DeployProblem,
   DeployReport,
@@ -128,6 +129,18 @@ const problemPaired = (problem: DeployProblem): boolean =>
       problem.blockId === undefined &&
       problem.connection === undefined));
 
+/** The one connection sentence about the pipeline rather than a block: a
+ * KPV_ name its runtime configuration lists, reserved for its connections. */
+const reservedNameSentence =
+  /^the pipeline lists KPV_[A-Z0-9_]+, which is reserved for its connections, as an environment variable$/;
+
+/** Whether a finding may come without a block id: a schema finding about
+ * the pipeline, and the reserved-name connection finding. Every other
+ * finding names its block. */
+const findingMayOmitBlock = (finding: DeployFinding): boolean =>
+  finding.kind === 'schema' ||
+  (finding.kind === 'connection' && reservedNameSentence.test(finding.message));
+
 /** Whether a report keeps its step order, output, findings and problem
  * pairings. A report matches one of the three operation step lists
  * exactly; output is only on the up, down and cleanup steps; a stop has
@@ -167,7 +180,7 @@ const reportPaired = (report: DeployReport): boolean => {
       return false;
     }
     if (finding.blockId === '') return false;
-    if (finding.kind !== 'schema' && finding.blockId === undefined) {
+    if (finding.blockId === undefined && !findingMayOmitBlock(finding)) {
       return false;
     }
     if (finding.level === 'error') hasError = true;

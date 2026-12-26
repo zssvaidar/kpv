@@ -1,4 +1,4 @@
-// The pre-deploy validation (#36, slice 1) at the Check surface: the
+// The pre-deploy validation (#36) at the Check surface: the
 // schema category (which the deploy route cannot reach, because the
 // catalog refuses a schema-invalid pipeline.yaml at open) and each
 // required-configuration case, against crafted pipeline JSON documents.
@@ -324,5 +324,100 @@ func TestSchemaFindingsComeBeforeRequiredConfigFindingsInLocationOrder(t *testin
 	}
 	if blockName(findings[3]) != "second" || findings[3].Message != messageNoDeadLetterTopic {
 		t.Errorf("the second required-config finding is %+v, want second's missing topic", findings[3])
+	}
+}
+
+// expressionPipeline is a clean pipeline with one step.
+func expressionPipeline(step string) string {
+	return `{
+  "id": "orders",
+  "language": "python",
+  "source": { "id": "source", "type": "kafkaSource", "topic": "orders.in" },
+  "destination": { "id": "destination", "type": "kafkaDestination", "topic": "orders.out" },
+  "processingSteps": [ ` + step + ` ],
+  "runtimeConfiguration": { "networkMode": "docker" }
+}`
+}
+
+func TestAnExpressionOrFieldPathThatDoesNotParseIsARequiredConfigError(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		what     string
+		step     string
+		messages []string
+	}{
+		{
+			"a clean filter, transform and validate",
+			`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "amount", "expression": "order.total" } ] } }`,
+			nil,
+		},
+		{
+			"a bad filter expression",
+			`{ "id": "step", "type": "filter", "configuration": { "expression": "status ==" } }`,
+			[]string{messageBadExpression},
+		},
+		{
+			"a bad mapping expression",
+			`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "amount", "expression": "order.total" }, { "targetField": "customer", "expression": "(order" } ] } }`,
+			[]string{messageBadExpression},
+		},
+		{
+			"a bad target field",
+			`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "order..total", "expression": "order.total" } ] } }`,
+			[]string{messageBadFieldPath},
+		},
+		{
+			"a bad mapping expression and a bad target field",
+			`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "a b", "expression": "1 +" } ] } }`,
+			[]string{messageBadExpression, messageBadFieldPath},
+		},
+		{
+			"a bad rule field",
+			`{ "id": "step", "type": "validate", "configuration": { "rules": [ { "field": "order.id" }, { "field": "1st" } ], "onInvalid": "drop" } }`,
+			[]string{messageBadFieldPath},
+		},
+		{
+			"two bad expressions in one step",
+			`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "a", "expression": "status ==" }, { "targetField": "b", "expression": "(x" } ] } }`,
+			[]string{messageBadExpression},
+		},
+		{
+			"a bad expression on a filter that also names custom code",
+			`{ "id": "step", "type": "filter", "configuration": { "expression": "status ==" }, "customCode": { "path": "src/filter.py" } }`,
+			[]string{messageBadExpression},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			findings := check(t, expressionPipeline(c.step))
+			if len(findings) != len(c.messages) {
+				t.Fatalf("want %d findings, got %+v", len(c.messages), findings)
+			}
+			for i, message := range c.messages {
+				got := findings[i]
+				if got.Level != LevelError || got.Kind != KindRequiredConfig || blockName(got) != "step" || got.Message != message {
+					t.Errorf("finding %d is %+v, want the requiredConfig error %q on step", i, got, message)
+				}
+			}
+		})
+	}
+}
+
+// A value the schema already refuses, missing, not a string or empty, is
+// left to the schema finding.
+func TestAnExpressionTheSchemaRefusesIsNotParsedToo(t *testing.T) {
+	t.Parallel()
+	for _, step := range []string{
+		`{ "id": "step", "type": "filter", "configuration": { } }`,
+		`{ "id": "step", "type": "filter", "configuration": { "expression": 7 } }`,
+		`{ "id": "step", "type": "filter", "configuration": { "expression": "" } }`,
+		`{ "id": "step", "type": "transform", "configuration": { "mappings": [ { "targetField": "", "expression": "x" } ] } }`,
+	} {
+		for _, finding := range check(t, expressionPipeline(step)) {
+			if finding.Kind != KindSchema {
+				t.Errorf("%s: got %+v, want schema findings only", step, finding)
+			}
+		}
 	}
 }

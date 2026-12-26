@@ -153,49 +153,94 @@ func handSet(env secrets.Env, key string) bool {
 	return present
 }
 
+// Check answers every refusal the plan's connections and environment
+// variable names would cause, and nil when there is none: each side's
+// connection, source first, then every name the pipeline reserves, in the
+// order the pipeline lists them, also when a side's connection could not be
+// resolved. It is Apply's refusals before the .env, without writing: it
+// never reads or writes the .env, so it does not report KindBootstrapMissing
+// or a user line on a reserved name in that file. Both need the file and
+// stay Apply's. Like Apply's, a refusal names the variable, the block and
+// the connection, never a value.
+func (m *Mapping) Check(plan Plan) []*Error {
+	var out []*Error
+	sides := make([]side, 0, 2)
+	for _, pair := range sidesOf(plan) {
+		resolved, err := m.resolveSide(pair.which, pair.block)
+		if err != nil {
+			out = append(out, err)
+		}
+		sides = append(sides, resolved)
+	}
+	out = append(out, reservedNames(plan, sides)...)
+	return out
+}
+
+// sidePlan is one block of a plan with the side it is on.
+type sidePlan struct {
+	which runtimecontract.Side
+	block Block
+}
+
+// sidesOf answers the plan's two blocks, source first.
+func sidesOf(plan Plan) []sidePlan {
+	return []sidePlan{
+		{runtimecontract.Source, plan.Source},
+		{runtimecontract.Destination, plan.Destination},
+	}
+}
+
 // resolve turns each block into its side's variables. A name the store does
 // not have stops it with nothing written for either side, and no value a user
 // set by hand stands in for the connection.
 func (m *Mapping) resolve(plan Plan) ([]side, error) {
 	out := make([]side, 0, 2)
-	for _, pair := range []struct {
-		which runtimecontract.Side
-		block Block
-	}{
-		{runtimecontract.Source, plan.Source},
-		{runtimecontract.Destination, plan.Destination},
-	} {
-		names, ok := namesOf(pair.which)
-		if !ok {
-			return nil, &Error{Kind: KindUnknownSide}
-		}
-		resolved := side{side: pair.which, block: pair.block, names: names, set: map[string]secrets.Secret{}}
-		if pair.block.Connection != "" {
-			connection, found := m.store.Get(pair.block.Connection)
-			if !found {
-				return nil, &Error{
-					Kind: KindConnectionNotFound, BlockID: pair.block.ID, Connection: pair.block.Connection,
-				}
-			}
-			values, err := Variables(pair.which, connection)
-			if err != nil {
-				var own *Error
-				if errors.As(err, &own) {
-					own.BlockID = pair.block.ID
-					own.Connection = pair.block.Connection
-				}
-				return nil, err
-			}
-			resolved.set = values
-		}
-		for _, name := range names.all() {
-			if _, written := resolved.set[name]; !written {
-				resolved.remove = append(resolved.remove, name)
-			}
+	for _, pair := range sidesOf(plan) {
+		resolved, err := m.resolveSide(pair.which, pair.block)
+		if err != nil {
+			// A nil *Error is not a nil error, so only a refusal is
+			// returned as one.
+			return nil, err
 		}
 		out = append(out, resolved)
 	}
 	return out, nil
+}
+
+// resolveSide turns one block into its side's variables. The side it answers
+// always carries the block and, for a known side, its names, also with a
+// refusal, so a caller can still say which names the side reserves.
+func (m *Mapping) resolveSide(which runtimecontract.Side, block Block) (side, *Error) {
+	names, ok := namesOf(which)
+	resolved := side{side: which, block: block, names: names, set: map[string]secrets.Secret{}}
+	if !ok {
+		return resolved, &Error{Kind: KindUnknownSide}
+	}
+	if block.Connection != "" {
+		connection, found := m.store.Get(block.Connection)
+		if !found {
+			return resolved, &Error{
+				Kind: KindConnectionNotFound, BlockID: block.ID, Connection: block.Connection,
+			}
+		}
+		values, err := Variables(which, connection)
+		if err != nil {
+			var own *Error
+			if !errors.As(err, &own) {
+				own = &Error{Kind: KindInvalidValue, cause: err}
+			}
+			own.BlockID = block.ID
+			own.Connection = block.Connection
+			return resolved, own
+		}
+		resolved.set = values
+	}
+	for _, name := range names.all() {
+		if _, written := resolved.set[name]; !written {
+			resolved.remove = append(resolved.remove, name)
+		}
+	}
+	return resolved, nil
 }
 
 // reservedByThePipeline refuses a pipeline that lists one of the table's
@@ -203,20 +248,33 @@ func (m *Mapping) resolve(plan Plan) ([]side, error) {
 // the tool's, so the mapping does not resolve such a name; naming it as a
 // pre-deploy finding is #36's.
 func reservedByThePipeline(plan Plan, sides []side) error {
+	if found := reservedNames(plan, sides); len(found) > 0 {
+		return found[0]
+	}
+	return nil
+}
+
+// reservedNames answers a refusal for every one of the table's names the
+// pipeline lists, in the order the pipeline lists them. It needs only each
+// side's names and block, which resolveSide sets also when it refuses.
+func reservedNames(plan Plan, sides []side) []*Error {
 	owner := map[string]side{}
 	for _, s := range sides {
 		for _, name := range s.names.all() {
-			owner[name] = s
-		}
-	}
-	for _, name := range plan.EnvironmentVariableNames {
-		if s, reserved := owner[name]; reserved {
-			return &Error{
-				Kind: KindReservedName, BlockID: s.block.ID, Connection: s.block.Connection, Variable: name,
+			if name != "" {
+				owner[name] = s
 			}
 		}
 	}
-	return nil
+	var out []*Error
+	for _, name := range plan.EnvironmentVariableNames {
+		if s, reserved := owner[name]; reserved {
+			out = append(out, &Error{
+				Kind: KindReservedName, BlockID: s.block.ID, Connection: s.block.Connection, Variable: name,
+			})
+		}
+	}
+	return out
 }
 
 // writeRefusal turns a refused write into this package's error. A key a user

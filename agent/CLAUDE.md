@@ -137,11 +137,13 @@ and `projectfs` together.
   and the image generator (#20) — so no generator package is imported here
   and httpapi still imports only the generated service
 - `internal/deploy` (#32) imports `internal/catalog`, `internal/codegen`
-  (the framework only), `internal/connectionenv`, `internal/pipeline`,
-  `internal/predeploy`, `internal/prereq`, `internal/process` and
-  `internal/projectfs` and nothing else in the agent, nor `os` or
-  `path/filepath`; no lower package imports it, and `internal/httpapi`,
-  which holds a `*deploy.Store`, imports neither `internal/codegen` nor
+  (the framework only), `internal/connectionenv`, `internal/parser` (the
+  harness only), `internal/pipeline`, `internal/predeploy`,
+  `internal/prereq`, `internal/process` and `internal/projectfs` and
+  nothing else in the agent, nor `os` or `path/filepath`, nor
+  `internal/pythonparser`, `internal/tsparser` or `internal/goparser`; no
+  lower package imports it, and `internal/httpapi`, which holds a
+  `*deploy.Store`, imports neither `internal/codegen` nor
   `internal/pipeline` nor `internal/predeploy` nor `internal/process`
   (`internal/deploy/source_test.go`, `internal/httpapi/source_test.go`).
   `internal/deploy` is `internal/predeploy`'s only importer. Selection is the generated
@@ -149,7 +151,10 @@ and `projectfs` together.
   generators `cmd/agent`'s factory builds for the location — compose
   (#21) and the image generator (#20) — and compose's `ProjectName`
   arrives as a `ProjectNamer` func, so no generator package is imported
-  here either. It is on `processImporters` for `process.RunCompose`,
+  here either. The parsers its validation runs arrive as values from
+  `cmd/agent` (`pythonparser.New`, `tsparser.New`, `goparser.New` paired
+  by pipeline language), so no parser package is imported here. It is on
+  `processImporters` for `process.RunCompose`,
   `process.RunComposeStreaming` and `process.RunComposeFollowing`.
   Slice 2's streaming publishes through deploy's own `Publisher` seam
   (`stream.go`), and container logs (#34, slice 1) through the separate
@@ -171,14 +176,18 @@ and `projectfs` together.
   interface in `Options.Probe` and imports probe only for its result/error
   kinds and fixed sentences; `cmd/agent` wires the real `probe.New` with
   `projectfs.OpenPrivateScratch`
-- `internal/predeploy` (#36, slice 1) imports `internal/pipeline` and
+- `internal/predeploy` (#36) imports `internal/catalog` (read-error kinds
+  only), `internal/connectionenv` (its refusal type only),
+  `internal/expression`, `internal/parser` and `internal/pipeline` and
   nothing else in the agent, and only the standard library, nor `os`,
-  `path/filepath`, `os/exec`, `syscall`, `embed`, `net`, `internal/process`
-  or `internal/connectionenv`; only `internal/deploy` imports it, and
+  `path/filepath`, `os/exec`, `syscall`, `embed`, `net`,
+  `internal/process`, `internal/pythonparser`, `internal/tsparser` or
+  `internal/goparser`; only `internal/deploy` imports it, and
   `internal/httpapi` never does (`internal/predeploy/source_test.go`,
-  `internal/httpapi/source_test.go`). It is the pure pre-deploy
-  validation check over an opened pipeline document: it reads no file,
-  starts nothing and writes nothing
+  `internal/httpapi/source_test.go`). It is the pre-deploy validation
+  check over an opened pipeline document: it opens no file and starts no
+  process itself, reading custom code through the reader and parsing it
+  through the parsers deploy hands it, and writes nothing
 - `internal/importer` (#96, slice B) imports `internal/catalog`,
   `internal/detect`, `internal/mapping`, `internal/parser`,
   `internal/pipeline`, `internal/prereq` and `internal/projectfs` and
