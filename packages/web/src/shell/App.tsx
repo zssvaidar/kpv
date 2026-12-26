@@ -158,7 +158,8 @@ import {
   type DeployController,
 } from '../deploy/controller.ts';
 import { DeployPanel } from '../deploy/DeployPanel.tsx';
-import { deployWords } from '../deploy/words.ts';
+import { findingCounts } from '../deploy/findings.ts';
+import { deployWords, lastRunFindings } from '../deploy/words.ts';
 import {
   createLogsController,
   type LogsController,
@@ -1137,6 +1138,14 @@ export function Shell(props: {
       <div className="deploy-summary" role="status">
         {deployState.running && deployState.currentStep !== null ? (
           <span>{deployWords.running(deployState.currentStep)}</span>
+        ) : null}
+        {/* What the last run found, also when the panel is closed (#36). */}
+        {!deployState.running &&
+        deployState.report !== null &&
+        deployState.report.findings.length > 0 ? (
+          <span>
+            {lastRunFindings(findingCounts(deployState.report.findings))}
+          </span>
         ) : null}{' '}
         {deployState.running ? (
           <button
@@ -1178,6 +1187,12 @@ export function Shell(props: {
         offline={offline}
         status={openedStatus}
         confirm={ask}
+        pipeline={pipeline}
+        onSelectBlock={(node) => {
+          // The selection is shown on the graph, so the code view gives way.
+          onSelect(node);
+          setAreaView('graph');
+        }}
       >
         {logs !== null && logsState !== null ? (
           <LogSection state={logsState} actions={logs} offline={offline} />

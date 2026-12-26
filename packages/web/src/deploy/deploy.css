@@ -150,3 +150,42 @@
 .log-message {
   margin: 0.35rem 0;
 }
+
+/* What the last run found (#36). The level's word carries the meaning;
+   the colour, status.css's down and pending pairs, only repeats it. */
+.deploy-findings {
+  border-top: 1px solid var(--border, #8884);
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+}
+
+.deploy-findings h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.deploy-findings p {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+}
+
+.deploy-findings ol {
+  margin: 0.25rem 0;
+  padding-left: 1.5rem;
+}
+
+.deploy-findings li {
+  margin: 0.2rem 0;
+}
+
+.deploy-finding-level {
+  font-weight: 600;
+}
+
+.deploy-findings li[data-level='error'] .deploy-finding-level {
+  color: light-dark(#d1242f, #f85149);
+}
+
+.deploy-findings li[data-level='warning'] .deploy-finding-level {
+  color: light-dark(#9a6700, #d29922);
+}
