@@ -120,17 +120,16 @@ func freePort(t *testing.T) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-// containerBootstrap prepares the address the deployed container will
-// dial for a loopback-published broker (the #89 harness publishes
-// 127.0.0.1 only, and its image advertises localhost:9092): a forwarder
-// on the host network, bound to the docker bridge gateway address,
-// into the loopback broker. It answers the container address (the
-// original loopback address, which a sidecar in the container's
-// network namespace will listen on — see startLoopbackSidecar) and the
-// gateway address the sidecar forwards to. A non-loopback address
-// needs neither and answers itself with an empty gateway. The
-// forwarder, when started, is removed with the test.
-func containerBootstrap(t *testing.T, broker string) (forContainer, gatewayTarget string) {
+// containerBootstrap prepares the source broker's stored connection address
+// and the gateway address its advertised listener is bridged to. The #89
+// broker is published on all interfaces (see CLAUDE.md's command), so a
+// docker-mode deploy's translation of the stored localhost address to
+// host.docker.internal reaches it directly at Docker's host gateway. The
+// image advertises localhost:9092, so startLoopbackSidecar still listens on
+// that address in the container's network namespace and forwards to the
+// same broker through the gateway. A non-loopback stored address needs no
+// sidecar and answers an empty gateway.
+func containerBootstrap(t *testing.T, broker string) (stored, gatewayTarget string) {
 	t.Helper()
 	host, port, err := net.SplitHostPort(broker)
 	if err != nil {
@@ -139,25 +138,7 @@ func containerBootstrap(t *testing.T, broker string) (forContainer, gatewayTarge
 	if host != "localhost" && host != "127.0.0.1" && host != "::1" {
 		return broker, ""
 	}
-	gateway := bridgeGateway(t)
-	forwardPort := freePort(t)
-	name := fmt.Sprintf("kpv32-e2e-fwd-%d", time.Now().UnixNano()%100000000)
-	runDocker(t, ".", "run", "-d", "--rm", "--name", name, "--network", "host",
-		"--entrypoint", "python3", "python:3.12-slim", "-c", forwarderScript, gateway, strconv.Itoa(forwardPort), "127.0.0.1", port)
-	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
-	translated := net.JoinHostPort(gateway, strconv.Itoa(forwardPort))
-	for deadline := time.Now().Add(time.Minute); ; {
-		conn, err := net.DialTimeout("tcp", translated, 2*time.Second)
-		if err == nil {
-			_ = conn.Close()
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the bridge forwarder to the loopback broker never answered")
-		}
-		time.Sleep(time.Second)
-	}
-	return broker, translated
+	return broker, net.JoinHostPort(bridgeGateway(t), port)
 }
 
 func bridgeGateway(t *testing.T) string {
@@ -172,8 +153,8 @@ func bridgeGateway(t *testing.T) string {
 // startLoopbackSidecar listens in the deployed container's own network
 // namespace on the loopback broker's port and on 9092 (the port the
 // #89 image advertises whatever it is published on), forwarding both
-// to the gateway forwarder. The runtime's metadata answer sends it to
-// localhost:9092 — itself — so this is what makes that answer land on
+// to the broker at the gateway address. The runtime's metadata answer sends
+// it to localhost:9092 — itself — so this is what makes that answer land on
 // the broker. Removed with the test.
 func startLoopbackSidecar(t *testing.T, container, gatewayTarget, broker string) {
 	t.Helper()
@@ -231,39 +212,13 @@ for p in sys.argv[3:]:
 threading.Event().wait()
 `
 
-const forwarderScript = `import socket, sys, threading
-bind_ip, bind_port, dst_ip, dst_port = sys.argv[1], int(sys.argv[2]), sys.argv[3], int(sys.argv[4])
-srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-srv.bind((bind_ip, bind_port))
-srv.listen(50)
-def pipe(a, b):
-    try:
-        while True:
-            data = a.recv(65536)
-            if not data:
-                break
-            b.sendall(data)
-    except OSError:
-        pass
-    finally:
-        try:
-            b.shutdown(socket.SHUT_WR)
-        except OSError:
-            pass
-while True:
-    client, _ = srv.accept()
-    upstream = socket.create_connection((dst_ip, dst_port))
-    threading.Thread(target=pipe, args=(client, upstream), daemon=True).start()
-    threading.Thread(target=pipe, args=(upstream, client), daemon=True).start()
-`
-
 func TestDeployTwoBrokerEndToEnd(t *testing.T) {
 	sourceBroker := requireBrokerE2E(t)
-	// What the deployed container dials for the source broker, and the
-	// gateway forwarder a sidecar in its namespace will chain to (see
-	// containerBootstrap and startLoopbackSidecar).
-	sourceForContainer, sourceGateway := containerBootstrap(t, sourceBroker)
+	// The source broker's stored connection address, and the gateway
+	// address a sidecar in the container's namespace will chain to for the
+	// address the #89 image advertises (see containerBootstrap and
+	// startLoopbackSidecar).
+	sourceConnection, sourceGateway := containerBootstrap(t, sourceBroker)
 
 	// The destination broker: a second PLAINTEXT container of our own,
 	// removed when the test ends. Published on all interfaces, dialed
@@ -314,7 +269,7 @@ func TestDeployTwoBrokerEndToEnd(t *testing.T) {
 
 	tree := newDeployTreeWith(t, pythonpkg.New(), imagepkg.New())
 	cleanupProject(t, tree)
-	tree.createConnection(t, map[string]any{"name": "src-conn", "bootstrapServers": []string{sourceForContainer}, "securityProtocol": "PLAINTEXT"})
+	tree.createConnection(t, map[string]any{"name": "src-conn", "bootstrapServers": []string{sourceConnection}, "securityProtocol": "PLAINTEXT"})
 	tree.createConnection(t, map[string]any{"name": "dst-conn", "bootstrapServers": []string{destForContainer}, "securityProtocol": "PLAINTEXT"})
 	if err := os.MkdirAll(tree.pipe+"/src", 0o755); err != nil {
 		t.Fatal(err)

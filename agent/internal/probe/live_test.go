@@ -462,6 +462,82 @@ func TestLiveTheCheckNamesTheAdvertisedAddress(t *testing.T) {
 	})
 }
 
+// startPublishedKafka starts one single-node KRaft broker whose PLAINTEXT
+// listener is published on all interfaces at a free port and advertises
+// advertisedHost at that port. Its INT listener stays on the container's own
+// loopback for tools run through docker exec. It answers the broker's name
+// and published port; the container is removed in t.Cleanup.
+func startPublishedKafka(t *testing.T, advertisedHost string) (name string, port int) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port = listener.Addr().(*net.TCPAddr).Port
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw := make([]byte, 6)
+	if _, err := rand.Read(raw); err != nil {
+		t.Fatal(err)
+	}
+	name = "kpv45-test-probe-kafka-" + hex.EncodeToString(raw)
+	advertised := net.JoinHostPort(advertisedHost, fmt.Sprintf("%d", port))
+	out, err := exec.Command("docker", "run", "-d", "--rm", "--pull", "never", "--name", name,
+		"-p", fmt.Sprintf("%d:9092", port),
+		"-e", "KAFKA_NODE_ID=1",
+		"-e", "KAFKA_PROCESS_ROLES=broker,controller",
+		"-e", "KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093,INT://127.0.0.1:9094",
+		"-e", "KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://"+advertised+",INT://127.0.0.1:9094",
+		"-e", "KAFKA_INTER_BROKER_LISTENER_NAME=INT",
+		"-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+		"-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,INT:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+		"-e", "KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093",
+		"-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
+		kafkaImage,
+	).CombinedOutput()
+	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", name).Run() })
+	if err != nil {
+		t.Fatalf("docker run: %v: %s", err, out)
+	}
+	if err := waitForPort(fmt.Sprintf("127.0.0.1:%d", port), 90*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	return name, port
+}
+
+// TestLiveTheCheckReachesAHostBrokerAsDockerModeDoes: a stored localhost
+// bootstrap is translated to host.docker.internal inside the probe container,
+// as a docker-mode deploy writes it. A broker that advertises that name is
+// reachable; one that advertises localhost sends the client to the container
+// itself, which the check names as the advertised address.
+func TestLiveTheCheckReachesAHostBrokerAsDockerModeDoes(t *testing.T) {
+	requireProbeDocker(t)
+	probeImageReady(t)
+	requireKafkaImage(t)
+
+	_, deliveredPort := startPublishedKafka(t, "host.docker.internal")
+	_, localPort := startPublishedKafka(t, "localhost")
+	scratch := liveScratch(t)
+
+	t.Run("advertised host.docker.internal", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(fmt.Sprintf("localhost:%d", deliveredPort)), "")
+		if result.Failure != nil || !result.Reachable || !result.Authenticated || result.Advertised != nil {
+			t.Fatalf("result = %+v, want ok", result)
+		}
+	})
+	t.Run("advertised localhost", func(t *testing.T) {
+		t.Parallel()
+		result := liveCheck(t, scratch, plaintextConnection(fmt.Sprintf("localhost:%d", localPort)), "")
+		wantFailure(t, result, FailureAdvertisedListener)
+		want := fmt.Sprintf("localhost:%d", localPort)
+		if !reflect.DeepEqual(result.Advertised, []string{want}) || result.ReachableFromHost != nil {
+			t.Fatalf("result = %+v, want advertised [%s]", result, want)
+		}
+	})
+}
+
 // TestLiveTheCheckSaysWhenOnlyTheHostReachesTheBootstrap: a listener on the
 // host's 127.0.0.1 is the container's own loopback inside it, so the check
 // times out there and the host reaches it; an address neither reaches says
