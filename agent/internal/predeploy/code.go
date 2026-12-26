@@ -36,7 +36,8 @@ type codeOutcome struct {
 
 // customCodeFindings reads and parses the file each custom-code step names
 // and answers its findings in step order. Only a customCode step with a
-// non-empty string customCode.path is checked. Each distinct path is read
+// non-empty string customCode.path is checked, and a path no generator
+// takes is left to its requiredConfig finding and not read. Each distinct path is read
 // and parsed once, and every step naming it gets its own finding. Nothing
 // is checked, and nothing says so, when read is nil. Once ctx is done,
 // nothing more is read or parsed, and every step not yet checked gets the
@@ -62,9 +63,8 @@ func customCodeFindings(ctx context.Context, document map[string]any, read func(
 		if typ, _ := step["type"].(string); typ != "customCode" {
 			continue
 		}
-		customCode, _ := step["customCode"].(map[string]any)
-		path, _ := customCode["path"].(string)
-		if path == "" {
+		path := referencePath(step)
+		if path == "" || referenceProblem(path, language) != "" {
 			continue
 		}
 		outcome, checked := outcomes[path]

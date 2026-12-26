@@ -37,7 +37,7 @@ func needProgram(t *testing.T, program string) {
 
 // customStep is a customCode step with id naming path.
 func customStep(id, path string) string {
-	return `{ "id": ` + strconv.Quote(id) + `, "type": "customCode", "configuration": { "entrypoint": "enrich" }, "customCode": { "path": ` + strconv.Quote(path) + ` } }`
+	return `{ "id": ` + strconv.Quote(id) + `, "type": "customCode", "configuration": { "entrypoint": "Enrich" }, "customCode": { "path": ` + strconv.Quote(path) + ` } }`
 }
 
 // pipelineWith is a clean pipeline in language with steps.

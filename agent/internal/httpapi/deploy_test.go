@@ -727,6 +727,14 @@ func TestDeployValidationFindingsThroughTheRoute(t *testing.T) {
 			kind: DeployFindingKindRequiredConfig, block: strPtr("keep"),
 			message: "an expression in this step does not parse",
 		},
+		{
+			name: "a custom-code file under generated",
+			plant: func(t *testing.T, tree *deployTree) {
+				tree.writePipeline(t, "orders", deployPipelineYAML+customCodeStep("generated/enrich.py"))
+			},
+			kind: DeployFindingKindRequiredConfig, block: strPtr("enrich"),
+			message: "the custom code file this step names is under generated/, which belongs to the tool",
+		},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

@@ -91,25 +91,34 @@ hold them.
 
 `requiredConfigFindings` decodes the document as generic JSON and
 reports, in processing-step order, error-level `requiredConfig` findings
-on that step's `id` — the requirements the generators would otherwise
-refuse later during generation:
+on that step's `id`: what the generators would otherwise refuse later
+during generation on a step the schema allows. This package imports no
+generator, so it writes their rules again;
+`TestTheGeneratorsRefuseWhatRequiredConfigReports` runs the three
+generators over the same documents and holds the two together:
 
-| Step and configuration                                                                       | Fixed sentence                                                                     |
-| -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| a `customCode` step with no `customCode` field                                               | `this custom-code step names no custom code file`                                  |
-| a `customCode` step with an empty `entrypoint`                                               | `this custom-code step names no entrypoint`                                        |
-| a `validate` step with `onInvalid: deadLetter` and no non-empty `deadLetterTopic`            | `this validate step routes invalid messages to a dead-letter topic but names none` |
-| a filter's `expression` or a transform mapping's `expression` that does not parse            | `an expression in this step does not parse`                                        |
-| a transform mapping's `targetField` or a validate rule's `field` that does not parse as path | `a field path in this step does not parse`                                         |
+| Step and configuration                                                                          | Fixed sentence                                                                                |
+| ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| a `customCode` step with no `customCode` field                                                  | `this custom-code step names no custom code file`                                             |
+| a step of any type whose `customCode.path` is under `generated/`                                | `the custom code file this step names is under generated/, which belongs to the tool`         |
+| a step of any type whose `customCode.path` is `pipeline.yaml`                                   | `the custom code file this step names is the pipeline's own pipeline.yaml`                    |
+| a step of any type whose `customCode.path` lacks the language's extension (`.py`, `.ts`, `.go`) | `the custom code file this step names does not have the extension of the pipeline's language` |
+| a `customCode` step with an empty `entrypoint`                                                  | `this custom-code step names no entrypoint`                                                   |
+| a Go `customCode` step whose `entrypoint` does not start with an upper-case letter              | `this custom-code step's entrypoint does not start with an upper-case letter, which Go needs` |
+| a `validate` step with `onInvalid: deadLetter` and no non-empty `deadLetterTopic`               | `this validate step routes invalid messages to a dead-letter topic but names none`            |
+| a filter's `expression` or a transform mapping's `expression` that does not parse               | `an expression in this step does not parse`                                                   |
+| a transform mapping's `targetField` or a validate rule's `field` that does not parse as path    | `a field path in this step does not parse`                                                    |
 
 Expressions and field paths go through `internal/expression`, the parser
 every generator uses; each sentence comes at most once per step, and a
 value that is missing, not a string or empty is the schema's finding and
-is skipped. A `customCode` step without `customCode`, a `validate` step
-with `deadLetter` but no topic and an expression that does not parse are
-schema-valid, so the deploy route reaches them. An empty `entrypoint`
-fails the pipeline schema itself, so `catalog` refuses it at open and it
-is reachable at `Check` only.
+is skipped. A path gets one finding, the first that fits in the table's
+order; `generated` and `pipeline.yaml` ignore letter case, because the
+disk may. A `customCode` step without `customCode`, a `validate` step
+with `deadLetter` but no topic, a refused path, a Go entrypoint in lower
+case and an expression that does not parse are schema-valid, so the deploy
+route reaches them. An empty `entrypoint` fails the pipeline schema itself,
+so `catalog` refuses it at open and it is reachable at `Check` only.
 
 ## Connection findings
 
@@ -134,10 +143,11 @@ and the shared fixtures' block id rule names its sentence exactly.
 ## Custom-code findings
 
 `customCodeFindings` checks every `customCode` step with a non-empty string
-`customCode.path`, in step order. Each distinct path is read and parsed
-once, and every step naming it gets its own finding. The file is read
-through `ReadSource`; a read error is an error-level `source` finding by
-its catalog kind, never by its text:
+`customCode.path`, in step order. A path with a required-configuration
+finding is left to that finding: its file is not read. Each distinct path
+is read and parsed once, and every step naming it gets its own finding. The
+file is read through `ReadSource`; a read error is an error-level `source`
+finding by its catalog kind, never by its text:
 
 | Catalog kind     | Fixed sentence                                                                                                |
 | ---------------- | ------------------------------------------------------------------------------------------------------------- |
@@ -148,6 +158,9 @@ its catalog kind, never by its text:
 | `notText`        | `the custom code file this step names is not UTF-8 text without a NUL`                                        |
 | `reserved`       | `the custom code file this step names is one of the pipeline's own files, pipeline.yaml or kpv-messages.json` |
 | anything else    | `the custom code file this step names could not be read`                                                      |
+
+The `reserved` sentence is a backstop: the required configuration reports
+`pipeline.yaml` and, by its extension, `kpv-messages.json` before a read.
 
 A file that was read is parsed with the parser of the pipeline's
 `language`. A result `unparseable` is an error-level `syntax` finding,
@@ -203,6 +216,9 @@ findings in the same order; `Check` does not modify its input bytes.
   no reader checking nothing, code parsed and never run, every kind
   together in order, and no message quoting the file, the path or the
   connection.
+- `reference_test.go`: each path and entrypoint a generator refuses or
+  takes, per language, through the generator and through `Check`, and no
+  read of a refused file.
 - `source_test.go`: the package's import allowlist, no parser package, and
   no other importer but `internal/deploy`.
 
