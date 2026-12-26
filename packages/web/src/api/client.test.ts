@@ -6,10 +6,13 @@ import type {
 } from '@kpv/schema';
 import { describe, expect, it } from 'vitest';
 
+import conflictFixtures from '../../../../schema/fixtures/conflicts-responses.json';
+import importFixtures from '../../../../schema/fixtures/import-responses.json';
 import shared from '../../../../schema/fixtures/replay-responses.json';
 import {
   createAgentClient,
   isConflictRefusal,
+  isImportEditError,
   type AgentClient,
   type ClientEnvironment,
 } from './client.ts';
@@ -315,6 +318,26 @@ const everyRequest: [string, (api: AgentClient) => Promise<unknown>][] = [
         entryPoint: 'main.py',
       }),
   ],
+  [
+    'importGraph',
+    (api) =>
+      api.importGraph({
+        root: '/home/user/code',
+        directory: 'a',
+        entryPoint: 'main.py',
+      }),
+  ],
+  [
+    'editImport',
+    (api) =>
+      api.editImport({
+        root: '/home/user/code',
+        entryPoint: 'main.py',
+        sha256: 'a'.repeat(64),
+        action: 'delete',
+        blockId: 'kafkaDestination-1',
+      }),
+  ],
 ];
 
 describe('createAgentClient', () => {
@@ -350,7 +373,9 @@ describe('createAgentClient', () => {
       'deployStatus',
       'detectImport',
       'discardWorkcopy',
+      'editImport',
       'importEntryPoint',
+      'importGraph',
       'listConnectionNames',
       'listConnections',
       'listDirectories',
@@ -2202,6 +2227,223 @@ describe('the import methods (#96)', () => {
       await api.importEntryPoint({
         root: '/home/user/code',
         entryPoint: 'main.py',
+      }),
+    ).toEqual({ kind: 'failed', status: 200 });
+  });
+});
+
+describe('the import graph and edit methods (#97)', () => {
+  const graph = importFixtures.graphs.valid[0]?.body;
+  const sha256 = 'a'.repeat(64);
+  const where = {
+    root: '/home/user/code',
+    directory: 'orders',
+    entryPoint: 'main.go',
+  };
+  const shapes = (sent: Sent[]) =>
+    sent.map((request) => [
+      new URL(request.url).pathname,
+      request.init?.method,
+      JSON.parse(request.init?.body as string) as unknown,
+    ]);
+
+  it('asks for the graph with POST and exactly the location and the entry point', async () => {
+    const { api, sent } = client(() => json(200, graph));
+    expect(await api.importGraph(where)).toEqual({ kind: 'ok', value: graph });
+    await api.importGraph({ root: '/home/user/single', entryPoint: 'main.go' });
+    expect(shapes(sent)).toEqual([
+      ['/api/imports/graph', 'POST', where],
+      [
+        '/api/imports/graph',
+        'POST',
+        { root: '/home/user/single', entryPoint: 'main.go' },
+      ],
+    ]);
+  });
+
+  it('sends an edit with its block and settings and nothing else, with and without a directory', async () => {
+    const { api, sent } = client(() => json(200, graph));
+    const settings = { topic: 'paid.v3', connection: 'local' };
+    await api.editImport({
+      ...where,
+      sha256,
+      action: 'edit',
+      blockId: 'kafkaDestination-1',
+      settings,
+      // A field of another action is never sent.
+      type: 'kafkaDestination',
+    });
+    await api.editImport({
+      root: '/home/user/single',
+      entryPoint: 'main.go',
+      sha256,
+      action: 'edit',
+      blockId: 'kafkaSource-1',
+      settings: { topic: 'orders.v2' },
+    });
+    expect(shapes(sent)).toEqual([
+      [
+        '/api/imports/edit',
+        'POST',
+        {
+          ...where,
+          sha256,
+          action: 'edit',
+          blockId: 'kafkaDestination-1',
+          settings,
+        },
+      ],
+      [
+        '/api/imports/edit',
+        'POST',
+        {
+          root: '/home/user/single',
+          entryPoint: 'main.go',
+          sha256,
+          action: 'edit',
+          blockId: 'kafkaSource-1',
+          settings: { topic: 'orders.v2' },
+        },
+      ],
+    ]);
+  });
+
+  it('sends an insert with its type and settings and nothing else', async () => {
+    const { api, sent } = client(() => json(200, graph));
+    await api.editImport({
+      ...where,
+      sha256,
+      action: 'insert',
+      type: 'kafkaDestination',
+      settings: { topic: 'audit' },
+      blockId: 'kafkaDestination-1',
+    });
+    await api.editImport({
+      root: '/home/user/single',
+      entryPoint: 'main.go',
+      sha256,
+      action: 'insert',
+      type: 'kafkaDestination',
+      settings: { topic: 'audit' },
+    });
+    expect(shapes(sent)).toEqual([
+      [
+        '/api/imports/edit',
+        'POST',
+        {
+          ...where,
+          sha256,
+          action: 'insert',
+          type: 'kafkaDestination',
+          settings: { topic: 'audit' },
+        },
+      ],
+      [
+        '/api/imports/edit',
+        'POST',
+        {
+          root: '/home/user/single',
+          entryPoint: 'main.go',
+          sha256,
+          action: 'insert',
+          type: 'kafkaDestination',
+          settings: { topic: 'audit' },
+        },
+      ],
+    ]);
+  });
+
+  it('sends a delete with its block and nothing else', async () => {
+    const { api, sent } = client(() => json(200, graph));
+    await api.editImport({
+      ...where,
+      sha256,
+      action: 'delete',
+      blockId: 'kafkaDestination-2',
+      settings: { topic: 'audit' },
+      type: 'kafkaDestination',
+    });
+    await api.editImport({
+      root: '/home/user/single',
+      entryPoint: 'main.go',
+      sha256,
+      action: 'delete',
+      blockId: 'kafkaDestination-2',
+    });
+    expect(shapes(sent)).toEqual([
+      [
+        '/api/imports/edit',
+        'POST',
+        { ...where, sha256, action: 'delete', blockId: 'kafkaDestination-2' },
+      ],
+      [
+        '/api/imports/edit',
+        'POST',
+        {
+          root: '/home/user/single',
+          entryPoint: 'main.go',
+          sha256,
+          action: 'delete',
+          blockId: 'kafkaDestination-2',
+        },
+      ],
+    ]);
+  });
+
+  it.each(importFixtures.editErrors.valid)(
+    'reads the $name fixture as an ImportEditError from both routes',
+    async ({ body }) => {
+      const edited = await client(() => json(422, body)).api.editImport({
+        ...where,
+        sha256,
+        action: 'delete',
+        blockId: 'kafkaDestination-1',
+      });
+      expect(edited).toEqual({ kind: 'error', status: 422, error: body });
+      expect(
+        edited.kind === 'error' &&
+          isImportEditError(edited.error) &&
+          !isConflictRefusal(edited.error),
+      ).toBe(true);
+      expect(await client(() => json(422, body)).api.importGraph(where)).toEqual(
+        { kind: 'error', status: 422, error: body },
+      );
+    },
+  );
+
+  it('reads a conflict that blocks the apply as a conflict refusal, not an import error', async () => {
+    const report = conflictFixtures.reports.valid.find(
+      (entry) => entry.name === 'a conflict that blocks the apply',
+    )?.body;
+    expect(report).toBeDefined();
+    const refusal = { error: 'conflict', message: 'm', report };
+    const result = await client(() => json(409, refusal)).api.editImport({
+      ...where,
+      sha256,
+      action: 'delete',
+      blockId: 'kafkaDestination-1',
+    });
+    expect(result).toEqual({ kind: 'error', status: 409, error: refusal });
+    expect(result.kind === 'error' && isConflictRefusal(result.error)).toBe(
+      true,
+    );
+    expect(result.kind === 'error' && isImportEditError(result.error)).toBe(
+      false,
+    );
+  });
+
+  it('reads a graph without its sha256 as a failure, from both routes', async () => {
+    const partial: Record<string, unknown> = { ...graph };
+    delete partial.sha256;
+    expect(
+      await client(() => json(200, partial)).api.importGraph(where),
+    ).toEqual({ kind: 'failed', status: 200 });
+    expect(
+      await client(() => json(200, partial)).api.editImport({
+        ...where,
+        sha256,
+        action: 'delete',
+        blockId: 'kafkaDestination-1',
       }),
     ).toEqual({ kind: 'failed', status: 200 });
   });

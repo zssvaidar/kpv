@@ -80,6 +80,8 @@ function setup(probes: AgentResult<null>[]) {
     listImportable: () => Promise.reject(new Error('not used')),
     detectImport: () => Promise.reject(new Error('not used')),
     importEntryPoint: () => Promise.reject(new Error('not used')),
+    importGraph: () => Promise.reject(new Error('not used')),
+    editImport: () => Promise.reject(new Error('not used')),
     listConnections: () => Promise.reject(new Error('not used')),
     listConnectionNames: () => Promise.reject(new Error('not used')),
     createConnection: () => Promise.reject(new Error('not used')),
