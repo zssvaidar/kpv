@@ -152,6 +152,35 @@ export const deployProblemSchema = z
     "Why an operation that ran did not complete cleanly. The optional fields ride exactly with their kinds: paths with conflicts (always, non-empty) and with generateFailed (when the failure is about files); generator with generatorFailed, naming the failing generator; variable, blockId and connection with environmentRefused, each present when the refusal names it (a refusal naming a variable never names its value); processKind with upFailed and downFailed, the process outcome's kind word; validationFailed carries none of them, its reason being the error-level findings in the report. No other combination is sent.",
   );
 
+export const deployTranslationSchema = z
+  .object({
+    blockId: z.string().min(1),
+    from: z.string().min(1),
+    to: z.string().min(1),
+  })
+  .strict()
+  .describe(
+    "One bootstrap address written into the .env differently from how the connection holds it: from is the connection's address, to what the pipeline's container was given, on the Kafka block blockId.",
+  );
+
+export const deployNetworkingSchema = z
+  .object({
+    mode: z
+      .enum(['docker', 'host'])
+      .describe(
+        "docker: the pipeline's own bridge network, where a loopback bootstrap address is written as host.docker.internal. host: the computer's own network (Linux only), where nothing is translated.",
+      ),
+    translations: z
+      .array(deployTranslationSchema)
+      .describe(
+        "The source's translations then the destination's, each in the connection's order.",
+      ),
+  })
+  .strict()
+  .describe(
+    "The network mode a deploy or recreate ran in (#45), from the pipeline's runtimeConfiguration.networkMode as the run opened it, and every bootstrap address the connection environment wrote differently from how the connection holds it. The agent sends it on every deploy and recreate report, one that failed early included, and never on a stop's. translations is filled only when the .env was written, so a run that stopped before the environment step has none; it is empty when nothing was translated, always in host mode. An address is not a credential: a connection's summary shows it.",
+  );
+
 export const deployReportSchema = z
   .object({
     steps: z
@@ -165,6 +194,7 @@ export const deployReportSchema = z
         'Every finding the pre-deploy validation reported, in its own deterministic order; empty when the check found nothing. An error-level finding stops the deploy at the validation step; warnings only are returned and the deploy proceeds.',
       ),
     problem: deployProblemSchema.optional(),
+    networking: deployNetworkingSchema.optional(),
   })
   .strict()
   .describe(
@@ -245,10 +275,11 @@ export const deployErrorKindSchema = z
     'unavailable',
     'prerequisites',
     'busy',
+    'unsupported',
     'io',
   ])
   .describe(
-    "Why an operation never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no operation running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. A stop never answers unavailable or prerequisites. busy: a deploy, stop or recreate is already running for this pipeline; one operation per pipeline at a time, and the running one is unaffected. io: a guard refusal resolving the opened directory, or anything else before the operation could run.",
+    "Why an operation never ran; a client branches on this, not on the message. invalid: the body is not well formed (a body over its cap, a Content-Type that is not application/json, a missing or empty root, a directory that is given empty). notAuthorized: the root is not an authorized project root, or was revoked. rootUnavailable: the root is stored but unavailable, which reason says why. notFound: there is no listed pipeline at that root and directory; a cancel with no operation running answers this too. unreadable: pipeline.yaml did not load. unavailable: no generator is wired for this pipeline's language, so nothing is generated or written. prerequisites: Docker or Compose v2 is unavailable, which sentences says, and nothing is generated or written, .env included. A stop never answers unavailable or prerequisites. busy: a deploy, stop or recreate is already running for this pipeline; one operation per pipeline at a time, and the running one is unaffected. unsupported: the pipeline asks for host networking and the agent does not run on Linux, so nothing is written or generated and no compose runs; it never falls back to docker networking, and a stop is never refused. io: a guard refusal resolving the opened directory, or anything else before the operation could run.",
   );
 
 export const deployRootReasonSchema = z

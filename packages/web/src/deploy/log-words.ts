@@ -84,5 +84,6 @@ export const logErrorWords: Record<DeployErrorKind, string> = {
   prerequisites:
     'Docker and Compose v2 are needed, and they are not both available.',
   busy: deployErrorWords.busy,
+  unsupported: deployErrorWords.unsupported,
   io: 'The container log could not be read.',
 };

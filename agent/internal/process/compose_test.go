@@ -11,8 +11,11 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fakeDocker puts a script named docker on a scratch PATH and answers the
@@ -268,5 +271,78 @@ func TestRunComposeStreamingRefusesThePsEntry(t *testing.T) {
 	}
 	if calls := dockerCalls(t, dir); calls != "" {
 		t.Errorf("RunComposeStreaming ran the ps entry: %s", calls)
+	}
+}
+
+// RemoveProjectNetwork (#45) runs in "/", as Run does, so it is recorded
+// through the probe tests' fake, which writes to an absolute path.
+func TestRemoveProjectNetworkRunsTheExactArgumentList(t *testing.T) {
+	fake := fakeProbeDocker(t)
+	if err := RemoveProjectNetwork(context.Background(), "orders-abc123"); err != nil {
+		t.Fatal(err)
+	}
+	calls := regexp.MustCompile(`(?m)^\S*docker `).ReplaceAllString(fake.recorded(t, fake.calls), "docker ")
+	if want := "docker <network> <rm> <-f> <orders-abc123-net>\n"; calls != want {
+		t.Fatalf("the network removal was\n%s\nwant\n%s", calls, want)
+	}
+	program, _ := Lookup(DockerRemoveNetwork)
+	if program.limits.Timeout != 30*time.Second || program.limits.MaxStdout != 4<<10 || !slices.Equal(program.env, dockerEnv) {
+		t.Fatalf("the entry's limits are %+v and its environment %v", program.limits, program.env)
+	}
+}
+
+func TestRemoveProjectNetworkAnswersDockersFailure(t *testing.T) {
+	fake := fakeProbeDocker(t)
+	if err := os.WriteFile(filepath.Join(filepath.Dir(fake.calls), "exit.txt"), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := RemoveProjectNetwork(context.Background(), "orders-abc123")
+	if KindOf(err) != KindExited {
+		t.Fatalf("kind is %s (%v), want exited", KindOf(err), err)
+	}
+}
+
+func TestRemoveProjectNetworkRefusesABadProjectBeforeAnythingStarts(t *testing.T) {
+	fake := fakeProbeDocker(t)
+	for _, project := range []string{
+		"../x", "-p", "-leading-dash", "Uppercase", "has space", "has/slash", "_leading", "",
+		strings.Repeat("a", maxProjectLength+1), "éclair", "dot.name", "orders\x00x",
+	} {
+		if err := RemoveProjectNetwork(context.Background(), project); KindOf(err) != KindInvalidArgument {
+			t.Errorf("project %q: kind is %s (%v), want invalidArgument", project, KindOf(err), err)
+		}
+	}
+	if calls := fake.recorded(t, fake.calls); calls != "" {
+		t.Errorf("a refused network removal started docker anyway: %s", calls)
+	}
+}
+
+// The network entry runs through RemoveProjectNetwork alone: Run refuses it
+// as a template entry, and every other entry point refuses its name.
+func TestOnlyRemoveProjectNetworkRunsTheNetworkEntry(t *testing.T) {
+	fake := fakeProbeDocker(t)
+	dir := t.TempDir()
+	program, found := Lookup(DockerRemoveNetwork)
+	if !found {
+		t.Fatal("DockerRemoveNetwork is not in the table")
+	}
+	if _, err := Run(context.Background(), program, nil); KindOf(err) != KindInvalidProgram {
+		t.Errorf("Run: kind is %s, want invalidProgram", KindOf(err))
+	}
+	if _, err := RunCompose(context.Background(), DockerRemoveNetwork, "orders-abc123", dir); KindOf(err) != KindInvalidArgument {
+		t.Errorf("RunCompose: kind is %s, want invalidArgument", KindOf(err))
+	}
+	recorder := newLineRecorder()
+	if _, err := RunComposeStreaming(context.Background(), DockerRemoveNetwork, "orders-abc123", dir, recorder.sink()); KindOf(err) != KindInvalidArgument {
+		t.Errorf("RunComposeStreaming: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if _, err := composeArgs(DockerRemoveNetwork, "orders-abc123", dir); KindOf(err) != KindInvalidArgument {
+		t.Errorf("composeArgs, which RunComposeFollowing calls: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if _, err := RunProbe(context.Background(), DockerRemoveNetwork, validSlots(t), nil); KindOf(err) != KindInvalidArgument {
+		t.Errorf("RunProbe: kind is %s, want invalidArgument", KindOf(err))
+	}
+	if calls := fake.recorded(t, fake.calls); calls != "" {
+		t.Errorf("another entry point ran the network entry: %s", calls)
 	}
 }

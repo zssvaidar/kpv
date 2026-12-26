@@ -86,6 +86,8 @@ var deployFailures = map[DeployErrorKind]deployFailure{
 		"Docker and Compose v2 are needed to deploy, and they are not both available"},
 	DeployErrorKindBusy: {http.StatusConflict,
 		"a deploy, stop or recreate is already running for this pipeline"},
+	DeployErrorKindUnsupported: {http.StatusUnprocessableEntity,
+		"host networking works only on Linux: choose Docker (bridge) networking for this pipeline"},
 	DeployErrorKindIo: {http.StatusInternalServerError,
 		"this could not be done for the pipeline"},
 }
@@ -367,7 +369,9 @@ func writeDeployError(w http.ResponseWriter, err error) {
 
 // deployReportOf turns the service's report into the wire answer. The
 // output the service redacted is passed through exactly; a step with no
-// output carries none here either.
+// output carries none here either. The networking a deploy or recreate
+// reports is carried with its translations always a list, empty when
+// there are none; a stop's report has none and carries none.
 func deployReportOf(report *deploy.Report) DeployReport {
 	findings := make([]DeployFinding, 0, len(report.Findings))
 	for _, finding := range report.Findings {
@@ -427,6 +431,18 @@ func deployReportOf(report *deploy.Report) DeployReport {
 			problem.ProcessKind = &processKind
 		}
 		out.Problem = problem
+	}
+	if report.Networking != nil {
+		networking := &DeployNetworking{
+			Mode:         DeployNetworkingMode(report.Networking.Mode),
+			Translations: make([]DeployTranslation, 0, len(report.Networking.Translations)),
+		}
+		for _, translation := range report.Networking.Translations {
+			networking.Translations = append(networking.Translations, DeployTranslation{
+				BlockID: translation.BlockID, From: translation.From, To: translation.To,
+			})
+		}
+		out.Networking = networking
 	}
 	return out
 }

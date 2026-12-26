@@ -40,12 +40,24 @@
 // the compose file's build section then starts), and cleanup (compose
 // down, only after a failed up, under a fresh bounded context). A stop's
 // report has the down step and no other.
+//
+// The network mode (#45) is the pipeline's runtimeConfiguration.networkMode,
+// read once per run from the opened model into the plan, so the .env and the
+// Compose file generation writes cannot disagree. A deploy or recreate
+// report carries it as Networking, with every bootstrap address the
+// environment step wrote differently from the connection. Host mode on an
+// agent that does not run on Linux is KindUnsupported before anything is
+// written. In host mode a good up, or the cleanup after a failed one, is
+// followed by the removal of the bridge network an earlier docker-mode
+// deploy left (process.RemoveProjectNetwork); its failure is logged by kind
+// and changes nothing in the report.
 package deploy
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"runtime"
 	"sync"
 	"time"
 
@@ -193,11 +205,27 @@ type Finding = predeploy.Finding
 // Report is an operation's answer whenever it ran: every step of that
 // operation in order, the pre-deploy validation's findings (always
 // present, empty when clean and for a stop, which validates nothing),
-// and its problem when it did not complete cleanly.
+// its problem when it did not complete cleanly, and the network it ran
+// in — on every deploy and recreate report, nil on a stop's.
 type Report struct {
-	Steps    []Step
-	Findings []Finding
-	Problem  *Problem
+	Steps      []Step
+	Findings   []Finding
+	Problem    *Problem
+	Networking *Networking
+}
+
+// Translation is one bootstrap address the environment step wrote
+// differently from how the connection holds it. An address is not a
+// credential; it is still never logged.
+type Translation = connectionenv.Translation
+
+// Networking is the network mode a deploy or recreate ran in and what the
+// environment step translated for it. Translations is never nil: empty
+// when nothing was translated, always in host mode, and when the run
+// stopped before the .env was written.
+type Networking struct {
+	Mode         connectionenv.NetworkMode
+	Translations []Translation
 }
 
 // newReport is the report an operation starts from: its steps in order,
@@ -242,6 +270,9 @@ type Store struct {
 	projectName ProjectNamer
 	environment *connectionenv.Mapping
 	logger      *slog.Logger
+	// platform is the GOOS the agent runs on, runtime.GOOS from New; the
+	// package's own tests set it. Host networking is refused off linux.
+	platform string
 
 	mu           sync.Mutex
 	publisher    Publisher
@@ -321,7 +352,7 @@ func New(pipelines *catalog.Catalog, guard *projectfs.Guard, languages []Languag
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Store{
 		catalog: pipelines, guard: guard, generators: generators, parsers: parsersByLanguage, alwaysOn: alwaysOn,
-		projectName: projectName, environment: environment, logger: logger,
+		projectName: projectName, environment: environment, logger: logger, platform: runtime.GOOS,
 		states: map[catalog.Location]*runState{}, records: map[catalog.Location]*locationRecord{},
 		published: map[string]RuntimeStatus{}, interval: statusInterval,
 		followers: map[catalog.Location]*follower{}, baseCtx: baseCtx, baseCancel: baseCancel,
@@ -438,8 +469,11 @@ func (s *Store) locate(location catalog.Location, operation Operation) (*located
 }
 
 // planOf is the model as connectionenv's Plan needs it: each Kafka
-// block's id and the connection it names ("" when it names none), and
-// the pipeline's own environment variable names.
+// block's id and the connection it names ("" when it names none), the
+// pipeline's own environment variable names, and its network mode. The
+// plan is made once per run from the model that was opened, and
+// generation reads the same model, so the .env and the Compose file
+// cannot disagree about the mode.
 func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 	connection := func(name *pipeline.KafkaConnectionName) string {
 		if name == nil {
@@ -451,6 +485,7 @@ func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 		Source:                   connectionenv.Block{ID: string(model.Source.ID), Connection: connection(model.Source.Connection)},
 		Destination:              connectionenv.Block{ID: string(model.Destination.ID), Connection: connection(model.Destination.Connection)},
 		EnvironmentVariableNames: model.RuntimeConfiguration.EnvironmentVariableNames,
+		NetworkMode:              connectionenv.NetworkMode(model.RuntimeConfiguration.NetworkMode),
 	}
 }
 
@@ -463,7 +498,9 @@ func planOf(model *pipeline.Pipeline) connectionenv.Plan {
 // step. Everything from the validation step on is the report: an error
 // finding, an env refusal, a run canceled before the environment write,
 // a generation conflict or failure, and a failed up (with its cleanup
-// attempted) are its steps and problem, never an error.
+// attempted) are its steps and problem, never an error. A pipeline in host
+// networking on an agent that does not run on Linux is KindUnsupported,
+// settled with the location and as early: nothing is written.
 func (s *Store) Deploy(ctx context.Context, location catalog.Location) (*Report, error) {
 	return s.run(ctx, location, OperationDeploy, deploySteps)
 }
@@ -578,6 +615,14 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 	if err != nil {
 		return nil, err
 	}
+	// Host networking shares the Linux host's own network; elsewhere
+	// Docker gives a container no such thing. Refused here, before the
+	// first write and the started event, and never run in docker mode
+	// instead. The deferred release frees the claim.
+	if found.plan.NetworkMode == connectionenv.NetworkHost && s.platform != "linux" {
+		s.logger.Debug("a "+string(operation)+" was refused before it ran", "kind", string(KindUnsupported))
+		return nil, &Error{Kind: KindUnsupported}
+	}
 
 	// Streaming starts once the run will produce a report: prerequisites
 	// and the location are settled (slice 1's order, unchanged), so the
@@ -589,6 +634,7 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 	defer sess.close()
 
 	report := newReport(steps)
+	report.Networking = &Networking{Mode: found.plan.NetworkMode, Translations: []Translation{}}
 	// skipAfter publishes every step after the one that ended the run as
 	// skipped, which is what the report already says of them.
 	skipAfter := func(step StepName) {
@@ -654,7 +700,13 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 		skipAfter(StepEnvironment)
 		return sess.finish(report), nil
 	}
-	if _, err := s.environment.Apply(runCtx, found.document.Dir, found.plan); err != nil {
+	applied, err := s.environment.Apply(runCtx, found.document.Dir, found.plan)
+	// What was written stands, also when Apply wrote and then refused, so
+	// the translations are reported from its report either way.
+	if len(applied.Translations) > 0 {
+		report.Networking.Translations = applied.Translations
+	}
+	if err != nil {
 		report.set(StepEnvironment, StatusFailed)
 		report.Problem = environmentProblem(err)
 		s.logger.Debug("a "+string(operation)+" stopped at the environment", "kind", string(report.Problem.Kind))
@@ -663,6 +715,8 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 		return sess.finish(report), nil
 	}
 	report.set(StepEnvironment, StatusOK)
+	// Addresses are not credentials, and still none is logged: the count.
+	s.logger.Debug("a "+string(operation)+" wrote its environment", "step", string(StepEnvironment), "translations", len(report.Networking.Translations))
 	sess.emitStep(StepEnvironment, string(StatusOK))
 
 	sess.emitStep(StepGenerate, statusRunning)
@@ -705,6 +759,7 @@ func (s *Store) run(ctx context.Context, location catalog.Location, operation Op
 	}
 	s.RecordOperation(location, operation, true)
 	sess.emitStep(StepUp, string(StatusOK))
+	s.removeOldNetwork(runCtx, found)
 	s.startFollower(location, found)
 	sess.emitStep(StepCleanup, string(StatusSkipped))
 	if operation == OperationRecreate {
@@ -745,7 +800,8 @@ func (s *Store) composeDown(ctx context.Context, found *located, report *Report,
 // step's output is this run's streamed tail, redacted like the up's. A
 // cleanup failure is the step's failed status only: the up's problem is
 // already the answer's reason, and a down that cannot run is logged by
-// kind, never by its output.
+// kind, never by its output. In host mode the old bridge network is
+// removed after the down, under the same bounded context.
 func (s *Store) cleanup(found *located, report *Report, sess *session, operation Operation) {
 	s.stopFollower(found.document.Location, logReasonStopped)
 	cleanup := report.set(StepCleanup, StatusOK)
@@ -754,6 +810,7 @@ func (s *Store) cleanup(found *located, report *Report, sess *session, operation
 	defer stop()
 	_, err := process.RunComposeStreaming(ctx, process.DockerComposeDown, found.project, found.document.Dir, sess.sinkFor(StepCleanup, found.plan))
 	cleanup.Output = sess.stepOutput(StepCleanup)
+	s.removeOldNetwork(ctx, found)
 	if err != nil {
 		s.RecordOperation(found.document.Location, OperationDown, false)
 		cleanup.Status = StatusFailed
@@ -763,6 +820,26 @@ func (s *Store) cleanup(found *located, report *Report, sess *session, operation
 	}
 	s.RecordOperation(found.document.Location, OperationDown, true)
 	sess.emitStep(StepCleanup, string(StatusOK))
+}
+
+// removeOldNetwork removes, in host mode only, the bridge network a
+// docker-mode deploy of this pipeline left behind: Compose's up with the
+// host-mode file recreates the container on the host's network and keeps
+// <project>-net, and its down does not name it either. It runs after the
+// up, or after the cleanup of a failed one, never before: Docker refuses
+// to remove a network a container still uses, so this cannot cut off a
+// running pipeline. A failure is not the operation's: the pipeline runs,
+// the kind is logged and nothing else, and the next host-mode run tries
+// again. Docker answers 0 when there is no such network. A switch from
+// host to docker mode leaves nothing behind, so docker mode removes
+// nothing.
+func (s *Store) removeOldNetwork(ctx context.Context, found *located) {
+	if found.plan.NetworkMode != connectionenv.NetworkHost {
+		return
+	}
+	if err := process.RemoveProjectNetwork(ctx, found.project); err != nil {
+		s.logger.Warn("a pipeline's old bridge network was not removed", "kind", string(process.KindOf(err)))
+	}
 }
 
 // hasErrorFinding reports whether any finding blocks the deploy: an

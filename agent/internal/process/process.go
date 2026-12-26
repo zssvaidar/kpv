@@ -165,10 +165,11 @@ var (
 // Run refuses every template entry (DockerComposeUp, DockerComposeDown,
 // DockerComposePs and DockerComposeLogs, whose argument lists hold the
 // {project} slot, and the four probe entries
-// of #25, which hold the {tag}, {context}, {container} and {envfile} slots;
+// of #25, which hold the {tag}, {context}, {container} and {envfile} slots,
+// and DockerRemoveNetwork of #45, which holds the {network} slot;
 // programs.go): a slot may be filled only by the entry point that validates
-// it — RunCompose, RunComposeStreaming or RunComposeFollowing (compose.go)
-// or RunProbe (probe.go) — where executing one here would pass the literal
+// it — RunCompose, RunComposeStreaming, RunComposeFollowing or
+// RemoveProjectNetwork (compose.go) or RunProbe (probe.go) — where executing one here would pass the literal
 // slot to the child. The refusal is invalidProgram, before anything starts.
 func Run(ctx context.Context, program Program, stdin []byte) (Output, error) {
 	for _, arg := range program.args {

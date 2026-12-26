@@ -144,8 +144,8 @@ const findingMayOmitBlock = (finding: DeployFinding): boolean =>
 /** Whether a report keeps its step order, output, findings and problem
  * pairings. A report matches one of the three operation step lists
  * exactly; output is only on the up, down and cleanup steps; a stop has
- * no findings and no validation step; and downFailed pairs exactly with
- * a failed down step. */
+ * no findings and no validation step; downFailed pairs exactly with
+ * a failed down step; and a stop's report never carries networking. */
 const reportPaired = (report: DeployReport): boolean => {
   const order = stepOrders.find(
     (candidate) =>
@@ -153,6 +153,7 @@ const reportPaired = (report: DeployReport): boolean => {
       candidate.every((name, index) => report.steps[index]?.step === name),
   );
   if (order === undefined) return false;
+  if (order === stopStepOrder && report.networking !== undefined) return false;
   let failed = false;
   let downFailed = false;
   for (const step of report.steps) {

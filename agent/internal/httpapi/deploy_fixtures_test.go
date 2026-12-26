@@ -142,7 +142,8 @@ func deployStepOrderMatches(steps []DeployStep) ([]DeployStepName, bool) {
 // step failed with validationFailed only on that validation failure and
 // downFailed exactly when the down step failed, each problem field with
 // exactly its kind, an error's reason exactly with rootUnavailable and
-// its sentences exactly with prerequisites.
+// its sentences exactly with prerequisites, and networking never on a
+// stop's report (#45).
 // reservedNameSentence is the one connection sentence about the
 // pipeline rather than a block: a KPV_ name its runtime configuration
 // lists, which is reserved for its connections.
@@ -164,7 +165,11 @@ func findingMayOmitBlock(finding DeployFinding) bool {
 func deployPairingsHold(value any) bool {
 	switch typed := value.(type) {
 	case *DeployReport:
-		if _, ok := deployStepOrderMatches(typed.Steps); !ok {
+		order, ok := deployStepOrderMatches(typed.Steps)
+		if !ok {
+			return false
+		}
+		if len(order) == 1 && order[0] == DeployStepNameDown && typed.Networking != nil {
 			return false
 		}
 		failed := false

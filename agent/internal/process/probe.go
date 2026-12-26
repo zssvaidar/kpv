@@ -223,7 +223,7 @@ func substituteProbe(template []string, values map[string]string) ([]string, boo
 // slots, which only this file and compose.go may fill. Run refuses an entry
 // holding one, so no slot is ever executed literally.
 func templateSlot(arg string) bool {
-	if arg == projectSlot {
+	if arg == projectSlot || arg == networkSlot {
 		return true
 	}
 	for _, slot := range probeSlots {

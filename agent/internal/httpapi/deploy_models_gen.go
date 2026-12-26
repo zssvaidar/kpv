@@ -43,6 +43,7 @@ const DeployErrorKindPrerequisites DeployErrorKind = "prerequisites"
 const DeployErrorKindRootUnavailable DeployErrorKind = "rootUnavailable"
 const DeployErrorKindUnavailable DeployErrorKind = "unavailable"
 const DeployErrorKindUnreadable DeployErrorKind = "unreadable"
+const DeployErrorKindUnsupported DeployErrorKind = "unsupported"
 
 var enumValues_DeployErrorKind = []interface{}{
 	"invalid",
@@ -53,6 +54,7 @@ var enumValues_DeployErrorKind = []interface{}{
 	"unavailable",
 	"prerequisites",
 	"busy",
+	"unsupported",
 	"io",
 }
 
@@ -343,6 +345,76 @@ func (j *DeployLogs) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
+// The network mode a deploy or recreate ran in (#45), from the pipeline's
+// runtimeConfiguration.networkMode as the run opened it, and every bootstrap
+// address the connection environment wrote differently from how the connection
+// holds it. The agent sends it on every deploy and recreate report, one that
+// failed early included, and never on a stop's. translations is filled only when
+// the .env was written, so a run that stopped before the environment step has
+// none; it is empty when nothing was translated, always in host mode. An address
+// is not a credential: a connection's summary shows it.
+type DeployNetworking struct {
+	// docker: the pipeline's own bridge network, where a loopback bootstrap address
+	// is written as host.docker.internal. host: the computer's own network (Linux
+	// only), where nothing is translated.
+	Mode DeployNetworkingMode `json:"mode" yaml:"mode"`
+
+	// The source's translations then the destination's, each in the connection's
+	// order.
+	Translations []DeployTranslation `json:"translations" yaml:"translations"`
+}
+
+type DeployNetworkingMode string
+
+const DeployNetworkingModeDocker DeployNetworkingMode = "docker"
+const DeployNetworkingModeHost DeployNetworkingMode = "host"
+
+var enumValues_DeployNetworkingMode = []interface{}{
+	"docker",
+	"host",
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployNetworkingMode) UnmarshalJSON(value []byte) error {
+	var v string
+	if err := json.Unmarshal(value, &v); err != nil {
+		return err
+	}
+	var ok bool
+	for _, expected := range enumValues_DeployNetworkingMode {
+		if reflect.DeepEqual(v, expected) {
+			ok = true
+			break
+		}
+	}
+	if !ok {
+		return fmt.Errorf("invalid value (expected one of %#v): %#v", enumValues_DeployNetworkingMode, v)
+	}
+	*j = DeployNetworkingMode(v)
+	return nil
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployNetworking) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["mode"]; raw != nil && !ok {
+		return fmt.Errorf("field mode in DeployNetworking: required")
+	}
+	if _, ok := raw["translations"]; raw != nil && !ok {
+		return fmt.Errorf("field translations in DeployNetworking: required")
+	}
+	type Plain DeployNetworking
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = DeployNetworking(plain)
+	return nil
+}
+
 // Why an operation that ran did not complete cleanly. The optional fields ride
 // exactly with their kinds: paths with conflicts (always, non-empty) and with
 // generateFailed (when the failure is about files); generator with
@@ -474,6 +546,9 @@ type DeployReport struct {
 	// deploy at the validation step; warnings only are returned and the deploy
 	// proceeds.
 	Findings []DeployFinding `json:"findings" yaml:"findings"`
+
+	// Networking corresponds to the JSON schema field "networking".
+	Networking *DeployNetworking `json:"networking,omitempty,omitzero" yaml:"networking,omitempty"`
 
 	// Problem corresponds to the JSON schema field "problem".
 	Problem *DeployProblem `json:"problem,omitempty,omitzero" yaml:"problem,omitempty"`
@@ -876,6 +951,53 @@ func (j *DeployStep) UnmarshalJSON(value []byte) error {
 		return err
 	}
 	*j = DeployStep(plain)
+	return nil
+}
+
+// One bootstrap address written into the .env differently from how the connection
+// holds it: from is the connection's address, to what the pipeline's container was
+// given, on the Kafka block blockId.
+type DeployTranslation struct {
+	// BlockID corresponds to the JSON schema field "blockId".
+	BlockID string `json:"blockId" yaml:"blockId"`
+
+	// From corresponds to the JSON schema field "from".
+	From string `json:"from" yaml:"from"`
+
+	// To corresponds to the JSON schema field "to".
+	To string `json:"to" yaml:"to"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *DeployTranslation) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["blockId"]; raw != nil && !ok {
+		return fmt.Errorf("field blockId in DeployTranslation: required")
+	}
+	if _, ok := raw["from"]; raw != nil && !ok {
+		return fmt.Errorf("field from in DeployTranslation: required")
+	}
+	if _, ok := raw["to"]; raw != nil && !ok {
+		return fmt.Errorf("field to in DeployTranslation: required")
+	}
+	type Plain DeployTranslation
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	if utf8.RuneCountInString(string(plain.BlockID)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "blockId", 1)
+	}
+	if utf8.RuneCountInString(string(plain.From)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "from", 1)
+	}
+	if utf8.RuneCountInString(string(plain.To)) < 1 {
+		return fmt.Errorf("field %s length: must be >= %d", "to", 1)
+	}
+	*j = DeployTranslation(plain)
 	return nil
 }
 

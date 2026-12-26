@@ -135,6 +135,53 @@ func RunComposeFollowing(ctx context.Context, project, dir string, sink LineSink
 	return execute(ctx, program, args, dir, nil, sink)
 }
 
+// networkSlot is the one template slot in DockerRemoveNetwork's argument
+// list, filled only by RemoveProjectNetwork.
+const networkSlot = "{network}"
+
+// ProjectNetworkSuffix is what a project's bridge network is named after
+// the project: internal/codegen/compose's templates/compose.yaml.tmpl
+// names the docker-mode network {{.Project}}-net, and that is the name
+// RemoveProjectNetwork removes. internal/deploy's network_docker_test.go
+// holds the two together against a real daemon.
+const ProjectNetworkSuffix = "-net"
+
+// RemoveProjectNetwork runs DockerRemoveNetwork,
+//
+//	docker network rm -f <project>-net
+//
+// from "/", with the entry's timeout, stdout cap, retained stderr and
+// dockerEnv passthrough (#45). It is that entry's only entry point. project
+// is validated as composeArgs validates it, a refusal being
+// KindInvalidArgument before anything starts, and the slot takes the
+// project's network name and nothing else. Docker answers 0 when the
+// network is not there or was removed, and refuses, removing nothing, while
+// a container still uses it.
+func RemoveProjectNetwork(ctx context.Context, project string) error {
+	program, found := Lookup(DockerRemoveNetwork)
+	if !found {
+		return &Error{Kind: KindInvalidArgument}
+	}
+	if !validProject(project) {
+		return &Error{Kind: KindInvalidArgument, Program: program.executable}
+	}
+	args := make([]string, len(program.args))
+	slots := 0
+	for i, arg := range program.args {
+		if arg == networkSlot {
+			slots++
+			args[i] = project + ProjectNetworkSuffix
+		} else {
+			args[i] = arg
+		}
+	}
+	if slots != 1 {
+		return &Error{Kind: KindInvalidArgument, Program: program.executable}
+	}
+	_, err := execute(ctx, program, args, "/", nil, nil)
+	return err
+}
+
 // validProject is ^[a-z0-9][a-z0-9_-]*$ with the length cap, written out
 // so no pattern engine decides what reaches an argument. The first byte
 // rule is what refuses a leading dash (a flag-shaped value) and every

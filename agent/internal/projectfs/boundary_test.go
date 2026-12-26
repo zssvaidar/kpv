@@ -169,7 +169,7 @@ var (
 // The packages whose non-test files may import internal/process, and why.
 // #51 and #36 add theirs here rather than making another exception.
 var processImporters = map[string]string{
-	"internal/deploy":       "runs docker compose up/down/ps for a deploy and runtime status and follows container logs, through RunCompose, RunComposeStreaming and RunComposeFollowing only (#32, #34, #35)",
+	"internal/deploy":       "runs docker compose up/down/ps for a deploy and runtime status, follows container logs, and removes a host-mode pipeline's old bridge network, through RunCompose, RunComposeStreaming, RunComposeFollowing and RemoveProjectNetwork only (#32, #34, #35, #45)",
 	"internal/probe":        "builds the connectivity probe's image and runs and removes one probe container, through RunProbe only (#25)",
 	"internal/parser":       "runs a parser sidecar (#37, #38, #39)",
 	"internal/prereq":       "runs the Docker, Compose, python3 and node probes (#51)",
