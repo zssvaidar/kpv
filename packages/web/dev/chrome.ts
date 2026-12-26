@@ -34,6 +34,8 @@ export interface ChromePage {
    * `what` and carries the last value or error.
    */
   waitFor<T>(expression: string, what: string, timeoutMs: number): Promise<T>;
+  /** Gives the page a viewport of this size, in CSS pixels, until the next call. */
+  resize(width: number, height: number): Promise<void>;
   /** Closes the connection and stops Chrome, settling once it has exited. */
   stop(): Promise<void>;
 }
@@ -197,6 +199,14 @@ export async function startChrome(
         }
         await new Promise((resolve) => setTimeout(resolve, 100));
       }
+    },
+    resize: async (width, height) => {
+      await send('Emulation.setDeviceMetricsOverride', {
+        width,
+        height,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
     },
     stop: async () => {
       socket.close();

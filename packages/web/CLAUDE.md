@@ -489,6 +489,9 @@ Development (`pnpm dev`, `dev/`)
   that root is 0 px high and nothing is drawn, while `.pipeline-graph` keeps
   its size and every node keeps a box and computed visibility. Every node must
   lie inside that root and the graph area and be what is hit at its centre.
+  Its last case resizes the window to 1024x500 and checks that the page does
+  not scroll: `.side-panel` is `position: relative` so that it clips the
+  absolutely positioned `.visually-hidden` spans inside it.
   Without Chrome on `PATH` (`google-chrome`, `google-chrome-stable`,
   `chromium`) it is skipped, and when `CI` is set it fails
 - `.pipeline-graph` needs a definite height (`src/graph/graph.css`): React

@@ -40,6 +40,9 @@ body,
 
 .side-panel {
   grid-area: side;
+  /* The containing block of the .visually-hidden spans inside, so the panel
+     clips them; without it they make the page itself scroll. */
+  position: relative;
   overflow: auto;
   padding: 1rem;
   border-left: 1px solid GrayText;
