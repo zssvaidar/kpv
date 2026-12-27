@@ -8,8 +8,11 @@
 // "The graph" in a report is the version the agent holds for this session,
 // not the graph drawn from pipeline.yaml: a resolve writes no project file.
 //
-// A refused apply or save (#43, #78) carries the report it was refused on;
-// `refusedBy` shows that report as it is, sending nothing.
+// A refused apply, save or import edit (#43, #78, #97) carries the report it
+// was refused on; `refusedBy` shows that report as it is, sending nothing.
+// After a resolve that answered, or got no usable answer, it tells its owner
+// (`onResolved`): in an import a resolve stages a new text, so the import's
+// graph and review are read again (import/editing.ts).
 
 import type {
   ConflictChoice,
@@ -29,7 +32,7 @@ export interface ConflictTarget {
 }
 
 /** What the agent refused because of a conflict. */
-export type RefusedAction = 'apply' | 'save';
+export type RefusedAction = 'apply' | 'save' | 'edit';
 
 export interface ConflictsState {
   online: boolean;
@@ -47,7 +50,10 @@ export interface ConflictsState {
   failure: ConflictError | null;
   /** The last resolve the agent answered with a report. */
   resolved: ConflictTarget | null;
-  /** The apply or save the conflict gate refused, while it still blocks. */
+  /**
+   * The apply, save or import edit the conflict gate refused, while it
+   * still blocks.
+   */
   refused: RefusedAction | null;
 }
 
@@ -60,8 +66,8 @@ export interface ConflictsController {
   show(): void;
   hide(): void;
   /**
-   * Shows the report a refused apply or save came with. Sends nothing; the
-   * same report object twice is one refusal.
+   * Shows the report a refused apply, save or import edit came with. Sends
+   * nothing; the same report object twice is one refusal.
    */
   refusedBy(action: RefusedAction, report: ConflictReport): void;
   /** Resolves one stage; the caller has asked first where it must. */
@@ -81,6 +87,7 @@ const problemOf = (
 export function createConflictsController(
   client: AgentClient | null,
   location: PipelineLocation,
+  onResolved: () => void = () => undefined,
 ): ConflictsController {
   let state: ConflictsState = {
     online: false,
@@ -195,15 +202,18 @@ export function createConflictsController(
             resolved: target,
             refused: report.blocked ? state.refused : null,
           });
+          onResolved();
           return;
         }
         if (result.kind === 'error') {
           set({ busy: null, failure: result.error });
+          load();
         } else {
           // The resolve may have been applied: the report says what is true.
           set({ busy: null, problem: problemOf(result) });
+          load();
+          onResolved();
         }
-        load();
       });
     },
   };

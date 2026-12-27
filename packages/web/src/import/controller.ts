@@ -8,27 +8,32 @@
 //     asks for a directory, which sends the detection; the detection's
 //     candidates are shown ranked with their reasons and nothing is chosen
 //     (`chosen` starts null, even when there is one candidate); choosing
-//     one and confirming sends the import, which names that entry point.
-//     A detection whose outcome is not `found` stops there with its own
-//     sentence and offers no choice.
-//   - An import's model is kept nowhere (the decision settled on
-//     2026-12-13): nothing here outlives the flow, and starting the same
-//     import again re-detects, re-chooses, re-parses and re-maps. The
-//     agent keeps nothing either, and no pipeline.yaml is created.
+//     one and confirming asks for that entry point's graph
+//     (`POST /api/imports/graph`, #97). A detection whose outcome is not
+//     `found` stops there with its own sentence and offers no choice.
+//   - The graph is drawn from the text the import's working copy stages
+//     for the entry point when one is staged, else from the project's own
+//     text, and says which. The page keeps no model of its own: leaving
+//     drops it, and starting the same import again re-detects, re-chooses
+//     and asks for the graph again, which shows what is staged. No
+//     pipeline.yaml is created.
 //   - The answer's `pipeline` is parsed with the generated mapped-pipeline
 //     schema before anything is drawn, as an opened pipeline's document is
 //     parsed with the pipeline schema; one that fails is refused here and
 //     nothing is drawn.
 //   - A request that is rejected, unanswered or not understood is a
 //     connection problem, said in #8's words, not an import error.
-//   - Every request this sends reads: a listing, a detection and an
-//     import. Nothing here writes anything anywhere.
+//   - Every request this sends reads: a listing, a detection and a graph.
+//     Editing a drawn import, which stages and never writes the project,
+//     is editing.ts's.
 
 import type {
   ImportAnswer,
   ImportCandidate,
   ImportDetection,
+  ImportEditError,
   ImportError,
+  ImportGraph,
   ImportLanguage,
   ImportableList,
   MappedPipeline,
@@ -39,18 +44,23 @@ import { mappedPipelineSchema } from '@kpv/schema';
 import type { AgentClient, AgentResult } from '../api/client.ts';
 import type { RequestProblem } from '../connection/describe.ts';
 
-/** An imported pipeline, as the graph draws it: read-only until #97. */
+/**
+ * An imported pipeline, as the graph first draws it: the graph answer as it
+ * came (its `pipeline` unparsed, which is what an edit's settings are built
+ * from) and its pipeline parsed, which is what is drawn.
+ */
 export interface ImportedPipeline {
   location: PipelineLocation;
   entryPoint: string;
   language: ImportLanguage;
   pipeline: MappedPipeline;
+  graph: ImportGraph;
 }
 
 /** Why an import did not happen. */
 export type ImportFailure =
   /** The agent's own answer: too large, not text, could not be parsed... */
-  | { kind: 'error'; error: ImportError }
+  | { kind: 'error'; error: ImportEditError }
   /** The agent sent a mapped pipeline the page's schema check refused. */
   | { kind: 'invalid' }
   /** The request itself: rejected, unanswered or not understood. */
@@ -161,7 +171,9 @@ export function offeredCandidates(
  * accepts it; `null` when it does not, which is drawn as a refusal rather
  * than as a graph.
  */
-export function checkMapped(answer: ImportAnswer): MappedPipeline | null {
+export function checkMapped(
+  answer: ImportAnswer | ImportGraph,
+): MappedPipeline | null {
   const parsed = mappedPipelineSchema.safeParse(answer.pipeline);
   return parsed.success ? (parsed.data as MappedPipeline) : null;
 }
@@ -213,7 +225,10 @@ export function createImportController(
   };
 
   const failureOf = <T>(
-    result: Exclude<AgentResult<T, ImportError>, { kind: 'ok' }>,
+    result: Exclude<
+      AgentResult<T, ImportError | ImportEditError>,
+      { kind: 'ok' }
+    >,
   ): ImportFailure => {
     if (result.kind === 'error') return { kind: 'error', error: result.error };
     const problem = problemOf(result) ?? { kind: 'unreachable' as const };
@@ -278,7 +293,7 @@ export function createImportController(
       const sequence = ++flowSequence;
       setFlow({ importing: true, failure: null });
       void client
-        .importEntryPoint({ ...flow.location, entryPoint })
+        .importGraph({ ...flow.location, entryPoint })
         .then((result) => {
           if (sequence !== flowSequence) return;
           if (result.kind !== 'ok') {
@@ -297,6 +312,7 @@ export function createImportController(
               entryPoint: result.value.entryPoint,
               language: result.value.language,
               pipeline: mapped,
+              graph: result.value,
             },
           });
         });

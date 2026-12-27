@@ -226,6 +226,9 @@ Rules a change can break
   again after every action (a `changed` answer means it was out of date).
   An apply the conflict gate refuses (#44) says nothing was applied and the
   conflicts are under Conflicts, and its report opens the conflict panel.
+  After a discard it calls its optional `onDiscarded`. A drawn import (#97)
+  shows the same summary (`StagedSummary.tsx`) and panel, from a review
+  controller its editing object owns.
   The diff model (`diff.ts`: lines with their own ending, so a CRLF or
   final-newline change shows changed lines named CRLF, LF or no final
   newline), the enabled controls (`controls.ts`; disabled while disconnected
@@ -236,8 +239,10 @@ Rules a change can break
   first. How QA stages changes for a check by hand is in
   `agent/internal/workcopy/CLAUDE.md`
 - the conflict page (`src/conflicts/`, #44): an opened pipeline shows a
-  `conflicts-summary` beside the generated summary, and its panel before the
-  review in both shell branches, whenever `conflictsEntry` (`controls.ts`)
+  `conflicts-summary` (`ConflictsSummary.tsx`) beside the generated summary,
+  and its panel before the review in both shell branches, and a drawn import
+  (#97) shows the same summary and panel above its graph, whenever
+  `conflictsEntry` (`controls.ts`)
   says there is something to show: a file with a finding or not parsed, a
   report that blocks the apply (the number of conflicts and that staged
   changes are not applied until they are resolved), or a last read that failed
@@ -250,24 +255,34 @@ Rules a change can break
   every edit of it count as a conflict; what starts tracking is the tool's own
   write-back (#97).
   `conflicts/controller.ts` owns every request (`queryConflicts`,
-  `resolveConflicts`), one controller per opened entry. It reads the report on
-  becoming online, on show, on Check again, after a refused or unanswered
-  resolve, and after an apply or restore wrote files, and sends nothing while
-  offline or while a resolve runs. A refused apply or save carries the report
-  it was refused on, and the shell hands it to `refusedBy`, which opens the
-  panel on that report and sends nothing; the same report object is one
-  refusal. A resolve sends one stage, the one chosen in the panel. Keep the
-  source asks first (`confirm`, naming the stage and the file), because it
-  drops the version the tool held; Keep the graph does not ask, and is not
-  offered for a stage the tool holds no version of (`offeredChoices`), which
-  the agent would refuse. After Keep the source on a file with a staged change
-  the panel says to discard that change before the apply. Both versions are
-  shown setting by setting, and an unreadable version by its reason, never its
-  hash. Words are exhaustive records over the conflict enums (`words.ts`), and
-  no sentence may say the drawn graph or `pipeline.yaml` changed: "the graph"
-  in a report is the version the agent holds for this session, and a resolve
-  writes no project file. The controller, the controls and the panel rendered
-  to a string are tested without a DOM (`conflicts.test.tsx`)
+  `resolveConflicts`), one controller per opened entry, and for an import one
+  the import's editing object owns. It reads the report on becoming online,
+  on show, on Check again, after a refused or unanswered resolve, and after
+  an apply or restore wrote files, and sends nothing while offline or while a
+  resolve runs. After a resolve that answered, or got no usable answer, it
+  calls its optional `onResolved`, which an opened pipeline does not pass. A
+  refused apply, save or import edit carries the report it was refused on,
+  and the shell (or the import's editing object) hands it to `refusedBy`,
+  which opens the panel on that report and sends nothing; the same report
+  object is one refusal. A refused edit (`refused: 'edit'`) says nothing was
+  staged and the conflicts have to be resolved first. A resolve sends one
+  stage, the one chosen in the panel. Keep the source asks first (`confirm`,
+  naming the stage and the file), because it drops the version the tool
+  held; Keep the graph does not ask, and is not offered for a stage the tool
+  holds no version of (`offeredChoices`), which the agent would refuse. After
+  Keep the source on a file with a staged change the panel says to discard
+  that change before the apply; an import passes no `stagedPaths`, because a
+  resolve in an import stages a new text itself, and no `onOpenFile`, so its
+  paths are plain text. Both versions are shown setting by setting, and an
+  unreadable version by its reason, never its hash: a version of an
+  `unreliable` finding that has a `sha256` key is always shown by its reason,
+  whatever the key's type and whatever other keys it has, and the reason is
+  used only when it is text (`opaqueVersion`). Words are exhaustive records
+  over the conflict enums (`words.ts`), and no sentence may say the drawn
+  graph or `pipeline.yaml` changed: "the graph" in a report is the version
+  the agent holds for this session, and a resolve writes no project file.
+  The controller, the controls and the panel rendered to a string are tested
+  without a DOM (`conflicts.test.tsx`)
 - the generated-files view (`src/generated/`, #70): an opened pipeline shows
   a `generated-summary` beside the staged summary whenever `generatedEntry`
   (`choices.ts`) says there is something to show \u2014 preview conflicts, or a
@@ -481,40 +496,100 @@ Rules a change can break
   This `diff.ts` is not `review/diff.ts` and does not import it. No Kafka
   metadata is shown here (#31). Results are held in memory only, never stored
   or logged
-- the import flow (`src/import/`, #96, slice C): the pipeline list offers an
-  `Import` for each directory the agent lists as importable — an authorized
-  root (#63) or a directory directly inside one that holds no `pipeline.yaml`
-  (`ImportOffers` in `ImportFlow.tsx`, rendered per root by
-  `pipelines/PipelinesScreen.tsx` when the shell hands it the offering). A
-  directory that holds a `pipeline.yaml` is in the entries with the list's own
-  Open (#48) and in no offer; the agent's listing decides that, never the
-  page's reading of a path. `import/controller.ts` owns the flow and its three
-  read requests (`client.ts`'s `listImportable`, `detectImport` and
-  `importEntryPoint`, generated types only): starting an import sends the
-  detection, whose ranked candidates are shown with every reason the agent
-  gave and **nothing chosen** — `chosen` starts `null` with one candidate as
-  with several, so the single candidate is still shown and confirmed — and
-  confirming sends the import naming that entry point. A detection whose
-  outcome is not `found` says the agent's own sentence for that outcome and
-  stops there with no choice offered; a refusal says the kind's sentence from
-  `import/words.ts` (`unavailable` also shows the agent's program sentence)
-  and draws nothing. The answer's `pipeline` is parsed with the generated
-  `mappedPipelineSchema` before anything is drawn, as an opened pipeline's
-  document is parsed with the pipeline schema. The drawn result is
-  `ImportedView`: the read-only notice with every editing control disabled and
-  the reason tied to them (write-back is #97), the parser's and the mapping's
-  warnings, and `ImportedGraph` — React Flow over `import/layout.ts`, the
-  graph's own measurements (`graph/geometry.ts`) and the block components
-  (#10), so an opaque `unsupportedCode` block is the dashed node they already
-  draw and code outside every parser range (slice A's gap blocks) is visible.
-  Nothing is dragged, deleted or connected there (`readOnlyProps`), and a
-  drawn import stays drawn while disconnected, below the words saying why, as
-  an opened pipeline does. The model
-  is kept nowhere: leaving drops it and importing again re-detects, re-parses
-  and re-maps, which is the decision settled for #96. `dev/import.test.ts`
-  drives the real client and controller against a real agent on a real project
-  and compares the whole root byte for byte before and after every request,
-  refusals included: the import writes nothing into the project
+- the import flow (`src/import/`, #96, slice C, and editing it, #97): the
+  pipeline list offers an `Import` for each directory the agent lists as
+  importable — an authorized root (#63) or a directory directly inside one
+  that holds no `pipeline.yaml` (`ImportOffers` in `ImportFlow.tsx`,
+  rendered per root by `pipelines/PipelinesScreen.tsx` when the shell hands
+  it the offering). A directory that holds a `pipeline.yaml` is in the
+  entries with the list's own Open (#48) and in no offer; the agent's listing
+  decides that, never the page's reading of a path. `import/controller.ts`
+  owns the flow and its three read requests (`client.ts`'s `listImportable`,
+  `detectImport` and `importGraph`, generated types only): starting an import
+  sends the detection, whose ranked candidates are shown with every reason
+  the agent gave and **nothing chosen** — `chosen` starts `null` with one
+  candidate as with several, so the single candidate is still shown and
+  confirmed — and confirming asks for that entry point's graph
+  (`POST /api/imports/graph`). A detection whose outcome is not `found` says
+  the agent's own sentence for that outcome and stops there with no choice
+  offered; a refusal says the kind's sentence from `import/words.ts`
+  (`unavailable` also shows the agent's program sentence) and draws nothing.
+  The graph is drawn from the text the import's working copy stages for the
+  entry point when one is staged, else from the project's, and says which
+  (`staged`: `none`, `staged`, `outdated`). Its `pipeline` is parsed with the
+  generated `mappedPipelineSchema` before anything is drawn; `ImportedPipeline`
+  also keeps the answer as it came (`graph`, its `pipeline` unparsed). The
+  page keeps no model of its own: leaving drops it and asks nothing, and
+  importing the entry point again shows what is staged
+- an import is edited by `import/editing.ts`, one `createImportEditing` per
+  drawn import (the shell makes it by `useMemo` over `importState.imported`,
+  which keeps its identity until the person leaves). It owns the drawn graph,
+  the selection, the typed topics and the edits (`client.ts`'s `editImport`,
+  `POST /api/imports/edit`), and creates and owns the import's review and
+  conflicts controllers, so the wiring between the three is a plain module
+  the tests drive, not the shell. A topic changed, a Kafka destination added
+  (after the last one, as a copy of it) or a stage deleted is staged by the
+  agent; the project changes only when the person applies it in the review.
+  One edit runs at a time and nothing is sent offline; a redraw asked for
+  while an edit runs waits for its answer, and an answer older than the
+  latest request or from before a disconnect is dropped. After an edit that
+  answered, the graph is the answer and the review and conflicts are read; a
+  conflict refusal (`isConflictRefusal`) opens the conflict panel on its
+  report (`refusedBy('edit')`) and draws the graph again; `changed` or no
+  usable answer draws the graph and reads both; any other refusal reads
+  nothing. An apply, restore or discard draws the graph again and reads the
+  conflicts; a resolve draws it again and reads the review (the review's
+  `onDiscarded` and the conflicts' `onResolved` say so); "Read the file
+  again" reads all three; coming back online draws it again. An edit's
+  `settings` are the selected block **in the answer as it came** without
+  `id` and `type`, with only the topic replaced (`editSettings`): the
+  mapped-pipeline schema fills in defaults (`acks`, `autoOffsetReset`,
+  `preserveKey`, `messageFormat`) a mapped block does not carry, and the
+  agent refuses any setting added, left out or changed. Every edit names the
+  `sha256` of the graph it was made on, and a graph drawn with another
+  `sha256` clears the selection and the typed topic, because block ids are
+  ordinals and the same id can now be another stage; only the person's own
+  successful topic change keeps the selection. A failure and an insert's
+  `note` are shown until the next action
+- what an import offers is pure (`import/offers.ts`, `offers.test.ts`), and
+  the editing object asks the same functions before it sends. Reasons come in
+  the order offline, busy, `outdated`, then the block: a topic change for a
+  Kafka source or destination with a topic typed, not empty and different;
+  a delete of any mapped stage but an unsupported-code block and a Go Kafka
+  source, whose statement also creates the client (the agent has the last
+  word on the others); a new Kafka destination when the file has one to copy
+  and a topic is typed. The other step types and Move stay visible and
+  disabled with one reason: the tool cannot write them back into source
+  code. Every disabled control carries its reason through
+  `aria-describedby`, and a delete asks nothing first: it is only staged
+- the drawn result is `ImportedView`: one sentence at the top that edits are
+  staged and the project changes only when they are applied (with `staged`,
+  that the graph shows the staged change; with `outdated`, that the file
+  changed in the project since, the graph shows the project's version, and
+  the two ways out), the import's staged and conflicts summaries and panels
+  (the review and conflict page entries above), the controls
+  (`ImportedEditControls`: the selected block's id, type and settings with
+  only the topic an input, or a line saying to select a block; an
+  unsupported-code block says why it cannot be changed), the parser's and
+  the mapping's warnings, and `ImportedGraph` — React Flow over
+  `import/layout.ts`, the graph's own measurements (`graph/geometry.ts`) and
+  the block components (#10), so an opaque `unsupportedCode` block is the
+  dashed node they already draw and code outside every parser range (slice
+  A's gap blocks) is visible. It takes `selected` and `onSelect` by block id
+  through the pipeline graph's `selectionAfter`; nothing is dragged,
+  deleted, connected or reconnected there (`importedGraphProps`). A refused
+  edit shows the agent's `refusal.message` under a title from
+  `importRefusalTitles`, and when `refusal.pipeline` passes
+  `mappedPipelineSchema`, "What the changed file would read as" with each
+  block's id, type and topic and the warnings, never an unsupported block's
+  `sourceText`; every other kind says nothing was staged
+  (`importEditErrorWords`). A drawn import stays drawn while disconnected,
+  below the words saying why, its controls disabled with the connection state
+  as the reason. `dev/import.test.ts` drives the real client and controller
+  against a real agent on a real project and compares the whole root byte for
+  byte before and after every request, refusals included: drawing an import
+  writes nothing into the project; `dev/import-edit.test.ts` edits, reviews,
+  applies and resolves one
 - `src/connection/monitor.ts` holds the connection state the status bar shows.
   The channel WebSocket is the liveness signal; on a drop one request says why,
   and it reconnects with backoff (`backoff.ts`: 250ms doubling to 10s) unless
@@ -542,7 +617,10 @@ Development (`pnpm dev`, `dev/`)
   against it, comparing the whole root byte for byte around every request. The
   client's `fetch` is wrapped only to add the `Origin` header a browser adds,
   which the agent requires. Because the dev project now type-checks the page
-  client, `tsconfig.node.json` carries the DOM libs as well as the Node types
+  client, `tsconfig.node.json` carries the DOM libs as well as the Node types.
+  An import draws through `POST /api/imports/graph`. Each case waits on what
+  it needs (the list read, the detection answered, the import answered or
+  failed), never on a fixed time
 - `dev/messages.test.ts` (#28) starts the agent the same way, creates a
   pipeline through the client and drives the messages controller against it:
   what `kpv-messages.json` holds after a save, the same draft opened again,
@@ -585,12 +663,29 @@ Development (`pnpm dev`, `dev/`)
   binds its client to a name: a bare `kgo.NewClient` call is code the parser
   does not read, and shifts nothing. After every request it compares every
   file in the project with what it last wrote there
+- `dev/import-edit.test.ts` (#97) starts the agent the same way with a Go
+  project (`orders/go.mod` and `orders/main.go`, the text of `goApp` in the
+  agent's import edit tests: one consumer, two produces and a helper the
+  parser cannot read), so no python3 or node is needed, and drives the page's
+  own import controller and `createImportEditing` against it: the import
+  drawn with nothing staged; two topics changed, which holds the settings
+  rule; a destination added after the last; the Go source's delete refused,
+  sent through the client because the page does not offer it; a second
+  import showing the staged graph; a second editor on a moved text answered
+  `changed`, its selection cleared; an apply that writes exactly the staged
+  text; a change made outside resolved with each choice; and a discard.
+  After every request it compares every file in the project with what it
+  last wrote there, and only an apply may change `main.go`, to exactly the
+  expected bytes
 - `dev/graph.test.ts` starts the dev setup with the agent the same way
   (`startDev`'s `environment`, and its own Vite `cacheDir` because other dev
   tests run beside it on the same root) and opens the page in headless Chrome
   at 1600x1000 through `dev/chrome.ts`, which speaks the DevTools protocol
   over Node's own WebSocket: a saved pipeline opened from the list (6 blocks)
-  and an imported one (4 blocks), and a deploy of the saved one that
+  and an imported one (4 blocks, measured again after its Kafka destination
+  is selected and the topic input holds its topic, so the controls above it
+  still leave the whole graph inside the window), and a deploy of the saved
+  one that
   validation refuses (#36): its two findings on `apply-discounts` listed,
   that node alone marked "2 errors", and the list's button selecting it.
   A stand-in `docker` first on the agent's `PATH`, in the scratch home,

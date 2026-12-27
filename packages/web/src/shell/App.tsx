@@ -43,10 +43,11 @@
 // C): a directory under an authorized root that holds no pipeline.yaml. The
 // flow takes the graph area — what detection found, the ranked entry-point
 // candidates with nothing chosen for the person, and then the mapped result
-// drawn read-only, with the editing controls disabled and the reason said
-// beside them, until write-back exists (#97). Nothing of it is kept: leaving
-// it drops the model, and importing again re-detects, re-parses and
-// re-maps. Nothing is written into the imported project.
+// drawn with the controls that edit it (#97, import/editing.ts): a topic
+// changed, a Kafka destination added or a stage deleted is staged by the
+// agent and written into the project only when the person applies it in the
+// review. Leaving keeps nothing on the page, and asks nothing: what was
+// staged stays staged, and importing the entry point again shows it.
 //
 // An opened pipeline's saved message sets (#28, messages/) are edited in the
 // bottom panel, below the sampled messages, one of which can be pasted into a
@@ -90,7 +91,6 @@ import {
   type ConnectionsController,
 } from '../connections/controller.ts';
 import {
-  codeWords,
   droppedPaths,
   sourcePaths,
   stepsNaming,
@@ -149,18 +149,15 @@ import {
   createImportController,
   type ImportController,
 } from '../import/controller.ts';
+import { createImportEditing, type ImportEditing } from '../import/editing.ts';
 import { ImportedView, ImportFlowView } from '../import/ImportFlow.tsx';
 import { generatedEntry } from '../generated/choices.ts';
 import {
   createConflictsController,
   type ConflictsController,
 } from '../conflicts/controller.ts';
-import { conflictsEntry } from '../conflicts/controls.ts';
 import { ConflictsPanel } from '../conflicts/ConflictsPanel.tsx';
-import {
-  conflictErrorSentence,
-  entryWords as conflictsEntryWords,
-} from '../conflicts/words.ts';
+import { ConflictsSummary } from '../conflicts/ConflictsSummary.tsx';
 import { GeneratedPanel } from '../generated/GeneratedPanel.tsx';
 import { generatedErrorSentence, generatedWords } from '../generated/words.ts';
 import {
@@ -196,9 +193,8 @@ import {
 import { InspectorPanel } from '../replay/InspectorPanel.tsx';
 import { replayControlWords } from '../replay/words.ts';
 import { metadataWords } from '../metadata/words.ts';
-import { entryWords, reviewEntry } from '../review/controls.ts';
 import { ReviewPanel } from '../review/ReviewPanel.tsx';
-import { reviewWords } from '../review/words.ts';
+import { StagedSummary } from '../review/StagedSummary.tsx';
 import {
   createStatusController,
   statusKey,
@@ -414,6 +410,11 @@ export function Shell(props: {
    * offers an import for and owns the flow that imports one.
    */
   imports?: ImportController;
+  /**
+   * Editing the drawn import (#97); by default one per drawn import, which
+   * owns the import's review and conflicts controllers.
+   */
+  importEditing?: ImportEditing;
   /** The runtime status (#35); by default one per session over the
    * monitor, and none without it, so no badge or line is drawn. */
   statuses?: StatusController;
@@ -485,6 +486,38 @@ export function Shell(props: {
   useEffect(() => {
     imports.setOnline(connectedNow);
   }, [imports, connectedNow]);
+  // Editing the drawn import (#97): one object per drawn import, which the
+  // import controller keeps as one object until the person leaves it.
+  // Leaving it asks nothing: what was staged stays staged, and importing the
+  // entry point again shows it.
+  const importedNow = importState.imported;
+  const importEditing = useMemo(
+    () =>
+      importedNow === null
+        ? null
+        : (props.importEditing ?? createImportEditing(client, importedNow)),
+    [props.importEditing, importedNow, client],
+  );
+  useEffect(() => {
+    importEditing?.setOnline(connectedNow);
+  }, [importEditing, connectedNow]);
+  const importEditingState = useSyncExternalStore(
+    importEditing?.subscribe ?? noSubscription,
+    () => importEditing?.current() ?? null,
+    () => importEditing?.current() ?? null,
+  );
+  const importReview = importEditing?.review ?? null;
+  const importReviewState = useSyncExternalStore(
+    importReview?.subscribe ?? noSubscription,
+    () => importReview?.current() ?? null,
+    () => importReview?.current() ?? null,
+  );
+  const importConflicts = importEditing?.conflicts ?? null;
+  const importConflictsState = useSyncExternalStore(
+    importConflicts?.subscribe ?? noSubscription,
+    () => importConflicts?.current() ?? null,
+    () => importConflicts?.current() ?? null,
+  );
   const opened = props.pipeline ?? listed.opened?.pipeline ?? null;
   // The files of the opened pipeline's custom-code blocks: one controller
   // per opened entry, so another entry starts with none read.
@@ -1099,33 +1132,16 @@ export function Shell(props: {
       />
     );
   // How many files are staged and how many snapshots there are, with the
-  // control that opens the review, the sentence when the pipeline's own
-  // pipeline.yaml is staged, and the one when the staged changes could not
-  // be read. Shown whenever any of them is (reviewEntry), so the snapshots
-  // stay reachable after an apply left nothing staged.
-  const entry = reviewEntry(reviewState?.review ?? null);
+  // control that opens the review (review/StagedSummary.tsx), the same
+  // summary an import shows.
   const stagedSummary =
-    review === null || !entry.shown ? null : (
-      <div className="staged-summary" role="status">
-        {entry.staged === 0 ? null : (
-          <span>{reviewWords.staged(entry.staged)}</span>
-        )}
-        {entry.snapshots === 0 ? null : (
-          <span>{entryWords.snapshotCount(entry.snapshots)}</span>
-        )}
-        {stagedPaths.some((path) => path.toLowerCase() === 'pipeline.yaml') ? (
-          <span> pipeline.yaml: {codeWords.staged}</span>
-        ) : null}
-        {entry.unreadable ? <span>{reviewWords.unreadable}</span> : null}{' '}
-        <button
-          type="button"
-          onClick={() => {
-            review.show();
-          }}
-        >
-          {entry.label}
-        </button>
-      </div>
+    review === null ? null : (
+      <StagedSummary
+        review={reviewState?.review ?? null}
+        onShow={() => {
+          review.show();
+        }}
+      />
     );
   // Save (#78): writes the pipeline as it is here into its pipeline.yaml,
   // with whether there is anything to save. Shown while disconnected too,
@@ -1184,35 +1200,17 @@ export function Shell(props: {
         </button>
       </div>
     );
-  // The conflict page (#44), beside the generated summary: shown when a
-  // file has a finding or is not parsed, when the apply is blocked, or when
-  // the last read failed with a kind worth saying (conflictsEntry).
-  const conflictEntry = conflictsEntry(
-    conflictsState?.report ?? null,
-    conflictsState?.readFailure ?? null,
-  );
+  // The conflict page (#44), beside the generated summary
+  // (conflicts/ConflictsSummary.tsx), the same summary an import shows.
   const conflictsSummary =
-    conflicts === null || !conflictEntry.shown ? null : (
-      <div className="conflicts-summary" role="status">
-        {conflictEntry.conflicts === 0 ? null : (
-          <span>{conflictsEntryWords.count(conflictEntry.conflicts)}</span>
-        )}
-        {conflictEntry.blocking ? (
-          <span>{conflictsEntryWords.blocking}</span>
-        ) : null}
-        {conflictsState?.report != null ||
-        conflictsState?.readFailure == null ? null : (
-          <span>{conflictErrorSentence(conflictsState.readFailure)}</span>
-        )}{' '}
-        <button
-          type="button"
-          onClick={() => {
-            conflicts.show();
-          }}
-        >
-          {conflictEntry.label}
-        </button>
-      </div>
+    conflicts === null ? null : (
+      <ConflictsSummary
+        report={conflictsState?.report ?? null}
+        readFailure={conflictsState?.readFailure ?? null}
+        onShow={() => {
+          conflicts.show();
+        }}
+      />
     );
   const conflictsPanel =
     conflicts === null ||
@@ -1402,6 +1400,54 @@ export function Shell(props: {
       ) : null}
     </>
   );
+  // A drawn import's staged changes and conflicts (#97), above its graph in
+  // both shell branches: the summaries, and the panels when open. Nothing of
+  // a pipeline's: no save, deploy, generated files, code view, messages or
+  // replay. The conflicts panel opens no file, and gives no advice about a
+  // staged change after Keep the source, because a resolve in an import
+  // stages a new text itself.
+  const importSummaries =
+    importReview === null || importConflicts === null ? null : (
+      <>
+        <StagedSummary
+          review={importReviewState?.review ?? null}
+          onShow={() => {
+            importReview.show();
+          }}
+        />
+        <ConflictsSummary
+          report={importConflictsState?.report ?? null}
+          readFailure={importConflictsState?.readFailure ?? null}
+          onShow={() => {
+            importConflicts.show();
+          }}
+        />
+      </>
+    );
+  const importPanels = (
+    <>
+      {importConflicts === null ||
+      importConflictsState === null ||
+      !importConflictsState.open ? null : (
+        <ConflictsPanel
+          state={importConflictsState}
+          actions={importConflicts}
+          offline={offline}
+          confirm={ask}
+        />
+      )}
+      {importReview === null ||
+      importReviewState === null ||
+      !importReviewState.open ? null : (
+        <ReviewPanel
+          state={importReviewState}
+          actions={importReview}
+          offline={offline}
+          confirm={ask}
+        />
+      )}
+    </>
+  );
   const notice = (
     <section
       className="connection-notice"
@@ -1446,8 +1492,19 @@ export function Shell(props: {
               setScreen('pipelines');
             }}
           />
-        ) : connected && importState.imported !== null ? (
-          <ImportedView imported={importState.imported} actions={imports} />
+        ) : connected &&
+          importState.imported !== null &&
+          importEditing !== null &&
+          importEditingState !== null ? (
+          <ImportedView
+            imported={importState.imported}
+            actions={imports}
+            editing={importEditingState}
+            editActions={importEditing}
+            offline={offline}
+            summaries={importSummaries}
+            panels={importPanels}
+          />
         ) : connected && importState.flow !== null ? (
           <ImportFlowView state={importState} actions={imports} />
         ) : connected && pipeline !== null ? (
@@ -1495,13 +1552,24 @@ export function Shell(props: {
             imports={{ state: importState, actions: imports }}
             {...(statuses === null ? {} : { statuses: statusViews })}
           />
-        ) : importState.imported !== null ? (
+        ) : importState.imported !== null &&
+          importEditing !== null &&
+          importEditingState !== null ? (
           // A drawn import stays drawn while disconnected, below the words
-          // saying why, as an opened pipeline does. It is read-only, so
-          // there is nothing on it a lost connection could fail to save.
+          // saying why, as an opened pipeline does. Its edits are staged by
+          // the agent as they are made, so nothing on it is lost; its
+          // controls are disabled with the connection state as the reason.
           <>
             {notice}
-            <ImportedView imported={importState.imported} actions={imports} />
+            <ImportedView
+              imported={importState.imported}
+              actions={imports}
+              editing={importEditingState}
+              editActions={importEditing}
+              offline={offline}
+              summaries={importSummaries}
+              panels={importPanels}
+            />
           </>
         ) : graph !== null && listed.opened !== null ? (
           <>

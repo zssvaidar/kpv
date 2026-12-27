@@ -3,7 +3,8 @@
 // typed client against a stand-in agent. Every step of the flow is the
 // surface itself — the list offering an import, the ranked candidates with
 // nothing chosen, the drawn result with its opaque blocks and warnings, the
-// disabled editing controls with their reason, and each refusal sentence.
+// controls that edit it (#97) with the reason a control is disabled, and
+// each refusal sentence.
 //
 // This harness has no DOM (packages/web/CLAUDE.md), so what a click does is
 // driven through the controller the rendered control calls, not by
@@ -14,22 +15,40 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import type { ImportError, ImportErrorKind } from '@kpv/schema';
+import type {
+  ImportEditError,
+  ImportEditRefusalReason,
+  ImportError,
+  ImportErrorKind,
+  ImportGraph,
+} from '@kpv/schema';
 
 import { fakeAgent, json } from '../picker/fake-agent.ts';
 import { createPipelinesController } from '../pipelines/controller.ts';
 import { fixtureList } from '../pipelines/fixtures.ts';
 import { Shell } from '../shell/App.tsx';
-import type { ImportController } from './controller.ts';
-import { createImportController } from './controller.ts';
-import { fixtureAnswer, fixtureDetection, importFixtures } from './fixtures.ts';
-import { ImportedView, ImportFlowView } from './ImportFlow.tsx';
-import { readOnlyProps } from './ImportedGraph.tsx';
+import { controlWords } from '../review/controls.ts';
+import type { ImportController, ImportedPipeline } from './controller.ts';
+import { checkMapped, createImportController } from './controller.ts';
+import type { ImportEditFailure, ImportEditingState } from './editing.ts';
+import { createImportEditing } from './editing.ts';
 import {
+  answerGraph,
+  fixtureDetection,
+  fixtureGraph,
+  importFixtures,
+} from './fixtures.ts';
+import { ImportedView, ImportFlowView } from './ImportFlow.tsx';
+import { importedGraphProps } from './ImportedGraph.tsx';
+import {
+  importEditErrorWords,
+  importEditWords,
   importErrorTitles,
   importErrorWords,
+  importRefusalTitles,
   importWarningWords,
   importWords,
+  offerWords,
 } from './words.ts';
 
 /** What a person reads, without the markup. */
@@ -104,7 +123,9 @@ async function drawn(
   await agent.settle();
   imports.choose(candidate);
   imports.confirm();
-  agent.next('POST', '/api/imports').answer(json(200, fixtureAnswer(answer)));
+  agent
+    .next('POST', '/api/imports/graph')
+    .answer(json(200, answerGraph(answer)));
   await agent.settle();
 }
 
@@ -320,27 +341,31 @@ describe('the drawn import', () => {
     expect(text(html)).toContain('Unexpected token (line 3)');
   });
 
-  it('disables every editing control and says why, in place', async () => {
+  it('offers the controls that edit it, and disables what cannot be written back with the reason tied to it', async () => {
     const context = await shell();
     await drawn(context, 'a mapped python import');
     const html = context.render();
-    const controls = html.split('class="edit-controls import-read-only"')[1];
+    const controls = html.split(
+      'class="edit-controls import-edit-controls"',
+    )[1];
     expect(controls).toBeDefined();
-    const area = controls?.slice(0, controls.indexOf('</div>'));
-    // Every control in the group is disabled, and so is each fieldset.
-    const buttons = [...(area ?? '').matchAll(/<button[^>]*>/g)].map(
+    // Said once at the top: edits are staged, and the project changes only
+    // when they are applied.
+    expect(text(html)).toContain(importEditWords.staging);
+    // With nothing selected, one line says to select a block.
+    expect(text(html)).toContain(importEditWords.selectBlock);
+    // The other step types and Move: shown, disabled, one reason, tied.
+    const other = html.split('class="import-not-written"')[1] ?? '';
+    const otherArea = other.slice(0, other.indexOf('</fieldset>'));
+    const buttons = [...otherArea.matchAll(/<button[^>]*>/g)].map(
       (match) => match[0],
     );
-    expect(buttons.length).toBeGreaterThan(0);
+    expect(buttons).toHaveLength(6);
     expect(buttons.every((button) => button.includes('disabled'))).toBe(true);
     expect(
-      [...(area ?? '').matchAll(/<fieldset[^>]*>/g)].every((match) =>
-        match[0].includes('disabled'),
-      ),
+      buttons.every((button) => button.includes('aria-describedby=')),
     ).toBe(true);
-    // The reason is said beside them and tied to them.
-    expect(text(html)).toContain(importWords.readOnly);
-    expect(html).toContain('aria-describedby=');
+    expect(text(otherArea)).toContain(offerWords.notWrittenBack);
     // And no node of the graph is draggable; they are only selectable.
     const nodeClasses = [
       ...html.matchAll(/class="(react-flow__node [^"]*)"/g),
@@ -349,7 +374,7 @@ describe('the drawn import', () => {
     expect(nodeClasses.every((names) => !names.includes('draggable'))).toBe(
       true,
     );
-    expect(readOnlyProps).toMatchObject({
+    expect(importedGraphProps).toMatchObject({
       nodesDraggable: false,
       nodesConnectable: false,
       edgesReconnectable: false,
@@ -371,7 +396,11 @@ describe('the drawn import', () => {
     );
     expect(html).toContain('data-state="unreachable"');
     expect(html).toContain('imported-pipeline');
-    expect(text(html)).toContain(importWords.readOnly);
+    expect(text(html)).toContain(importEditWords.staging);
+    // Its controls say why they cannot be used: the connection state.
+    expect(text(html)).toContain(
+      controlWords.unavailable('Agent not reachable'),
+    );
   });
 
   it('offers a way back that keeps nothing of the import', async () => {
@@ -412,7 +441,7 @@ describe('an import that stopped', () => {
       message: kind === 'unavailable' ? 'python3 is not installed.' : 'refused',
       ...(kind === 'rootUnavailable' ? { reason: 'notFound' as const } : {}),
     };
-    context.agent.next('POST', '/api/imports').answer(json(422, error));
+    context.agent.next('POST', '/api/imports/graph').answer(json(422, error));
     await context.agent.settle();
     const html = context.render();
     expect(html).toContain(`data-error="${kind}"`);
@@ -464,31 +493,312 @@ describe('an import that stopped', () => {
   );
 });
 
+const noActions = {
+  refresh: () => undefined,
+  start: () => undefined,
+  choose: () => undefined,
+  confirm: () => undefined,
+  cancel: () => undefined,
+};
+
+/** A drawn import of a graph, as the import controller hands it over. */
+function importedOf(graph: ImportGraph): ImportedPipeline {
+  const pipeline = checkMapped(graph);
+  if (pipeline === null) throw new Error('the graph does not parse');
+  return {
+    location: where,
+    entryPoint: graph.entryPoint,
+    language: graph.language,
+    pipeline,
+    graph,
+  };
+}
+
+/** The drawn import of a graph, its editing state changed as given. */
+function view(
+  graph: ImportGraph,
+  change: Partial<ImportEditingState> = {},
+  offline: string | null = null,
+) {
+  const imported = importedOf(graph);
+  const editing = createImportEditing(null, imported);
+  return renderToStaticMarkup(
+    <ImportedView
+      imported={imported}
+      actions={noActions}
+      editing={{ ...editing.current(), ...change }}
+      editActions={editing}
+      offline={offline}
+    />,
+  );
+}
+
+/** The opening tag of the button with this data-action. */
+const button = (html: string, action: string) =>
+  html.match(new RegExp(`<button[^>]*data-action="${action}"[^>]*>`))?.[0] ??
+  '';
+
 describe('the imported view on its own', () => {
   it('renders a mapped pipeline without a shell or an agent', () => {
-    const answer = fixtureAnswer('a mapped python import');
-    const html = renderToStaticMarkup(
-      <ImportedView
-        imported={{
-          location: where,
-          entryPoint: answer.entryPoint,
-          language: answer.language,
-          pipeline: {
-            language: 'python',
-            blocks: [],
-            warnings: [{ message: 'nothing was recognized' }],
-          },
-        }}
-        actions={{
-          refresh: () => undefined,
-          start: () => undefined,
-          choose: () => undefined,
-          confirm: () => undefined,
-          cancel: () => undefined,
-        }}
-      />,
-    );
+    const answer = answerGraph('a mapped python import');
+    const html = view({
+      ...answer,
+      pipeline: {
+        language: 'python',
+        blocks: [],
+        warnings: [{ message: 'nothing was recognized' }],
+      },
+    });
     expect(text(html)).toContain('nothing was recognized');
-    expect(text(html)).toContain(importWords.readOnly);
+    expect(text(html)).toContain(importEditWords.staging);
+  });
+});
+
+describe('editing the drawn import (#97)', () => {
+  const graph = fixtureGraph('nothing staged');
+
+  it('names the selected block, lists its settings and makes only the topic an input', () => {
+    const html = view(graph, { selected: 'kafkaDestination-1' });
+    // Only the selected block's own fieldset: the new destination's topic
+    // input is in the next one.
+    const block =
+      html.split('class="import-block"')[1]?.split('</fieldset>')[0] ?? '';
+    expect(text(block)).toContain('kafkaDestination-1');
+    expect(text(block)).toContain('Kafka destination');
+    // One input, labelled Topic, holding the block's topic.
+    const inputs = [...block.matchAll(/<input[^>]*>/g)];
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]?.[0]).toContain('value="paid.v2"');
+    expect(text(block)).toContain(importEditWords.topicLabel);
+    // The other settings are listed, not editable.
+    expect(block).toContain('class="import-settings"');
+    expect(text(block)).toContain('acks');
+  });
+
+  it('enables changing a typed, different topic and deleting a destination', () => {
+    const html = view(graph, {
+      selected: 'kafkaDestination-1',
+      topic: 'paid.v3',
+    });
+    expect(button(html, 'change-topic')).not.toContain('disabled');
+    expect(button(html, 'delete')).not.toContain('disabled');
+    expect(button(html, 'delete')).not.toContain('aria-describedby');
+  });
+
+  it('disables changing an untouched topic, with the reason tied to it', () => {
+    const html = view(graph, { selected: 'kafkaDestination-1' });
+    const change = button(html, 'change-topic');
+    expect(change).toContain('disabled');
+    const id = change.match(/aria-describedby="([^"]+)"/)?.[1];
+    expect(id).toBeDefined();
+    expect(html).toContain(`id="${id ?? ''}"`);
+    expect(text(html)).toContain(offerWords.noTopic);
+  });
+
+  it('never offers deleting a Go Kafka source, and says why', () => {
+    const html = view(graph, { selected: 'kafkaSource-1' });
+    expect(button(html, 'delete')).toContain('disabled');
+    expect(text(html)).toContain(offerWords.goSource);
+  });
+
+  it('says why a step cannot have its topic changed', () => {
+    const html = view(
+      { ...answerGraph('a mapped python import') },
+      { selected: 'filter-1' },
+    );
+    expect(button(html, 'change-topic')).toContain('disabled');
+    expect(text(html)).toContain(offerWords.notKafka);
+    expect(button(html, 'delete')).not.toContain('disabled');
+  });
+
+  it('says why an unsupported-code block cannot be changed, without its text', () => {
+    const opaque = answerGraph('a mapped go import with opaque code');
+    const first = checkMapped(opaque)?.blocks[0]?.block;
+    expect(first?.type).toBe('unsupportedCode');
+    const html = view(opaque, { selected: first?.id ?? null });
+    expect(text(html)).toContain(importEditWords.opaque);
+    expect(button(html, 'delete')).toContain('disabled');
+    expect(text(html)).toContain(offerWords.opaque);
+    if (first?.type === 'unsupportedCode') {
+      expect(html).not.toContain(first.sourceText);
+    }
+  });
+
+  it('enables adding a destination once a topic is typed, and says why before', () => {
+    const before = view(graph);
+    expect(button(before, 'insert')).toContain('disabled');
+    expect(text(before)).toContain(offerWords.noInsertTopic);
+    const after = view(graph, { insertTopic: 'audit' });
+    expect(button(after, 'insert')).not.toContain('disabled');
+  });
+
+  it('disables every control while offline or while an edit runs, with that reason', () => {
+    const offline = view(
+      graph,
+      { selected: 'kafkaDestination-1', topic: 'x', insertTopic: 'y' },
+      'Agent not reachable',
+    );
+    for (const action of ['change-topic', 'delete', 'insert']) {
+      expect(button(offline, action)).toContain('disabled');
+    }
+    expect(text(offline)).toContain(
+      controlWords.unavailable('Agent not reachable'),
+    );
+    const busy = view(graph, {
+      selected: 'kafkaDestination-1',
+      topic: 'x',
+      insertTopic: 'y',
+      busy: 'edit',
+    });
+    for (const action of ['change-topic', 'delete', 'insert']) {
+      expect(button(busy, action)).toContain('disabled');
+    }
+    expect(text(busy)).toContain(controlWords.busy);
+  });
+
+  it('says the graph shows the staged change', () => {
+    const html = view(fixtureGraph('a staged graph'));
+    expect(text(html)).toContain(importEditWords.staged);
+  });
+
+  it('says an outdated staged change shows the project version, the two ways out, and offers no edit', () => {
+    const html = view(fixtureGraph('an outdated staged text'), {
+      selected: 'kafkaDestination-1',
+      topic: 'paid.v3',
+      insertTopic: 'audit',
+    });
+    expect(text(html)).toContain(importEditWords.outdated);
+    for (const action of ['change-topic', 'delete', 'insert']) {
+      expect(button(html, action)).toContain('disabled');
+    }
+    expect(text(html)).toContain(offerWords.outdated);
+  });
+
+  it('shows the note after an insert', () => {
+    const inserted = fixtureGraph('after an insert');
+    const html = view(inserted, { note: inserted.note ?? null });
+    expect(html).toContain('class="import-note"');
+    expect(text(html)).toContain(inserted.note ?? 'missing note');
+  });
+
+  const refused = (reason: ImportEditRefusalReason): ImportEditError => ({
+    error: 'refused',
+    message: 'refused',
+    refusal: { reason, message: `The agent's sentence for ${reason}.` },
+  });
+  const reasons = Object.keys(importRefusalTitles) as ImportEditRefusalReason[];
+
+  it.each(reasons)(
+    'shows a %s refusal under its own title with the agent sentence',
+    (reason) => {
+      const html = view(graph, {
+        failure: { kind: 'error', error: refused(reason) },
+      });
+      expect(html).toContain(`data-reason="${reason}"`);
+      expect(text(html)).toContain(importRefusalTitles[reason]);
+      expect(text(html)).toContain(`The agent's sentence for ${reason}.`);
+      expect(text(html)).toContain(importEditErrorWords.refused);
+    },
+  );
+
+  it('lists what the changed file would read as, never an opaque block text', () => {
+    const fixture = importFixtures.editErrors.valid.find(
+      (entry) => entry.name === 'refused with the new text mapped',
+    )?.body;
+    expect(fixture?.refusal?.pipeline).toBeDefined();
+    const withOpaque: ImportEditError = {
+      error: 'refused',
+      message: 'refused',
+      refusal: {
+        reason: 'mapsBack',
+        message: 'does not read back',
+        pipeline: {
+          language: 'go',
+          blocks: [
+            ...((fixture?.refusal?.pipeline as { blocks: unknown[] })
+              .blocks as object[]),
+            {
+              block: {
+                type: 'unsupportedCode',
+                id: 'unsupportedCode-1',
+                sourceText: 'func helper() { secret() }',
+              },
+              range: { start: 41, end: 67 },
+            },
+          ],
+          warnings: [{ message: 'one region was not recognized' }],
+        },
+      },
+    };
+    const html = view(graph, {
+      failure: { kind: 'error', error: withOpaque },
+    });
+    const listed = html.split('class="import-would-read"')[1] ?? '';
+    expect(text(html)).toContain(importEditWords.wouldRead);
+    expect(text(listed)).toContain('kafkaSource-1');
+    expect(text(listed)).toContain('orders');
+    expect(text(listed)).toContain('kafkaDestination-1');
+    expect(text(listed)).toContain('paid.v2');
+    expect(text(listed)).toContain('unsupportedCode-1');
+    expect(text(listed)).toContain('one region was not recognized');
+    expect(html).not.toContain('secret()');
+  });
+
+  it('lists nothing for a refused pipeline the page schema check rejects', () => {
+    const html = view(graph, {
+      failure: {
+        kind: 'error',
+        error: {
+          error: 'refused',
+          message: 'refused',
+          refusal: {
+            reason: 'mapsBack',
+            message: 'does not read back',
+            pipeline: { language: 'go', blocks: [{ block: { type: 'x' } }] },
+          },
+        },
+      },
+    });
+    expect(html).not.toContain('import-would-read');
+  });
+
+  it('says a changed answer means the graph was drawn again and the edit has to be made again', () => {
+    const html = view(graph, {
+      failure: {
+        kind: 'error',
+        error: { error: 'changed', message: 'm' },
+      },
+    });
+    expect(text(html)).toContain(importEditErrorWords.changed);
+    expect(text(html)).toContain(importEditWords.changed);
+  });
+
+  const failures: [string, ImportEditFailure, string][] = [
+    ['conflict', { kind: 'conflict' }, importEditWords.conflict],
+    ['invalid', { kind: 'invalid' }, importEditWords.invalid],
+    [
+      'tooMany',
+      { kind: 'error', error: { error: 'tooMany', message: 'm' } },
+      importEditErrorWords.tooMany,
+    ],
+    [
+      'a problem',
+      { kind: 'problem', problem: { kind: 'unreachable' } },
+      'Agent not reachable',
+    ],
+  ];
+
+  it.each(failures)(
+    'says the %s failure in its own sentence',
+    (_name, failure, words) => {
+      const html = view(graph, { failure });
+      expect(text(html)).toContain(words);
+    },
+  );
+
+  it('says nothing was staged for every edit error kind', () => {
+    for (const sentence of Object.values(importEditErrorWords)) {
+      expect(sentence).toMatch(/nothing was staged|could not be staged/);
+    }
   });
 });

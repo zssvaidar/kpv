@@ -1,7 +1,8 @@
 /* The import flow (#96, slice C): the offers in the pipeline list, the
-   entry-point choice, and the read-only notice above a drawn import. The
-   graph itself keeps the graph's own stylesheet; an opaque block is the
-   dashed node blocks.css already draws. */
+   entry-point choice, and the editing controls above a drawn import (#97),
+   kept in a few wrapped rows so the graph below keeps its height. The graph
+   itself keeps the graph's own stylesheet; an opaque block is the dashed
+   node blocks.css already draws. */
 .import-offers {
   list-style: none;
   margin: 0.25rem 0;
@@ -31,7 +32,7 @@
 }
 
 .import-candidates,
-.import-read-only fieldset {
+.import-edit-controls fieldset {
   border: 1px solid var(--border, #8884);
   border-radius: 6px;
 }
@@ -57,8 +58,53 @@
   padding: 0.5rem 0.75rem;
 }
 
-.import-read-only-reason {
-  margin: 0 0 0.5rem;
+.import-staging,
+.import-note,
+.import-select-hint {
+  margin: 0;
+}
+
+.import-edit-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-start;
+}
+
+.import-edit-controls fieldset {
+  align-items: center;
+  margin: 0;
+  padding: 0.25rem 0.5rem;
+}
+
+.import-settings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75rem;
+  margin: 0;
+}
+
+.import-settings div {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.import-settings dt::after {
+  content: ':';
+}
+
+.import-settings dd {
+  margin: 0;
+}
+
+.import-reason {
+  flex-basis: 100%;
+  font-size: 0.85em;
+}
+
+.import-opaque,
+.import-would-read h3 {
+  margin: 0;
 }
 
 .imported-graph {

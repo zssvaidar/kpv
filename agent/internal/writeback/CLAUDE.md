@@ -49,7 +49,11 @@ How it is checked
 - a Go delete that would leave a variable or an import unused is `unused`:
   the file would no longer compile. Both texts are type-checked in this
   process with every import an empty package, so nothing is built,
-  downloaded or read, and only the new soft errors are compared
+  downloaded or read, and only the new soft errors are compared. The check
+  is best-effort and not a promise that the file compiles: with every import
+  an empty package, an error that needs an import's types (an undefined name
+  in an import, a wrong argument type) is hard and is not compared, and a
+  text `go/parser` cannot read is left to the reparse
 - an opaque block (`opaqueBlock`), a block id the mapping does not hold
   (`unknownBlock`) and a file that does not parse now (`unparseable`) are
   refused before anything is tried. An opaque block's text is never changed

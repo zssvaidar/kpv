@@ -2,7 +2,8 @@
 // agent (#96, slice C): the requests it sends and in what order, what it
 // makes of every answer, and the three things it must never do — choose a
 // candidate by itself, parse an answer the schema refuses, or send anything
-// but the three read requests.
+// but the three read requests. Confirming asks for the entry point's graph
+// (#97), which says what is staged.
 
 import { describe, expect, it } from 'vitest';
 
@@ -15,7 +16,7 @@ import {
   offeredCandidates,
 } from './controller.ts';
 import {
-  fixtureAnswer,
+  answerGraph,
   fixtureDetection,
   fixtureImportable,
   importFixtures,
@@ -148,19 +149,21 @@ describe('the import controller', () => {
     controller.choose('src/worker.py');
     expect(controller.current().flow?.chosen).toBe('src/worker.py');
     controller.confirm();
-    const request = agent.next('POST', '/api/imports');
+    const request = agent.next('POST', '/api/imports/graph');
     expect(request.body).toEqual({
       root: where.root,
       directory: where.directory,
       entryPoint: 'src/worker.py',
     });
-    request.answer(json(200, fixtureAnswer('a mapped python import')));
+    request.answer(json(200, answerGraph('a mapped python import')));
     await agent.settle();
     // The entry point drawn is the one the answer names, not the request's,
     // so the page never claims to have parsed a file the agent did not.
     const imported = controller.current().imported;
     expect(imported?.entryPoint).toBe('main.py');
     expect(imported?.language).toBe('python');
+    // The graph as it came, its pipeline unparsed, for the edits (#97).
+    expect(imported?.graph).toEqual(answerGraph('a mapped python import'));
     expect(imported?.pipeline.blocks.map((entry) => entry.block.type)).toEqual([
       'kafkaSource',
       'filter',
@@ -186,7 +189,7 @@ describe('the import controller', () => {
     await agent.settle();
     controller.choose('main.py');
     controller.confirm();
-    expect(agent.next('POST', '/api/imports').body).toEqual({
+    expect(agent.next('POST', '/api/imports/graph').body).toEqual({
       root: '/home/user/code',
       entryPoint: 'main.py',
     });
@@ -198,7 +201,7 @@ describe('the import controller', () => {
       const { agent, controller } = await detected('candidates found');
       controller.choose('main.py');
       controller.confirm();
-      agent.next('POST', '/api/imports').answer(json(422, body));
+      agent.next('POST', '/api/imports/graph').answer(json(422, body));
       await agent.settle();
       expect(controller.current().flow?.failure).toEqual({
         kind: 'error',
@@ -212,11 +215,13 @@ describe('the import controller', () => {
     const { agent, controller } = await detected('candidates found');
     controller.choose('main.py');
     controller.confirm();
-    agent.next('POST', '/api/imports').answer(
+    agent.next('POST', '/api/imports/graph').answer(
       json(200, {
         language: 'python',
         entryPoint: 'main.py',
-        // A block of a type no graph block has: valid against the import
+        sha256: 'a'.repeat(64),
+        staged: 'none',
+        // A block of a type no graph block has: valid against the graph
         // answer's open `pipeline` object, refused by the mapped schema.
         pipeline: {
           language: 'python',
@@ -239,7 +244,7 @@ describe('the import controller', () => {
     const { agent, controller } = await detected('candidates found');
     controller.choose('main.py');
     controller.confirm();
-    agent.next('POST', '/api/imports').answer(rejection());
+    agent.next('POST', '/api/imports/graph').answer(rejection());
     await agent.settle();
     expect(controller.current().flow?.failure).toEqual({
       kind: 'problem',
@@ -251,7 +256,7 @@ describe('the import controller', () => {
     const { agent, controller } = await detected('candidates found');
     controller.choose('main.py');
     controller.confirm();
-    agent.next('POST', '/api/imports').drop();
+    agent.next('POST', '/api/imports/graph').drop();
     await agent.settle();
     expect(controller.current().flow?.failure).toEqual({
       kind: 'problem',
@@ -264,8 +269,8 @@ describe('the import controller', () => {
     controller.choose('main.py');
     controller.confirm();
     agent
-      .next('POST', '/api/imports')
-      .answer(json(200, fixtureAnswer('a mapped python import')));
+      .next('POST', '/api/imports/graph')
+      .answer(json(200, answerGraph('a mapped python import')));
     await agent.settle();
     expect(controller.current().imported).not.toBeNull();
     controller.cancel();
@@ -306,15 +311,15 @@ describe('the import controller', () => {
     controller.choose('main.py');
     controller.confirm();
     agent
-      .next('POST', '/api/imports')
-      .answer(json(200, fixtureAnswer('a mapped python import')));
+      .next('POST', '/api/imports/graph')
+      .answer(json(200, answerGraph('a mapped python import')));
     await agent.settle();
     expect(
       agent.sent.map((request) => `${request.method} ${request.path}`),
     ).toEqual([
       'GET /api/imports',
       'GET /api/imports/detect',
-      'POST /api/imports',
+      'POST /api/imports/graph',
     ]);
   });
 });

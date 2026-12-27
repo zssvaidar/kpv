@@ -56,7 +56,10 @@ import type {
   GeneratedResolveRequest,
   ImportAnswer,
   ImportDetection,
+  ImportEditError,
+  ImportEditRequest,
   ImportError,
+  ImportGraph,
   ImportRequest,
   ImportableList,
   MessagesError,
@@ -117,7 +120,9 @@ import {
   generatedReportSchema,
   importAnswerSchema,
   importDetectionSchema,
+  importEditErrorSchema,
   importErrorSchema,
+  importGraphSchema,
   importableListSchema,
   messagesErrorSchema,
   messagesListSchema,
@@ -401,14 +406,40 @@ export interface AgentClient {
   ): Promise<AgentResult<ImportDetection, ImportError>>;
   /**
    * Imports one entry point: `POST /api/imports` (#96). The answer is the
-   * mapped pipeline drawn read-only until write-back exists (#97); its
-   * `pipeline` is a plain object the caller parses with the mapped-pipeline
-   * schema. Nothing is written into the project and nothing is kept: the
-   * agent re-detects, re-parses and re-maps on every request.
+   * project file's mapped pipeline; its `pipeline` is a plain object the
+   * caller parses with the mapped-pipeline schema. The page draws an import
+   * through `importGraph`, which also says what is staged (#97). Nothing
+   * is written into the project and nothing is kept: the agent re-detects,
+   * re-parses and re-maps on every request.
    */
   importEntryPoint(
     request: ImportEntryPoint,
   ): Promise<AgentResult<ImportAnswer, ImportError>>;
+  /**
+   * The graph of one imported entry point: `POST /api/imports/graph` (#97).
+   * It is drawn from the text the import's working copy stages for the
+   * entry point when one is staged, else from the project's own text, and
+   * says which (`staged`); its `sha256` is what the next edit names. The
+   * answer's `pipeline` is a plain object the caller parses with the
+   * mapped-pipeline schema. Nothing is written into the project.
+   */
+  importGraph(
+    request: ImportEntryPoint,
+  ): Promise<AgentResult<ImportGraph, ImportEditError>>;
+  /**
+   * One graph edit of an imported entry point: `POST /api/imports/edit`
+   * (#97). The edit is written back into the text the graph was drawn from
+   * and staged in the import's working copy; the answer is the new graph,
+   * with a `note` after an insert. Nothing is written into the project
+   * before the working copy is applied. A text that is no longer the one
+   * the edit names is `changed`, an edit the write-back does not write back
+   * is `refused` with its `refusal`; an edit the file's conflict report
+   * stops is the `ConflictError` `conflict` with its report
+   * (`isConflictRefusal`), and `isImportEditError` tells the two apart.
+   */
+  editImport(
+    request: ImportEditRequest,
+  ): Promise<AgentResult<ImportGraph, ImportEditError | ConflictError>>;
   /**
    * Every stored Kafka connection without its credentials:
    * `GET /api/connections` (#24). A summary says only whether each
@@ -674,7 +705,8 @@ export function createAgentClient(
   // with a body is a roots route's RootRequest (#63), a pipeline create or
   // save (#48, #78),
   // a connection create, update or delete (#24), a source write (#87), a
-  // message set save or delete (#28) or a replay (#30), which the agent takes
+  // message set save or delete (#28), an import or an import edit (#96,
+  // #97) or a replay (#30), which the agent takes
   // only as application/json; the browser adds the page's Origin to a POST,
   // PUT or DELETE itself, which those routes require.
   async function send(
@@ -887,6 +919,43 @@ export function createAgentClient(
         '/api/imports',
         importAnswerParser,
         importErrorParser,
+        'POST',
+        body,
+      );
+    },
+
+    importGraph(request) {
+      return call(
+        '/api/imports/graph',
+        importGraphParser,
+        importEditErrorParser,
+        'POST',
+        importBody(request),
+      );
+    },
+
+    editImport(request) {
+      const body: ImportEditRequest = {
+        ...importBody(request),
+        sha256: request.sha256,
+        action: request.action,
+      };
+      // Each action sends only the fields it has: an edit its block and
+      // settings, an insert its type and settings, a delete its block. The
+      // agent refuses any other field as invalid.
+      if (request.action !== 'insert' && request.blockId !== undefined) {
+        body.blockId = request.blockId;
+      }
+      if (request.action === 'insert' && request.type !== undefined) {
+        body.type = request.type;
+      }
+      if (request.action !== 'delete' && request.settings !== undefined) {
+        body.settings = request.settings;
+      }
+      return call(
+        '/api/imports/edit',
+        importGraphParser,
+        importEditOrConflictErrorParser,
         'POST',
         body,
       );
@@ -1397,6 +1466,12 @@ const importDetectionParser =
 const importAnswerParser =
   importAnswerSchema as unknown as Parser<ImportAnswer>;
 const importErrorParser = importErrorSchema as unknown as Parser<ImportError>;
+// The graph and edit answers (#97): a graph's note and an error's reason and
+// refusal are optional; a graph's and a refusal's `pipeline` are plain
+// objects, parsed with the mapped-pipeline schema by whoever draws them.
+const importGraphParser = importGraphSchema as unknown as Parser<ImportGraph>;
+const importEditErrorParser =
+  importEditErrorSchema as unknown as Parser<ImportEditError>;
 
 // The conflict answers likewise, from schema/conflicts.schema.json (#44): a
 // report's directory, a file's hash, a finding's block ids and versions and
@@ -1433,6 +1508,10 @@ const pipelinesOrConflictErrorParser = eitherParser(
   pipelinesErrorParser,
   conflictErrorParser,
 );
+const importEditOrConflictErrorParser = eitherParser(
+  importEditErrorParser,
+  conflictErrorParser,
+);
 
 /**
  * Whether an error is the conflict gate's refusal: kind `conflict` with the
@@ -1458,12 +1537,30 @@ export const isWorkcopyError = (
 ): error is WorkcopyError => workcopyErrorParser.safeParse(error).success;
 
 /**
+ * Whether an import edit's error is the route's own `ImportEditError`, by
+ * the same parser that read it first; otherwise it is a `ConflictError`.
+ */
+export const isImportEditError = (
+  error: ImportEditError | ConflictError,
+): error is ImportEditError => importEditErrorParser.safeParse(error).success;
+
+/**
  * Whether a save's error is the route's own `PipelinesError`, by the same
  * parser that read it first; otherwise it is a `ConflictError`.
  */
 export const isPipelinesError = (
   error: PipelinesError | ConflictError,
 ): error is PipelinesError => pipelinesErrorParser.safeParse(error).success;
+
+/** An import's body, field by field, the directory only when there is one. */
+const importBody = (request: ImportEntryPoint): ImportRequest =>
+  request.directory === undefined
+    ? { root: request.root, entryPoint: request.entryPoint }
+    : {
+        root: request.root,
+        directory: request.directory,
+        entryPoint: request.entryPoint,
+      };
 
 const deployLocationBody = (location: PipelineLocation): PipelineLocation =>
   location.directory === undefined
@@ -1491,8 +1588,8 @@ const snapshotBody = (request: WorkcopySnapshot): WorkcopySnapshotRequest =>
 /**
  * What a request body is: a RootRequest, a CreatePipelineRequest, a
  * connection create, update or delete, a source file write, a message set
- * save or delete (#28), an import request (#96), a replay request (#30), or
- * a conflict resolve (#44).
+ * save or delete (#28), an import request (#96), an import edit (#97), a
+ * replay request (#30), or a conflict resolve (#44).
  */
 type RequestBody =
   | { path: string }
@@ -1507,6 +1604,7 @@ type RequestBody =
   | ConflictResolveRequest
   | DeployRequest
   | ImportRequest
+  | ImportEditRequest
   | ReplayRequest
   | Connection
   | ConnectionUpdate
