@@ -29,7 +29,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { mappedPipelineSchema } from '@kpv/schema';
 
@@ -208,6 +208,10 @@ let setup: Setup | null = null;
 beforeAll(async () => {
   setup = await start();
 }, startTimeout);
+
+afterAll(async () => {
+  await setup?.stop();
+});
 
 afterEach(async () => {
   // Every case asserts it for itself too; this is the backstop, so a case
