@@ -5,6 +5,8 @@
 // it, `compose ps` reads it, and an `up` fails while `build.fail` exists. So
 // this proves what the page shows for a real agent's answers and status, not
 // that Compose itself works; agent/internal/deploy/docker_test.go does that.
+// The last case switches the network mode (#45) through the page's own edit
+// and Save, and the next recreate uses it.
 
 import {
   appendFile,
@@ -22,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { pipelineSchema, type PipelineLocation } from '@kpv/schema';
 
-import { createAgentClient } from '../src/api/client.ts';
+import { createAgentClient, type AgentClient } from '../src/api/client.ts';
 import {
   createConnectionMonitor,
   type ConnectionMonitor,
@@ -37,6 +39,11 @@ import {
   restartBlocked,
 } from '../src/deploy/restart.ts';
 import { deployWords, recreateLeftWords } from '../src/deploy/words.ts';
+import { setNetworkMode } from '../src/graph/edit.ts';
+import {
+  createPipelinesController,
+  unsavedEdits,
+} from '../src/pipelines/controller.ts';
 import {
   createStatusController,
   statusKey,
@@ -80,6 +87,8 @@ exit 0
 
 interface Setup {
   agent: RunningAgent;
+  client: AgentClient;
+  location: PipelineLocation;
   home: string;
   /** The pipeline's directory. */
   path: string;
@@ -152,7 +161,17 @@ beforeAll(async () => {
     statuses.setOnline(online);
   });
   const key = statusKey(location, pipelineId);
-  setup = { agent, home, path, key, monitor, deploy, statuses };
+  setup = {
+    agent,
+    client,
+    location,
+    home,
+    path,
+    key,
+    monitor,
+    deploy,
+    statuses,
+  };
   monitor.start();
   await waitFor('the first status', runtime, (now) => now !== null);
 }, startTimeout);
@@ -341,6 +360,56 @@ describe('Stop and Recreate on a real agent', () => {
       expect(restartBlocked('recreate', status())).toBe(
         deployWords.onlyRunning,
       );
+    },
+    caseTimeout,
+  );
+
+  // Host networking works only on Linux: elsewhere the agent refuses it.
+  it.skipIf(process.platform !== 'linux')(
+    'switches the network mode on the next recreate, and reports it',
+    async () => {
+      await rm(join(setup!.home, 'build.fail'));
+      const deployed = await run('deploy');
+      expect(deployed.networking).toEqual({ mode: 'docker', translations: [] });
+      await stateIs('running');
+      await calls();
+
+      const pipelines = createPipelinesController(setup!.client);
+      pipelines.setOnline(true);
+      pipelines.open(setup!.location);
+      await waitFor(
+        'the pipeline opened',
+        () => pipelines.current(),
+        (now) => now.opening === null && !now.loading,
+      );
+      const opened = pipelines.current().opened;
+      expect(opened).not.toBeNull();
+      const switched = setNetworkMode(opened!.pipeline, 'host');
+      expect(switched.ok).toBe(true);
+      pipelines.save(switched.pipeline);
+      await waitFor(
+        'the save',
+        () => pipelines.current(),
+        (now) => !now.saving,
+      );
+      expect(pipelines.current().saveFailure).toBeNull();
+      expect(unsavedEdits(pipelines.current(), switched.pipeline)).toBe(false);
+      // A save runs nothing, and the last run stays what it was.
+      expect(await calls()).toEqual([]);
+      expect(setup!.deploy.current().report?.networking).toEqual({
+        mode: 'docker',
+        translations: [],
+      });
+
+      const report = await run('recreate');
+      expect(report.problem).toBeUndefined();
+      expect(report.networking).toEqual({ mode: 'host', translations: [] });
+      expect(await calls()).toEqual(['down', 'up']);
+      const compose = await readFile(
+        join(setup!.path, 'generated', 'compose.yaml'),
+        'utf8',
+      );
+      expect(compose).toContain('network_mode: host');
     },
     caseTimeout,
   );

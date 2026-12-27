@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type {
+  DeployError,
   DeployFinding,
   DeployProblem,
   DeployReport,
@@ -16,11 +17,22 @@ import type {
   RuntimeState,
 } from '@kpv/schema';
 
+import { deployErrorSchema, deployReportSchema } from '@kpv/schema';
+
+import shared from '../../../../schema/fixtures/deploy-responses.json';
+import type { EditResult, NetworkMode } from '../graph/edit.ts';
 import { graphFixtures } from '../graph/fixtures.ts';
 import type { StatusView } from '../status/controller.ts';
 import { DeployPanel } from './DeployPanel.tsx';
+import { NetworkModeSelect } from './NetworkMode.tsx';
 import type { DeployState } from './controller.ts';
 import { deployStepOrder, recreateStepOrder } from './channel.ts';
+import {
+  deployErrorWords,
+  networkModeHints,
+  networkModeNames,
+  networkWords,
+} from './words.ts';
 
 const actions = {
   hide: () => undefined,
@@ -70,6 +82,7 @@ const render = (
   offline: string | null = null,
   status: StatusView | null = known('running'),
   pipeline: Pipeline | null = everyBlock,
+  savedMode: NetworkMode | null = 'host',
 ) =>
   renderToStaticMarkup(
     <DeployPanel
@@ -80,6 +93,8 @@ const render = (
       confirm={() => false}
       pipeline={pipeline}
       onSelectBlock={() => undefined}
+      savedMode={savedMode}
+      onEdit={() => undefined}
     />,
   );
 
@@ -444,5 +459,193 @@ describe('what the last run found (#36)', () => {
     );
     expect(html).toContain('Unavailable: Agent unreachable');
     expect(items(html)).toHaveLength(1);
+  });
+});
+
+describe('the network mode (#45)', () => {
+  const inMode = (mode: NetworkMode): Pipeline => ({
+    ...everyBlock,
+    runtimeConfiguration: {
+      ...everyBlock.runtimeConfiguration,
+      networkMode: mode,
+    },
+  });
+  /** The network section's markup, or undefined when there is none. */
+  const section = (html: string) =>
+    /<section class="deploy-network"[^>]*>(.*?)<\/section>/.exec(html)?.[1];
+  const selectTag = (html: string) =>
+    /<select([^>]*)>/.exec(section(html) ?? '')?.[1];
+  /** A sentence as the markup holds it: React writes an apostrophe as an
+   * entity. */
+  const escaped = (text: string) => text.replaceAll("'", '&#x27;');
+  /** The report's live region. */
+  const status = (html: string) =>
+    /<div class="deploy-report" role="status">(.*?)<\/div>/.exec(html)?.[1];
+  const reportNamed = (name: string): DeployReport => {
+    const found = (
+      shared.reports.valid as { name: string; body: unknown }[]
+    ).find((c) => c.name === name);
+    if (found === undefined) throw new Error(`no report ${name}`);
+    return deployReportSchema.parse(found.body) as unknown as DeployReport;
+  };
+
+  it.each(['docker', 'host'] as const)(
+    'shows %s selected, with its hint and when a change applies',
+    (mode) => {
+      const html = render(
+        baseState({}),
+        null,
+        known('running'),
+        inMode(mode),
+        mode,
+      );
+      const inside = section(html);
+      expect(inside).toContain(`>${networkWords.title}</h3>`);
+      expect(inside).toContain(`<option value="${mode}" selected="">`);
+      for (const other of Object.keys(networkModeNames)) {
+        if (other !== mode) {
+          expect(inside).not.toContain(`<option value="${other}" selected="">`);
+        }
+      }
+      expect(inside).toContain(`<p>${escaped(networkModeHints[mode])}</p>`);
+      const describedBy = /aria-describedby="([^"]+)"/.exec(
+        selectTag(html) ?? '',
+      )?.[1];
+      expect(describedBy).toBeDefined();
+      expect(inside).toContain(
+        `<p id="${describedBy ?? ''}">${networkWords.applies}</p>`,
+      );
+      expect(html).not.toContain('Not saved yet');
+    },
+  );
+
+  it('says the saved mode is still used only when it differs, and not when none is known', () => {
+    const differs = render(
+      baseState({}),
+      null,
+      known('running'),
+      inMode('docker'),
+      'host',
+    );
+    expect(section(differs)).toContain(networkWords.unsavedMode('host'));
+    expect(networkWords.unsavedMode('host')).toContain(networkModeNames.host);
+    expect(
+      render(baseState({}), null, known('running'), inMode('docker'), 'docker'),
+    ).not.toContain('Not saved yet');
+    expect(
+      render(baseState({}), null, known('running'), inMode('docker'), null),
+    ).not.toContain('Not saved yet');
+  });
+
+  it('draws no control without a pipeline', () => {
+    const html = render(baseState({}), null, known('running'), null);
+    expect(html).not.toContain('deploy-network');
+    expect(html).not.toContain('<select');
+  });
+
+  it('keeps the select enabled while offline and while a run goes on', () => {
+    const offline = render(baseState({}), 'Agent unreachable');
+    expect(offline).toContain('Unavailable: Agent unreachable');
+    expect(selectTag(offline)).toBeDefined();
+    expect(selectTag(offline)).not.toContain('disabled');
+    const running = render(baseState({ running: true, currentStep: 'up' }));
+    expect(running).toContain('>Cancel</button>');
+    expect(selectTag(running)).toBeDefined();
+    expect(selectTag(running)).not.toContain('disabled');
+  });
+
+  it('hands onEdit the edit for a mode chosen, and nothing for a value that is not one', () => {
+    const results: EditResult[] = [];
+    const element = NetworkModeSelect({
+      pipeline: everyBlock,
+      describedBy: 'applies',
+      onEdit: (result) => results.push(result),
+    });
+    const onChange = (
+      element.props as {
+        onChange: (event: { target: { value: string } }) => void;
+      }
+    ).onChange;
+    onChange({ target: { value: 'docker' } });
+    expect(results).toHaveLength(1);
+    const [result] = results;
+    expect(result?.ok).toBe(true);
+    expect(result?.pipeline.runtimeConfiguration.networkMode).toBe('docker');
+    expect(everyBlock.runtimeConfiguration.networkMode).toBe('host');
+    onChange({ target: { value: 'bridge' } });
+    onChange({ target: { value: 'constructor' } });
+    expect(results).toHaveLength(1);
+  });
+
+  it('shows the last run’s mode and each translation in the agent’s order', () => {
+    const html = render(
+      baseState({
+        report: reportNamed('a docker-mode deploy with two translations'),
+      }),
+    );
+    const live = status(html) ?? '';
+    expect(live).toContain(networkWords.lastRunMode('docker'));
+    expect(live).toContain(networkWords.translated);
+    const first = networkWords.translation({
+      blockId: 'orders-in',
+      from: 'localhost:9092',
+      to: 'host.docker.internal:9092',
+    });
+    const second = networkWords.translation({
+      blockId: 'billing-out',
+      from: '127.0.0.1:9093',
+      to: 'host.docker.internal:9093',
+    });
+    expect(live).toContain(`<li>${first}</li>`);
+    expect(live).toContain(`<li>${second}</li>`);
+    expect(live.indexOf(first)).toBeLessThan(live.indexOf(second));
+    expect(live).not.toContain(networkWords.noTranslation);
+    expect(live).not.toContain('<button');
+
+    const host = status(
+      render(
+        baseState({
+          report: reportNamed('a host-mode deploy with no translation'),
+        }),
+      ),
+    );
+    expect(host).toContain(networkWords.lastRunMode('host'));
+    expect(host).toContain(networkWords.noTranslation);
+    expect(host).not.toContain(networkWords.translated);
+  });
+
+  it('says nothing of translations for a run stopped at validation, and no mode for a stop', () => {
+    const refused: DeployReport = {
+      steps: [
+        { step: 'prerequisites', status: 'ok' },
+        { step: 'validation', status: 'failed' },
+        { step: 'environment', status: 'skipped' },
+      ],
+      findings: [],
+      problem: { kind: 'validationFailed' },
+      networking: { mode: 'docker', translations: [] },
+    };
+    const live = status(render(baseState({ report: refused }))) ?? '';
+    expect(live).toContain(networkWords.lastRunMode('docker'));
+    expect(live).not.toContain(networkWords.translated);
+    expect(live).not.toContain(networkWords.noTranslation);
+
+    const stop =
+      status(render(baseState({ report: reportNamed('a stop') }))) ?? '';
+    expect(stop).toContain('Stopped:');
+    expect(stop).not.toContain('Network mode of the last run');
+  });
+
+  it('draws the unsupported refusal in its own sentence, in an alert', () => {
+    const found = (
+      shared.errors.valid as { name: string; body: unknown }[]
+    ).find((c) => c.name === 'unsupported');
+    const failure = deployErrorSchema.parse(
+      found?.body,
+    ) as unknown as DeployError;
+    const html = render(baseState({ failure }));
+    expect(html).toContain(
+      `<p class="deploy-message" role="alert">${deployErrorWords.unsupported}</p>`,
+    );
   });
 });

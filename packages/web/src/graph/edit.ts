@@ -1,6 +1,7 @@
 // The graph's editing operations as pure transforms of the pipeline model:
 // insert a processing step between two blocks, move a step to another place
-// in the chain, delete a step.
+// in the chain, delete a step. The Kafka panel, the step panels and the
+// deploy panel's network mode (#45) save through the same transforms.
 //
 // Each takes a pipeline and returns a result. It never changes the pipeline
 // it is handed or anything in it: a successful operation builds a new
@@ -349,6 +350,26 @@ export function updateKafkaBlock(
   block: KafkaSourceBlock | KafkaDestinationBlock,
 ): EditResult {
   return commit(pipeline, withKafkaBlock(pipeline, block));
+}
+
+/** The network mode a pipeline's container runs in (#45). */
+export type NetworkMode = Pipeline['runtimeConfiguration']['networkMode'];
+
+/**
+ * Sets the network mode, which is how the deploy panel (#45) switches it:
+ * through commit, like every other edit. Every other runtime setting stays.
+ */
+export function setNetworkMode(
+  pipeline: Pipeline,
+  mode: NetworkMode,
+): EditResult {
+  return commit(pipeline, {
+    ...pipeline,
+    runtimeConfiguration: {
+      ...pipeline.runtimeConfiguration,
+      networkMode: mode,
+    },
+  });
 }
 
 /**

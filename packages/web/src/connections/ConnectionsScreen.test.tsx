@@ -9,11 +9,14 @@ import type {
   ProbeFailureKind,
   ProbeResult,
 } from '@kpv/schema';
+import { probeResultSchema } from '@kpv/schema';
 
+import shared from '../../../../schema/fixtures/connections.json';
 import {
   blockerWords,
   checkOutcome,
   failureTitles,
+  networkExplanation,
   refusalWords,
 } from './check-words.ts';
 import type {
@@ -448,5 +451,97 @@ describe('checking a connection on the screen', () => {
     expect(before).toContain(successWords);
     expect(now).not.toContain(successWords);
     expect(now).toContain('data-outcome="running"');
+  });
+});
+
+describe('why Docker cannot reach the broker (#45)', () => {
+  /** A probe answer from the shared fixtures, held to the schema first. */
+  const probe = (name: string): ProbeResult => {
+    const found = (
+      shared.responses.probes.valid as { name: string; body: unknown }[]
+    ).find((c) => c.name === name);
+    if (found === undefined) throw new Error(`no probe ${name}`);
+    expect(probeResultSchema.safeParse(found.body).success).toBe(true);
+    return found.body as ProbeResult;
+  };
+  /** The check's row as text, with React's apostrophe entity read back. */
+  const drawn = (result: ProbeResult) =>
+    said(checked({ topic: null, kind: 'done', result })).replaceAll(
+      '&#x27;',
+      "'",
+    );
+  const localhostSentence =
+    'Inside a container, localhost is the container itself, not this computer.';
+  const advice =
+    "An address can work from this computer and still not from a container. Make the broker advertise an address containers can reach, such as host.docker.internal, or on Linux use the pipeline's Host network mode if the address works from this computer.";
+
+  /** Every sentence is drawn, after the agent's own, which stays. */
+  const expectDrawn = (result: ProbeResult, sentences: string[]) => {
+    const text = drawn(result);
+    const message = result.failure?.message ?? '';
+    expect(text).toContain(message);
+    for (const sentence of sentences) {
+      expect(text).toContain(sentence);
+      expect(text.indexOf(message)).toBeLessThan(text.indexOf(sentence));
+    }
+  };
+
+  it('names the one advertised address, and says what localhost is in a container', () => {
+    const result = probe('advertised-listener-with-address');
+    const sentences = networkExplanation(result);
+    expect(sentences).toEqual([
+      'The broker told the client to use localhost:9092, and a container cannot reach that address.',
+      localhostSentence,
+      advice,
+    ]);
+    expectDrawn(result, sentences);
+  });
+
+  it('names every advertised address, with no localhost sentence when none is one', () => {
+    const result = probe('advertised-listener-with-several-addresses');
+    const sentences = networkExplanation(result);
+    expect(sentences).toEqual([
+      'The broker told the client to use kafka_1:9092, [fd00::5]:9093 and 10.0.0.7:29092, and a container cannot reach those addresses.',
+      advice,
+    ]);
+    expect(sentences).not.toContain(localhostSentence);
+    expectDrawn(result, sentences);
+  });
+
+  it('says when the advertised address could not be read', () => {
+    const result = probe('advertised-listener');
+    const sentences = networkExplanation(result);
+    expect(sentences).toEqual([
+      'The address the broker advertised could not be read.',
+      advice,
+    ]);
+    expectDrawn(result, sentences);
+  });
+
+  it('says this computer reaches a bootstrap address a container cannot, claiming no broker', () => {
+    const result = probe('timeout-reachable-from-host');
+    const sentences = networkExplanation(result);
+    expect(sentences).toEqual([
+      "This computer can connect to a bootstrap address, but a container cannot. The broker may listen only on this computer: make it reachable from Docker, or on Linux use the pipeline's Host network mode.",
+    ]);
+    expect(sentences.join(' ')).not.toMatch(/Kafka/);
+    expectDrawn(result, sentences);
+  });
+
+  it('says this computer cannot reach a bootstrap address either', () => {
+    const result = probe('dns-not-reachable-from-host');
+    const sentences = networkExplanation(result);
+    expect(sentences).toEqual([
+      "This computer could not connect to a bootstrap address either, so the cause is not only Docker's network.",
+    ]);
+    expectDrawn(result, sentences);
+  });
+
+  it('says nothing more for a timeout without the fact, an auth failure or a success', () => {
+    const timeout = probe('timeout-failure');
+    expect(networkExplanation(timeout)).toEqual([]);
+    expect(drawn(timeout)).toContain(timeout.failure?.message ?? 'no message');
+    expect(networkExplanation(probe('auth-failure'))).toEqual([]);
+    expect(networkExplanation(probe('cluster-reachable'))).toEqual([]);
   });
 });

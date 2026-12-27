@@ -100,7 +100,12 @@ Rules a change can break
   is sent, when a list arrives without it or with a different summary of it,
   and when the agent goes away. Success is said only when `checkOutcome`
   (`check-words.ts`) answers `ok`, never by default, and the agent's sentence
-  about a failure is shown as it is
+  about a failure is shown as it is. `networkExplanation` (#45) adds below it
+  what the check's own facts say: the advertised addresses a container could
+  not reach (and that localhost inside a container is the container), or
+  whether this computer reaches a bootstrap address. It claims no Kafka broker
+  from `reachableFromHost`, which proves only that something accepts
+  connections there
 - the Kafka form names a connection only by a `<select>` of the names
   `panel/connection-names.ts` read last, re-read whenever a Kafka form or the
   sampled messages section is shown and after the connection screen's list
@@ -344,6 +349,19 @@ Rules a change can break
   (a malformed frame or a throwing handler reaches nobody else), and the
   controller unregisters and releases its hold on dispose, which the
   shell calls when the controller is replaced.
+- the network mode (#45) is a select in the deploy panel
+  (`deploy/NetworkMode.tsx`), drawn whenever a pipeline is shown. It is an
+  ordinary edit through `setNetworkMode` in `graph/edit.ts`, handed to the
+  shell's `onEdit` and written by Save like any other; it sends nothing, so
+  it stays enabled while offline and while a run goes on. A change applies on
+  the next deploy or recreate, and the panel says so; while the mode shown is
+  not the saved one (`listed.saved`) it says a deploy still uses the saved
+  one, because a deploy reads the file. The report's mode and broker address
+  translations come only from its `networking`, in the agent's order; with
+  none, "No broker address was changed" is said only when the environment
+  step ran ok. The page is not told the agent's platform, so it never says
+  this computer is not Linux: the hint says host mode works only on Linux,
+  and the refusal `unsupported` is what says it for a deploy
 - what the last run's validation found (#36) is the report's `findings`,
   however the report came (finished event, POST answer or status query);
   nothing else is asked for. `deploy/findings.ts` is pure: errors before
@@ -646,8 +664,10 @@ Development (`pnpm dev`, `dev/`)
 - `dev/restart.test.ts` (#33) starts the agent the same way, with a stand-in
   `docker` whose `up`, `down` and `ps` share one file, and drives the deploy
   and status controllers against it: a stop, a second stop, a recreate, a
-  recreate that fails before its down and one whose image does not build. It
-  does not test Compose itself
+  recreate that fails before its down, one whose image does not build, and
+  (on Linux only) a network mode switched to host through `setNetworkMode`
+  and the pipelines controller's Save, which runs nothing and is used by the
+  next recreate (#45). It does not test Compose itself
 - `dev/conflicts.test.ts` (#44) starts the agent the same way, creates a Go
   pipeline through the client and writes its `src/main.go` (one consumer, one
   produce and a helper function the parser cannot read; the Go parser runs

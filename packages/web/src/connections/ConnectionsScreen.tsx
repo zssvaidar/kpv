@@ -27,6 +27,7 @@ import {
   blockerWords,
   checkOutcome,
   failureTitles,
+  networkExplanation,
   refusalWords,
   topicWords,
   unexplainedFailure,
@@ -332,6 +333,9 @@ function CheckResult(props: { result: ProbeResult; topic: string | null }) {
             <strong>{failureTitles[result.failure.kind]}</strong>
           </p>
           <p>{result.failure.message}</p>
+          {networkExplanation(result).map((sentence) => (
+            <p key={sentence}>{sentence}</p>
+          ))}
         </>
       )}
       <ul>

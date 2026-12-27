@@ -2,7 +2,9 @@
 // each exhaustive over the generated type, and the one place that decides
 // whether a check succeeded. The agent's own sentence about a failure is
 // shown as it is: it is fixed per kind and quotes no host, broker text or
-// credential.
+// credential. Beside it, `networkExplanation` says what the check's own facts
+// (#45) say about Docker's network: the advertised addresses, or whether this
+// computer reaches a bootstrap address.
 
 import type {
   ConnectionsErrorKind,
@@ -73,3 +75,73 @@ const topicStates: Record<ProbeTopicState, string> = {
 /** What is known of the topic a check was asked about. */
 export const topicWords = (state: ProbeTopicState | undefined): string =>
   state === undefined ? 'not checked' : topicStates[state];
+
+/** A host that is this computer from outside a container and the container
+ * itself from inside. */
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** The host of a host:port address, as it is written (an IPv6 host keeps
+ * its brackets). */
+const hostOf = (address: string): string => {
+  const colon = address.lastIndexOf(':');
+  return (colon === -1 ? address : address.slice(0, colon)).toLowerCase();
+};
+
+/** "A", "A and B", "A, B and C". */
+const joinAddresses = (addresses: readonly string[]): string =>
+  addresses.length <= 1
+    ? addresses.join('')
+    : `${addresses.slice(0, -1).join(', ')} and ${addresses[addresses.length - 1] ?? ''}`;
+
+const advertiseAdvice =
+  "An address can work from this computer and still not from a container. Make the broker advertise an address containers can reach, such as host.docker.internal, or on Linux use the pipeline's Host network mode if the address works from this computer.";
+
+/**
+ * What the check's own facts say about why Docker could not reach the
+ * broker (#45), beside the agent's fixed sentence, which names no address.
+ */
+export function networkExplanation(result: ProbeResult): string[] {
+  switch (result.failure?.kind) {
+    case 'advertisedListener': {
+      const addresses = result.advertised;
+      if (addresses === undefined) {
+        return [
+          'The address the broker advertised could not be read.',
+          advertiseAdvice,
+        ];
+      }
+      const told =
+        addresses.length === 1
+          ? `The broker told the client to use ${joinAddresses(addresses)}, and a container cannot reach that address.`
+          : `The broker told the client to use ${joinAddresses(addresses)}, and a container cannot reach those addresses.`;
+      const loopback = addresses.some((address) =>
+        loopbackHosts.has(hostOf(address)),
+      );
+      return [
+        told,
+        ...(loopback
+          ? [
+              'Inside a container, localhost is the container itself, not this computer.',
+            ]
+          : []),
+        advertiseAdvice,
+      ];
+    }
+    case 'dns':
+    case 'timeout':
+      // true proves only that something accepts connections there.
+      if (result.reachableFromHost === true) {
+        return [
+          "This computer can connect to a bootstrap address, but a container cannot. The broker may listen only on this computer: make it reachable from Docker, or on Linux use the pipeline's Host network mode.",
+        ];
+      }
+      if (result.reachableFromHost === false) {
+        return [
+          "This computer could not connect to a bootstrap address either, so the cause is not only Docker's network.",
+        ];
+      }
+      return [];
+    default:
+      return [];
+  }
+}

@@ -2064,6 +2064,26 @@ describe('the deploy methods (#32)', () => {
       }),
     ).toEqual({ kind: 'error', status: 409, error: failure });
   });
+
+  it('carries the typed unsupported refusal of a deploy and a recreate (#45)', async () => {
+    const failure = {
+      error: 'unsupported',
+      message:
+        'host networking works only on Linux: choose Docker (bridge) networking for this pipeline',
+    };
+    const { api } = client(() => json(422, failure));
+    const location = { root: '/home/user/code', directory: 'orders' };
+    expect(await api.deployPipeline(location)).toEqual({
+      kind: 'error',
+      status: 422,
+      error: failure,
+    });
+    expect(await api.recreatePipeline(location)).toEqual({
+      kind: 'error',
+      status: 422,
+      error: failure,
+    });
+  });
 });
 
 describe('the log snapshot method (#34)', () => {

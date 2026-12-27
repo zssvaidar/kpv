@@ -1296,6 +1296,8 @@ export function Shell(props: {
         status={openedStatus}
         confirm={ask}
         pipeline={pipeline}
+        savedMode={listed.saved?.runtimeConfiguration.networkMode ?? null}
+        onEdit={onEdit}
         onSelectBlock={(node) => {
           // The selection is shown on the graph, so the code view gives way.
           onSelect(node);
