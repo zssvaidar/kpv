@@ -171,8 +171,10 @@ and `pnpm lint:go` stand in for `pnpm lint`; a clean clone and CI run
   builds and starts the real agent binary, so it takes about 20 seconds
 - the preservation suite alone (#47, `agent/cmd/agent/preservation_test.go`):
   `cd agent && go test ./cmd/agent -run '^TestPreservation' -count=1 -v`.
-  It is filesystem-only and sub-second; CI runs it as the
-  `Preservation suite` step beside the security step
+  Its import cases start the Python and TypeScript parsers, so it needs
+  `python3` and the Node in `.nvmrc` on `PATH` and takes a few seconds; no
+  docker, broker or network. CI runs it as the `Preservation suite` step
+  beside the security step
 
 The Go module is `agent/` (`github.com/zssvaidar/kpv/agent`), so plain `go`
 commands run from there.
