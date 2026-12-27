@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
 import type {
+  DeployError,
   DeployFinding,
   DeployProblem,
   DeployReport,
@@ -485,7 +486,7 @@ describe('the network mode (#45)', () => {
       shared.reports.valid as { name: string; body: unknown }[]
     ).find((c) => c.name === name);
     if (found === undefined) throw new Error(`no report ${name}`);
-    return deployReportSchema.parse(found.body);
+    return deployReportSchema.parse(found.body) as unknown as DeployReport;
   };
 
   it.each(['docker', 'host'] as const)(
@@ -639,7 +640,9 @@ describe('the network mode (#45)', () => {
     const found = (
       shared.errors.valid as { name: string; body: unknown }[]
     ).find((c) => c.name === 'unsupported');
-    const failure = deployErrorSchema.parse(found?.body);
+    const failure = deployErrorSchema.parse(
+      found?.body,
+    ) as unknown as DeployError;
     const html = render(baseState({ failure }));
     expect(html).toContain(
       `<p class="deploy-message" role="alert">${deployErrorWords.unsupported}</p>`,
