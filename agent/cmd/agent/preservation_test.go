@@ -1,6 +1,6 @@
 //go:build unix
 
-// The preservation suite (#47, slice 1): integration cases proving the tool
+// The preservation suite (#47): integration cases proving the tool
 // cannot eat the user's work, beside the security suite (#46) in the same
 // package and idiom (real agent packages, real guard-rooted trees under
 // t.TempDir()). Run it alone with
@@ -26,9 +26,14 @@
 //
 // Every fixture tree holds src/blob.bin, every byte value including NUL,
 // and every case asserts it byte-identical after every operation (case 5 of
-// the brief: one fixture, reused, not a separate case per operation). The
-// opaque-adjacency case (case 6) is slice 2 and is deliberately absent, not
-// skipped-green: it is gated on #96 slice A landed plus #97 write-back.
+// the brief: one fixture, reused, not a separate case per operation).
+//
+// Case 6 (preservation_import_test.go) edits the supported stages around the
+// opaque blocks of an imported Go, Python and TypeScript source, through the
+// real parsers, write-back, staging and apply. It asserts preservation only,
+// not a warning for an edit beside an opaque block. Its Python and
+// TypeScript cases start python3 and node: without the program they skip on
+// a developer's machine and fail in CI.
 
 package main
 
@@ -85,6 +90,7 @@ type preservationFixture struct {
 
 	guard       *projectfs.Guard
 	browser     *projectfs.Browser
+	pipelines   *catalog.Catalog
 	workcopies  *workcopy.Store
 	language    string
 	blob        []byte
@@ -154,6 +160,7 @@ func newPreservationFixture(t *testing.T, modelJSON []byte) *preservationFixture
 		location:    catalog.Location{Root: root, Directory: "app"},
 		guard:       guard,
 		browser:     browser,
+		pipelines:   pipelines,
 		workcopies:  copies,
 		language:    string(model.Language),
 		blob:        preservationBlob(),
