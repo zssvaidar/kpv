@@ -5,20 +5,24 @@
 // Only Recreate asks first (#33), because it stops a pipeline that runs.
 // Deploy does not: it is the pipeline's own documented operation, and
 // conflicts stop it in generation. Nor does Stop, which Deploy undoes. A
-// cancel claims nothing until the finished event arrives.
+// cancel claims nothing until the finished event arrives. The network mode
+// (#45) is an edit like the graph's, handed to the shell to save, and the
+// report says which mode the last run used and what it wrote differently.
 
 import { useId, type ReactNode } from 'react';
 
-import type { DeployFinding, Pipeline } from '@kpv/schema';
+import type { DeployFinding, DeployNetworking, Pipeline } from '@kpv/schema';
 
 import './deploy.css';
 
 import { blockKindLabel } from '../blocks/BlockNode.tsx';
 import { problemWords } from '../blocks/source-buffer.ts';
+import type { EditResult, NetworkMode } from '../graph/edit.ts';
 import { nodeId } from '../graph/layout.ts';
 import type { StatusView } from '../status/controller.ts';
 import type { DeployController, DeployState } from './controller.ts';
 import { findingBlocks, orderedFindings } from './findings.ts';
+import { NetworkModeSection } from './NetworkMode.tsx';
 import {
   confirmRecreate,
   operationOf,
@@ -31,6 +35,7 @@ import {
   deployWords,
   findingLevelWords,
   findingWords,
+  networkWords,
   problemSentence,
   stepStateWords,
   stepWords,
@@ -55,6 +60,11 @@ export function DeployPanel(props: {
   pipeline: Pipeline | null;
   /** Selects a node of the graph, from a finding's block. */
   onSelectBlock: (node: string) => void;
+  /** The mode in the pipeline.yaml as last saved, which is what a deploy
+   * uses; null when there is none. */
+  savedMode: NetworkMode | null;
+  /** Hands the shell a network mode edit (#45), as the graph does. */
+  onEdit: (result: EditResult) => void;
   /** Drawn after the actions, e.g. the container log (#34). */
   children?: ReactNode;
 }) {
@@ -84,6 +94,13 @@ export function DeployPanel(props: {
           {deployWords.close}
         </button>
       </div>
+      {props.pipeline === null ? null : (
+        <NetworkModeSection
+          pipeline={props.pipeline}
+          savedMode={props.savedMode}
+          onEdit={props.onEdit}
+        />
+      )}
       {state.problem === null ? null : (
         <p className="deploy-message" role="alert">
           {problemWords(state.problem)}
@@ -114,6 +131,14 @@ export function DeployPanel(props: {
             <p>{problemSentence(state.report.problem)}</p>
           )}
           {left === null ? null : <p>{left}</p>}
+          {state.report.networking === undefined ? null : (
+            <NetworkingReport
+              networking={state.report.networking}
+              environmentOk={state.report.steps.some(
+                (row) => row.step === 'environment' && row.status === 'ok',
+              )}
+            />
+          )}
         </div>
       )}
       {/* Outside the report: a live region holds no buttons. */}
@@ -193,6 +218,34 @@ export function DeployPanel(props: {
       </div>
       {props.children ?? null}
     </section>
+  );
+}
+
+/** The last run's network mode and the broker addresses it wrote
+ * differently (#45), in the agent's order. With none, that nothing changed
+ * is said only when the environment step wrote the .env. */
+function NetworkingReport(props: {
+  networking: DeployNetworking;
+  environmentOk: boolean;
+}) {
+  const { networking } = props;
+  return (
+    <>
+      <p>{networkWords.lastRunMode(networking.mode)}</p>
+      {networking.translations.length > 0 ? (
+        <>
+          <p>{networkWords.translated}</p>
+          <ul>
+            {networking.translations.map((translation, i) => (
+              // A block can have several, so the index is the key.
+              <li key={i}>{networkWords.translation(translation)}</li>
+            ))}
+          </ul>
+        </>
+      ) : props.environmentOk ? (
+        <p>{networkWords.noTranslation}</p>
+      ) : null}
+    </>
   );
 }
 

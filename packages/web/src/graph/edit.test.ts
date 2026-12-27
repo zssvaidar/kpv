@@ -16,6 +16,7 @@ import {
   newStepId,
   samePipeline,
   schemaIssues,
+  setNetworkMode,
   stepTypes,
   updateKafkaBlock,
   updateStep,
@@ -501,6 +502,52 @@ describe('updateKafkaBlock', () => {
     expect(result.ok).toBe(false);
     expect(result.pipeline).toBe(pipeline);
     if (!result.ok) expect(result.reason).toContain('source.topic');
+  });
+});
+
+describe('setNetworkMode', () => {
+  it('changes only the network mode and leaves its input as it was', () => {
+    const pipeline = everyType();
+    expect(pipeline.runtimeConfiguration.networkMode).toBe('host');
+    const result = setNetworkMode(pipeline, 'docker');
+    expectNewAndValid(result, pipeline);
+    const next = accepted(result);
+    expect(next.runtimeConfiguration.networkMode).toBe('docker');
+    const { networkMode: before, ...keptBefore } =
+      pipeline.runtimeConfiguration;
+    const { networkMode: after, ...keptAfter } = next.runtimeConfiguration;
+    expect(before).toBe('host');
+    expect(after).toBe('docker');
+    expect(keptAfter).toEqual(keptBefore);
+    expect(next.runtimeConfiguration.envFile).toBe(
+      pipeline.runtimeConfiguration.envFile,
+    );
+    expect(next.runtimeConfiguration.environmentVariableNames).toBe(
+      pipeline.runtimeConfiguration.environmentVariableNames,
+    );
+    expect(next.runtimeConfiguration.logLevel).toBe(
+      pipeline.runtimeConfiguration.logLevel,
+    );
+    expect(next.source).toBe(pipeline.source);
+    expect(next.destination).toBe(pipeline.destination);
+    expect(next.processingSteps).toBe(pipeline.processingSteps);
+    expect(pipeline).toEqual(graphFixtures['every-block-type']);
+  });
+
+  it('switched back is the same pipeline as the original', () => {
+    const pipeline = everyType();
+    const there = accepted(setNetworkMode(pipeline, 'docker'));
+    const back = accepted(setNetworkMode(there, 'host'));
+    expect(samePipeline(back, pipeline)).toBe(true);
+  });
+
+  it('refuses a mode outside the schema, handing back the same pipeline', () => {
+    const pipeline = everyType();
+    const result = setNetworkMode(
+      pipeline,
+      'bridge' as Pipeline['runtimeConfiguration']['networkMode'],
+    );
+    expectRejected(result, pipeline, /networkMode/);
   });
 });
 

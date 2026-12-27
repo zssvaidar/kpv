@@ -178,6 +178,16 @@
   margin: 0.2rem 0;
 }
 
+.deploy-network h3 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.deploy-network p {
+  margin: 0.25rem 0;
+  font-size: 0.85rem;
+}
+
 .deploy-finding-level {
   font-weight: 600;
 }

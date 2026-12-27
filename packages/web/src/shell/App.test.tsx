@@ -33,7 +33,7 @@ import {
 } from '../conflicts/words.ts';
 import { generatedWords } from '../generated/words.ts';
 import { createDeployController } from '../deploy/controller.ts';
-import { deployWords } from '../deploy/words.ts';
+import { deployWords, networkWords } from '../deploy/words.ts';
 import { createLogsController } from '../deploy/logs-controller.ts';
 import { logWords } from '../deploy/log-words.ts';
 import { createSampleController } from '../metadata/controller.ts';
@@ -803,7 +803,11 @@ describe('the conflicts of an opened pipeline (#44)', () => {
 });
 
 describe('the deploy entry of an opened pipeline (#32)', () => {
-  async function openedWithDeploy(running = false, report?: DeployReport) {
+  async function openedWithDeploy(
+    running = false,
+    report?: DeployReport,
+    options: { show?: boolean } = {},
+  ) {
     const agent = fakeAgent();
     const controller = createPipelinesController(agent.client);
     controller.setOnline(true);
@@ -858,6 +862,7 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
       ),
     );
     await agent.settle();
+    if (options.show === true) deploy.show();
     const sources = createSourcesController(agent.client, location);
     return renderToStaticMarkup(
       <Shell
@@ -920,6 +925,17 @@ describe('the deploy entry of an opened pipeline (#32)', () => {
   it('counts no findings in the entry while a run is going (#36)', async () => {
     const html = await openedWithDeploy(true);
     expect(text(html)).not.toContain('Last run:');
+  });
+
+  it('draws the network mode control in the open panel, with the opened pipeline’s mode and nothing unsaved (#45)', async () => {
+    const html = await openedWithDeploy(false, undefined, { show: true });
+    const section =
+      /<section class="deploy-network"[^>]*>(.*?)<\/section>/.exec(html)?.[1];
+    expect(section).toBeDefined();
+    expect(section).toContain(`>${networkWords.title}</h3>`);
+    expect(section).toContain('<option value="host" selected="">');
+    expect(section).not.toContain('<option value="docker" selected="">');
+    expect(html).not.toContain('Not saved yet');
   });
 
   it('shows no deploy entry for a fixture pipeline with no opened entry', () => {

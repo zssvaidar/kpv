@@ -8,9 +8,11 @@ import type {
   DeployError,
   DeployErrorKind,
   DeployFindingLevel,
+  DeployNetworking,
   DeployProblem,
   DeployProblemKind,
   DeployStepName,
+  DeployTranslation,
 } from '@kpv/schema';
 
 import { unavailableWords } from '../picker/words.ts';
@@ -200,4 +202,32 @@ export const findingWords = {
     `Select ${kind} ${id} on the graph`,
   markTitle: (messages: readonly string[]) =>
     `From the last run: ${messages.join('; ')}`,
+} as const;
+
+/** The network modes' names (#45), as Docker itself calls them. */
+export const networkModeNames: Record<DeployNetworking['mode'], string> = {
+  docker: 'Docker (bridge)',
+  host: 'Host (Linux only)',
+};
+
+/** What each mode does to the pipeline's broker addresses. */
+export const networkModeHints: Record<DeployNetworking['mode'], string> = {
+  docker:
+    'The container has its own network. A broker address on this computer, such as localhost, is written for it as host.docker.internal.',
+  host: "The container shares this computer's network, with no isolation, and broker addresses are used as they are. It works only on Linux: on another system the deploy is refused.",
+};
+
+/** The words of the network mode control and of a report's mode (#45). */
+export const networkWords = {
+  title: 'Network mode',
+  applies:
+    'A change applies on the next deploy or recreate after you save it. A running container keeps its network mode until then.',
+  unsavedMode: (saved: DeployNetworking['mode']) =>
+    `Not saved yet: a deploy or recreate uses ${networkModeNames[saved]} until you save.`,
+  lastRunMode: (mode: DeployNetworking['mode']) =>
+    `Network mode of the last run: ${networkModeNames[mode]}.`,
+  translated: 'Broker addresses changed for the container:',
+  translation: (translation: DeployTranslation) =>
+    `${translation.blockId}: ${translation.from} was written as ${translation.to}`,
+  noTranslation: 'No broker address was changed.',
 } as const;

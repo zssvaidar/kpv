@@ -22,6 +22,14 @@ const calls: Record<string, () => string> = {
   selectBlock: () => words.findingWords.selectBlock('Kafka source', 'orders'),
   markTitle: () =>
     words.findingWords.markTitle(['this custom-code step names no entrypoint']),
+  unsavedMode: () => words.networkWords.unsavedMode('docker'),
+  lastRunMode: () => words.networkWords.lastRunMode('host'),
+  translation: () =>
+    words.networkWords.translation({
+      blockId: 'orders',
+      from: 'localhost:9092',
+      to: 'host.docker.internal:9092',
+    }),
 };
 
 const everyWord = (value: unknown, name: string): string[] => {
