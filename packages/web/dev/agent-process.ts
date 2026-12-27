@@ -8,6 +8,7 @@
 
 import { spawn, type ChildProcess } from 'node:child_process';
 import { execFile } from 'node:child_process';
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -60,6 +61,41 @@ export interface RunningAgent extends AgentAddress {
   exited: Promise<number | null>;
 }
 
+/** How to end, at once, each agent this process started and has not stopped. */
+const running = new Set<() => void>();
+
+const endRunning = () => {
+  for (const end of running) end();
+};
+
+const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+/**
+ * A signal nothing else handles ends this process without an `exit` event, so
+ * the agents are ended here and the signal is sent again, which then does what
+ * it would have done. With another listener (`dev.ts`'s, Vite's) the signal is
+ * that listener's to answer, and the `exit` event covers how it ends. It is
+ * put first among the listeners, so it counts a `process.once` listener added
+ * earlier (Vitest's, for one) before that listener removes itself.
+ */
+const onSignal = (signal: NodeJS.Signals) => {
+  if (process.listenerCount(signal) > 1) return;
+  endRunning();
+  running.clear();
+  unguard();
+  process.kill(process.pid, signal);
+};
+
+const guard = () => {
+  process.on('exit', endRunning);
+  for (const signal of signals) process.prependListener(signal, onSignal);
+};
+
+const unguard = () => {
+  process.off('exit', endRunning);
+  for (const signal of signals) process.off(signal, onSignal);
+};
+
 /**
  * Builds the agent into a temporary directory and starts it.
  *
@@ -73,6 +109,11 @@ export interface RunningAgent extends AgentAddress {
  * passes none, so the agent reads the developer's own `HOME` and settings
  * directory (`agent/CLAUDE.md`, Startup lines); a test that must not touch
  * them passes a scratch `HOME` and `XDG_CONFIG_HOME` instead.
+ *
+ * The agent does not outlive this process: `stop` is the way to end it, and
+ * when this process ends without that (a setup that failed, `process.exit`, an
+ * uncaught error, a signal) the agent is ended with it. Only SIGKILL leaves it
+ * running, because then nothing here gets to run.
  */
 export async function startAgent(
   log: (chunk: Buffer) => void = (chunk) => process.stderr.write(chunk),
@@ -93,6 +134,12 @@ export async function startAgent(
     stdio: ['ignore', 'pipe', 'pipe'],
     ...(environment === undefined ? {} : { env: environment }),
   });
+  const end = () => {
+    child.kill('SIGTERM');
+    rmSync(dir, { recursive: true, force: true });
+  };
+  if (running.size === 0) guard();
+  running.add(end);
   child.stderr?.on('data', log);
   const exited = new Promise<number | null>((resolve) => {
     child.on('exit', (code) => resolve(code));
@@ -103,6 +150,7 @@ export async function startAgent(
       child.kill('SIGTERM');
     }
     await exited;
+    if (running.delete(end) && running.size === 0) unguard();
     await rm(dir, { recursive: true, force: true });
   };
 

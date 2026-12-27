@@ -622,6 +622,13 @@ Development (`pnpm dev`, `dev/`)
   startup lines for the port and token (`dev/agent-process.ts`), starts Vite
   (5173 or the next free port) and prints `open http://127.0.0.1:<port>/?token=...`.
   Every run is a new agent, port and token; nothing is configured
+- the agent does not outlive the process that started it: `startAgent` ends
+  every agent it started and was not stopped on `exit`, and on a SIGINT,
+  SIGTERM or SIGHUP that nothing else listens to, which it then sends again so
+  the process ends as that signal. A signal another listener handles (in
+  `pnpm dev`, `dev.ts`'s and Vite's) is left to it and to `exit`. Only SIGKILL
+  leaves the agent running. `dev/agent-process.test.ts` holds this with real
+  processes, `pnpm dev` among them
 - `/api` is proxied by `dev/agent-proxy.ts`, not Vite's `server.proxy`, which
   answers `502` for a dead agent and logs URLs that carry the token. The proxy
   presents the agent's origin for a request that is same-origin to the dev
@@ -638,7 +645,7 @@ Development (`pnpm dev`, `dev/`)
   client, `tsconfig.node.json` carries the DOM libs as well as the Node types.
   An import draws through `POST /api/imports/graph`. Each case waits on what
   it needs (the list read, the detection answered, the import answered or
-  failed), never on a fixed time
+  failed), never on a fixed time. It stops its agent in `afterAll`
 - `dev/messages.test.ts` (#28) starts the agent the same way, creates a
   pipeline through the client and drives the messages controller against it:
   what `kpv-messages.json` holds after a save, the same draft opened again,
