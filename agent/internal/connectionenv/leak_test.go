@@ -22,22 +22,22 @@ func TestNoCredentialAppearsInAMessageOrAReport(t *testing.T) {
 	t.Parallel()
 	material := testPEMs(t)
 	source := sourceNames(t)
-	paths := map[string]func(t *testing.T, p *project) (secrets.Report, error){
-		"a connection the store does not have": func(t *testing.T, p *project) (secrets.Report, error) {
+	paths := map[string]func(t *testing.T, p *project) (Report, error){
+		"a connection the store does not have": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			return p.apply(t, Plan{
 				Source:      Block{ID: "orders", Connection: "stored"},
 				Destination: Block{ID: "billing", Connection: "gone"},
 			})
 		},
-		"no connection and no bootstrap variable": func(t *testing.T, p *project) (secrets.Report, error) {
+		"no connection and no bootstrap variable": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			return p.apply(t, Plan{
 				Source:      Block{ID: "orders"},
 				Destination: Block{ID: "billing", Connection: "stored"},
 			})
 		},
-		"a user line on a reserved name": func(t *testing.T, p *project) (secrets.Report, error) {
+		"a user line on a reserved name": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			p.writeEnvFile(t, source.saslPassword+"=mine\n")
 			return p.apply(t, Plan{
@@ -45,7 +45,7 @@ func TestNoCredentialAppearsInAMessageOrAReport(t *testing.T) {
 				Destination: Block{ID: "billing", Connection: "stored"},
 			})
 		},
-		"a password that cannot be one variable": func(t *testing.T, p *project) (secrets.Report, error) {
+		"a password that cannot be one variable": func(t *testing.T, p *project) (Report, error) {
 			p.mapping = New(&oneConnection{connection: connections.Connection{
 				Name: "broken", BootstrapServers: []string{"b:9092"},
 				SecurityProtocol: connections.ProtocolSASLPlaintext, SASLMechanism: "PLAIN",
@@ -56,7 +56,7 @@ func TestNoCredentialAppearsInAMessageOrAReport(t *testing.T) {
 				Destination: Block{ID: "billing", Connection: "broken"},
 			})
 		},
-		"a client key that cannot be one variable": func(t *testing.T, p *project) (secrets.Report, error) {
+		"a client key that cannot be one variable": func(t *testing.T, p *project) (Report, error) {
 			p.mapping = New(&oneConnection{connection: connections.Connection{
 				Name: "broken", BootstrapServers: []string{"b:9092"},
 				SecurityProtocol: connections.ProtocolSSL, TLSClientCertificate: material.certificate,
@@ -67,7 +67,7 @@ func TestNoCredentialAppearsInAMessageOrAReport(t *testing.T) {
 				Destination: Block{ID: "billing", Connection: "broken"},
 			})
 		},
-		"an edited marker block": func(t *testing.T, p *project) (secrets.Report, error) {
+		"an edited marker block": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			p.writeEnvFile(t, secrets.StartMarker+"\nHAND=edited\n# kpv end\n")
 			return p.apply(t, Plan{
@@ -75,30 +75,58 @@ func TestNoCredentialAppearsInAMessageOrAReport(t *testing.T) {
 				Destination: Block{ID: "billing", Connection: "stored"},
 			})
 		},
-		"a pipeline directory outside every root": func(t *testing.T, p *project) (secrets.Report, error) {
+		"a pipeline directory outside every root": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			return p.mapping.Apply(t.Context(), filepath.Join(p.root, "..", "elsewhere"), Plan{
 				Source:      Block{ID: "orders", Connection: "stored"},
 				Destination: Block{ID: "billing", Connection: "stored"},
 			})
 		},
-		"a write that goes through": func(t *testing.T, p *project) (secrets.Report, error) {
+		"a write that goes through": func(t *testing.T, p *project) (Report, error) {
 			p.create(t, saslSSL(t, "stored", knownPassword))
 			return p.apply(t, Plan{
 				Source:      Block{ID: "orders", Connection: "stored"},
 				Destination: Block{ID: "billing", Connection: "stored"},
 			})
 		},
+		// saslSSL holds the loopback [::1]:9094, so this write translates.
+		"a docker-mode write with a loopback address": func(t *testing.T, p *project) (Report, error) {
+			p.create(t, saslSSL(t, "stored", knownPassword))
+			return p.apply(t, Plan{
+				Source:      Block{ID: "orders", Connection: "stored"},
+				Destination: Block{ID: "billing", Connection: "stored"},
+				NetworkMode: NetworkDocker,
+			})
+		},
+		"a docker-mode plan refused after the write": func(t *testing.T, p *project) (Report, error) {
+			p.create(t, saslSSL(t, "stored", knownPassword))
+			p.create(t, plaintext("plain", "localhost:9092"))
+			p.writeEnvFile(t, source.saslPassword+"=mine\n")
+			return p.apply(t, Plan{
+				Source:      Block{ID: "orders", Connection: "plain"},
+				Destination: Block{ID: "billing", Connection: "stored"},
+				NetworkMode: NetworkDocker,
+			})
+		},
 	}
+	succeeds := map[string]bool{"a write that goes through": true, "a docker-mode write with a loopback address": true}
+	translates := map[string]bool{"a docker-mode write with a loopback address": true, "a docker-mode plan refused after the write": true}
 	for what, path := range paths {
 		t.Run(what, func(t *testing.T) {
 			t.Parallel()
 			p := newProject(t)
 			report, err := path(t, p)
-			if wanted := what != "a write that goes through"; (err != nil) != wanted {
+			if wanted := !succeeds[what]; (err != nil) != wanted {
 				t.Fatalf("error %v, wanted one: %v", err, wanted)
 			}
+			if (len(report.Translations) > 0) != translates[what] {
+				t.Fatalf("the translations are %+v, wanted some: %v", report.Translations, translates[what])
+			}
 			rendered := []string{fmt.Sprint(report), fmt.Sprintf("%+v", report), fmt.Sprintf("%#v", report)}
+			for _, translation := range report.Translations {
+				rendered = append(rendered, fmt.Sprint(translation), fmt.Sprintf("%#v", translation),
+					translation.BlockID, translation.From, translation.To)
+			}
 			if err != nil {
 				rendered = append(rendered, err.Error(), fmt.Sprint(err), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err))
 				var own *Error

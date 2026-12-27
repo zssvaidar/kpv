@@ -8,8 +8,11 @@
 // Generate receives only the model, so where the pipeline lives is bound at
 // construction: NewFor captures a catalog location (root, directory) and the
 // returned generator is pure per instance. Its output is a function of the
-// captured pair plus model.ID and of nothing else — language, topics, steps
-// and connections change no byte, which the tests hold. ProjectName is the
+// captured pair plus model.ID and runtimeConfiguration.networkMode, and of
+// nothing else — language, topics, steps and connections change no byte,
+// which the tests hold. In docker mode the service joins its own bridge
+// network and reaches the host as host.docker.internal (extra_hosts); in
+// host mode it shares the host's network and names no network at all. ProjectName is the
 // exported naming helper deploy consumes for its compose -p argument; it
 // never re-derives or re-sanitizes a name itself (#32).
 //
@@ -103,9 +106,20 @@ func NewFor(root, directory string) codegen.Generator {
 		if model == nil {
 			return nil, fmt.Errorf("compose generator: no pipeline model")
 		}
+		var host bool
+		switch mode := model.RuntimeConfiguration.NetworkMode; mode {
+		case pipeline.RuntimeConfigurationNetworkModeDocker:
+		case pipeline.RuntimeConfigurationNetworkModeHost:
+			host = true
+		default:
+			return nil, fmt.Errorf("compose generator: unknown network mode %q", mode)
+		}
 		project := ProjectName(root, directory, string(model.ID))
 		var out bytes.Buffer
-		if err := templates.ExecuteTemplate(&out, "compose.yaml.tmpl", struct{ Project string }{Project: project}); err != nil {
+		if err := templates.ExecuteTemplate(&out, "compose.yaml.tmpl", struct {
+			Project string
+			Host    bool
+		}{Project: project, Host: host}); err != nil {
 			return nil, fmt.Errorf("compose generator: compose.yaml: %w", err)
 		}
 		return []codegen.File{{Path: "compose.yaml", Content: out.Bytes()}}, nil

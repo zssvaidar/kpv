@@ -96,7 +96,7 @@ func TestRunProbeRunsEachEntrysExactArgumentList(t *testing.T) {
 	want := "docker <build> <-t> <kpv-probe:0123456789ab> <" + slots.Context + ">\n" +
 		"docker <image> <inspect> <--format> <{{.Id}}> <kpv-probe:0123456789ab>\n" +
 		"docker <run> <--rm> <-i> <--name> <kpv-probe-abcdef012345> <--env-file> <" + slots.EnvFile + "> " +
-		"<kpv-probe:0123456789ab> <python3> <-></>\n" +
+		"<--add-host> <host.docker.internal:host-gateway> <kpv-probe:0123456789ab> <python3> <-></>\n" +
 		"docker <rm> <-f> <kpv-probe-abcdef012345>\n"
 	want = strings.Replace(want, "<-></>", "<->", 1)
 	// The shell gives $0 as the script's path, so the recorded line starts
@@ -193,7 +193,7 @@ func TestRunProbeRefusesEveryOtherTableEntryAndEveryMalformedSlot(t *testing.T) 
 
 func TestRunRefusesEveryTemplateEntryOutright(t *testing.T) {
 	fake := fakeProbeDocker(t)
-	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs, DockerComposeLogs, DockerBuildProbe, DockerInspectProbe, DockerRunProbe, DockerRemoveProbe} {
+	for _, name := range []Name{DockerComposeUp, DockerComposeDown, DockerComposePs, DockerComposeLogs, DockerBuildProbe, DockerInspectProbe, DockerRunProbe, DockerRemoveProbe, DockerRemoveNetwork} {
 		program, found := Lookup(name)
 		if !found {
 			t.Fatalf("%s is not in the table", name)

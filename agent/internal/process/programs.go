@@ -51,7 +51,11 @@ const (
 	// DockerRunProbe runs one connectivity probe (#25): docker run --rm -i
 	// with the validated {container}, {envfile} and {tag} slots, the
 	// probe's Python program arriving on stdin as the parser sidecars'
-	// scripts do.
+	// scripts do. The two fixed --add-host arguments give the container the
+	// name host.docker.internal for Docker's host gateway, as the generated
+	// compose.yaml gives a docker-mode pipeline (#45): the check reaches a
+	// loopback broker the way docker mode does. Nothing from a request
+	// reaches them.
 	DockerRunProbe Name = "dockerRunProbe"
 	// DockerRemoveProbe forces a probe container away (#25): docker rm -f
 	// with the same validated {container} slot. It is the probe's
@@ -63,6 +67,12 @@ const (
 	// and --follow. Deploy owns one follower per pipeline location for
 	// the life of a successful up.
 	DockerComposeLogs Name = "dockerComposeLogs"
+	// DockerRemoveNetwork removes the bridge network a docker-mode deploy
+	// of a pipeline left behind once it runs in host mode (#45): docker
+	// network rm -f with the {network} slot, filled only by
+	// RemoveProjectNetwork (compose.go) with <project>-net. Docker refuses
+	// while a container still uses the network, so it never cuts one off.
+	DockerRemoveNetwork Name = "dockerRemoveNetwork"
 	// PythonCode runs a custom-code step's Python file for one message of a
 	// local replay (#29): python3 in isolated mode reading its program from
 	// stdin, where internal/replay writes its embedded script and then the
@@ -82,7 +92,7 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // variable names passed through from the agent, a timeout and a stdout cap.
 // Nothing in a request can add to or change an entry.
 //
-// #38, #39, #51, #32, #35, #34, #25 and #29 each add their own entries here, as
+// #38, #39, #51, #32, #35, #34, #25, #29 and #45 each add their own entries here, as
 // a reviewed edit to this one file, with a Name constant above it. The four
 // #51 entries are internal/prereq's probes; PythonParser is
 // internal/pythonparser's (#38), NodeParser internal/tsparser's (#39); the
@@ -91,7 +101,9 @@ var dockerEnv = []string{"HOME", "DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT
 // RunCompose (up and down also through RunComposeStreaming) and logs only
 // through RunComposeFollowing (compose.go); the four DockerProbe entries are internal/probe's (#25), with the {tag},
 // {context}, {container} and {envfile} slots, run only through RunProbe
-// (probe.go); PythonCode and NodeCode are internal/replay's (#29). Run refuses
+// (probe.go); PythonCode and NodeCode are internal/replay's (#29);
+// DockerRemoveNetwork is internal/deploy's (#45), with the {network} slot,
+// run only through RemoveProjectNetwork (compose.go). Run refuses
 // every entry holding a slot, so a slot is never executed literally.
 // TestEveryProgramInTheTableIsWellFormed (programs_test.go) refuses an entry
 // whose executable is empty, holds a / or a \, or names a shell, and one whose
@@ -143,7 +155,7 @@ var programs = map[Name]Program{
 		[]string{"image", "inspect", "--format", "{{.Id}}", "{tag}"}, dockerEnv,
 		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
 	DockerRunProbe: newProgram("docker",
-		[]string{"run", "--rm", "-i", "--name", "{container}", "--env-file", "{envfile}", "{tag}", "python3", "-"}, dockerEnv,
+		[]string{"run", "--rm", "-i", "--name", "{container}", "--env-file", "{envfile}", "--add-host", "host.docker.internal:host-gateway", "{tag}", "python3", "-"}, dockerEnv,
 		Limits{Timeout: 45 * time.Second, MaxStdout: 4 << 10}),
 	DockerRemoveProbe: newProgram("docker",
 		[]string{"rm", "-f", "{container}"}, dockerEnv,
@@ -158,6 +170,11 @@ var programs = map[Name]Program{
 	DockerComposeLogs: newProgram("docker",
 		[]string{"compose", "-f", "generated/compose.yaml", "-p", "{project}", "logs", "--follow", "--no-color", "--no-log-prefix", "--tail=0"}, dockerEnv,
 		Limits{Timeout: 24 * time.Hour, MaxStdout: 8 << 20, Follow: true}),
+	// #45's network removal: a daemon call, 30 s, and 4 KiB of stdout,
+	// which holds the network's name at most.
+	DockerRemoveNetwork: newProgram("docker",
+		[]string{"network", "rm", "-f", "{network}"}, dockerEnv,
+		Limits{Timeout: 30 * time.Second, MaxStdout: 4 << 10}),
 	// #29's custom code: the replay's own 60 s deadline always ends first, so
 	// the 90 s is a backstop and never the bound a caller relies on; 1 MiB
 	// bounds what one step can hand back. -B keeps the interpreter from

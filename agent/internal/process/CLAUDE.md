@@ -159,11 +159,15 @@ them:
   refuses them like the compose entries. Build is
   `build -t {tag} {context}` at 5 minutes (builder-pinned, a base pull can
   take minutes), inspect `image inspect --format {{.Id}} {tag}` at 30 s
-  (cache check), run `run --rm -i --name {container} --env-file {envfile}
-{tag} python3 -` at 45 s (a backstop behind the engine's own 30 s
-  bound), remove `rm -f {container}` at 30 s. Stdout caps are 8 MiB for build
-  and 4 KiB for the other three. Every slot is validated inside this package
-  before anything starts: `{tag}` is exactly `kpv-probe:<12 lowercase hex>`,
+  (cache check), run
+  `run --rm -i --name {container} --env-file {envfile} --add-host host.docker.internal:host-gateway {tag} python3 -`
+  at 45 s (a backstop behind the engine's own 30 s bound), remove
+  `rm -f {container}` at 30 s. The two fixed `--add-host` arguments give the
+  container the host gateway name `host.docker.internal`, as the compose file
+  gives a docker-mode pipeline (#45), so the check reaches a loopback broker
+  the way docker mode does. Stdout caps are 8 MiB for build and 4 KiB for
+  the other three. Every slot is validated inside this package before
+  anything starts: `{tag}` is exactly `kpv-probe:<12 lowercase hex>`,
   `{container}` exactly `kpv-probe-<12 lowercase hex>`, `{context}` is an
   absolute, clean, existing directory and `{envfile}` an absolute, clean,
   existing regular file, each capped at 4096 bytes; a missing, extra or
@@ -188,16 +192,30 @@ them:
   refuses it like the other template entries, and `RunCompose` /
   `RunComposeStreaming` refuse it by name before anything starts
 
+  #45 adds `DockerRemoveNetwork` (value `dockerRemoveNetwork`):
+  `docker network rm -f {network}` with `dockerEnv` passthrough, a 30 s
+  timeout and a 4 KiB stdout cap, for `internal/deploy`. Its one entry point
+  is `RemoveProjectNetwork(ctx, project)` (compose.go): it validates
+  `project` as `composeArgs` does and fills the one `{network}` slot with
+  `<project>-net` (`ProjectNetworkSuffix`, the network name the compose
+  template's docker mode spells out), runs from `/` and otherwise behaves as
+  `Run`. A bad project, a missing entry or a wrong slot count is
+  `invalidArgument` before anything starts. Docker answers 0 when the network
+  is absent or was removed and refuses, removing nothing, while a container
+  still uses it. `internal/deploy` is on `processImporters` for
+  `RemoveProjectNetwork` too
+
 - `ForTest(executable, args, env, limits)` (`fortest.go`) is the only way to
   build an arbitrary `Program`; the boundary test fails if any non-test file
   but `fortest.go` names it. Tests run the test binary again through it:
   `TestMain` hands a run whose first argument is the fake's marker to the
   fake (`fake_test.go` here, `internal/parser/fake_test.go`)
 - `RunCompose(ctx, name, project, dir)` (compose.go, #32) is one of the
-  three compose entry points besides `Run` (`RunProbe` is its own entry
-  point), and only `DockerComposeUp`, `DockerComposeDown` or
-  `DockerComposePs` may name it — any other name, `DockerComposeLogs`
-  included, is `invalidArgument` before anything starts. It validates
+  three compose entry points besides `Run` (`RunProbe` and
+  `RemoveProjectNetwork` are their own entry points), and only
+  `DockerComposeUp`, `DockerComposeDown` or `DockerComposePs` may name it —
+  any other name, `DockerComposeLogs` included, is `invalidArgument` before
+  anything starts. It validates
   inside this
   package, before starting anything: `project` against
   `^[a-z0-9][a-z0-9_-]*$` capped at 64 bytes (the leading-dash and

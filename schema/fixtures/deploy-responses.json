@@ -733,6 +733,93 @@
           },
           "findings": []
         }
+      },
+      {
+        "name": "a docker-mode deploy with two translations",
+        "why": "in docker mode a loopback bootstrap address is written as host.docker.internal; the source's translations come before the destination's (#45)",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Container orders-abc123-container Started\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [],
+          "networking": {
+            "mode": "docker",
+            "translations": [
+              {
+                "blockId": "orders-in",
+                "from": "localhost:9092",
+                "to": "host.docker.internal:9092"
+              },
+              {
+                "blockId": "billing-out",
+                "from": "127.0.0.1:9093",
+                "to": "host.docker.internal:9093"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "a host-mode deploy with no translation",
+        "why": "host mode shares the computer's network, so nothing is translated and the list is empty (#45)",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Container orders-abc123-container Started\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [],
+          "networking": {
+            "mode": "host",
+            "translations": []
+          }
+        }
       }
     ],
     "invalid": [
@@ -1105,6 +1192,88 @@
             }
           ]
         }
+      },
+      {
+        "name": "a network mode outside the enum",
+        "why": "the mode is docker or host",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Container orders-abc123-container Started\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [],
+          "networking": {
+            "mode": "bridge",
+            "translations": []
+          }
+        }
+      },
+      {
+        "name": "a translation with an empty to",
+        "why": "every translation names its block and both addresses, none empty",
+        "body": {
+          "steps": [
+            {
+              "step": "prerequisites",
+              "status": "ok"
+            },
+            {
+              "step": "validation",
+              "status": "ok"
+            },
+            {
+              "step": "environment",
+              "status": "ok"
+            },
+            {
+              "step": "generate",
+              "status": "ok"
+            },
+            {
+              "step": "up",
+              "status": "ok",
+              "output": "Container orders-abc123-container Started\n"
+            },
+            {
+              "step": "cleanup",
+              "status": "skipped"
+            }
+          ],
+          "findings": [],
+          "networking": {
+            "mode": "docker",
+            "translations": [
+              {
+                "blockId": "orders-in",
+                "from": "localhost:9092",
+                "to": ""
+              }
+            ]
+          }
+        }
       }
     ]
   },
@@ -1177,6 +1346,14 @@
         "body": {
           "error": "busy",
           "message": "a deploy, stop or recreate is already running for this pipeline"
+        }
+      },
+      {
+        "name": "unsupported",
+        "why": "the pipeline asks for host networking and the agent does not run on Linux; nothing was written (#45)",
+        "body": {
+          "error": "unsupported",
+          "message": "host networking works only on Linux: choose Docker (bridge) networking for this pipeline"
         }
       },
       {
@@ -2645,6 +2822,23 @@
             "processKind": "exited"
           },
           "findings": []
+        }
+      },
+      {
+        "name": "networking on a stop",
+        "why": "a stop runs in no network mode and writes no environment, so its report never carries networking",
+        "body": {
+          "steps": [
+            {
+              "step": "down",
+              "status": "ok"
+            }
+          ],
+          "findings": [],
+          "networking": {
+            "mode": "docker",
+            "translations": []
+          }
         }
       }
     ],

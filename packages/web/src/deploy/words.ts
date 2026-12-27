@@ -71,6 +71,8 @@ export const deployErrorWords: Record<DeployErrorKind, string> = {
   prerequisites:
     'Docker and Compose v2 are needed for this, and they are not both available.',
   busy: 'A deploy, stop or recreate is already running for this pipeline.',
+  unsupported:
+    'Host networking works only on Linux, so nothing was done. Choose Docker (bridge) networking for this pipeline.',
   io: 'This could not be done for the pipeline.',
 };
 

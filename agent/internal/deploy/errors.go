@@ -10,8 +10,8 @@ import (
 // values are schema/deploy.schema.json's DeployErrorKind. An operation
 // that ran — including one stopped by an environment refusal, a
 // generation conflict, a failed down or a failed build — is not an error
-// here: it answers the report. A stop never answers KindUnavailable or
-// KindPrerequisites.
+// here: it answers the report. A stop never answers KindUnavailable,
+// KindPrerequisites or KindUnsupported.
 type ErrorKind string
 
 const (
@@ -39,6 +39,12 @@ const (
 	// this pipeline (#32, slice 2; #33): one operation per location at a
 	// time, and the running one is unaffected. Nothing is generated or written.
 	KindBusy ErrorKind = "busy"
+	// KindUnsupported is a pipeline whose networkMode is host on an agent
+	// that does not run on Linux (#45): Docker's host networking shares
+	// the Linux host's own network, which Docker Desktop elsewhere does not
+	// give a container. Nothing is written or generated and no compose
+	// runs; it never falls back to docker mode. A stop never answers it.
+	KindUnsupported ErrorKind = "unsupported"
 	// KindIO is a guard refusal resolving the opened directory, a wired
 	// generator that is nil, or anything else before a report exists.
 	KindIO ErrorKind = "io"

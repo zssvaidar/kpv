@@ -7,8 +7,13 @@ services:
     image: {{.Project}}:latest
     env_file: ../.env
     container_name: {{.Project}}-container
+{{- if .Host}}
+    network_mode: host
+{{- else}}
     networks: [{{.Project}}-net]
+    extra_hosts: ['host.docker.internal:host-gateway']
 networks:
   {{.Project}}-net:
     name: {{.Project}}-net
     driver: bridge
+{{- end}}

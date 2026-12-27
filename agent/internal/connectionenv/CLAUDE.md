@@ -38,7 +38,8 @@ absent `KPV_<SIDE>_SECURITY_PROTOCOL` as `PLAINTEXT` and an absent SASL
 mechanism as no SASL.
 
 - bootstrap servers are joined by `,` in their order, each entry exactly, so
-  `[::1]:9092` survives
+  `[::1]:9092` survives in `Variables` (docker mode's loopback translation is
+  `VariablesIn`'s, below)
 - the three PEM fields are the base64 of their exact text, standard alphabet
   and padded, because the `.env` write refuses a line feed and the Kafka
   clients take PEM as text. They are ordinary variables: no file is written
@@ -50,6 +51,21 @@ mechanism as no SASL.
   reads `schema/connection.schema.json` (the copy `internal/connections`
   embeds) and fails when one drifts. The protocols are
   `internal/connections`' constants
+
+## The network mode: `VariablesIn`
+
+`VariablesIn(mode, side, connection)` (`translate.go`) applies the
+pipeline's network mode to `Variables`' answer. In `NetworkDocker` only,
+each bootstrap server whose host is `localhost` in any letter case,
+`127.0.0.1` or `[::1]` has that host replaced by `host.docker.internal`
+with its port and its place in the order kept, and is returned as a
+`Translation{From, To}` (`Apply` fills in `BlockID`). Those three forms are
+the whole list: `127.0.0.2`, `localhost.example.com` and every other host are
+written exactly as stored, and every other variable is unchanged. In `NetworkHost`
+nothing is translated. `VariablesIn` checks the connection through
+`Variables` first, so what is refused does not depend on the mode.
+`Variables` remains the raw rule, used by `Redact` and by callers with no
+mode.
 
 ## One fail-closed rule
 
@@ -80,11 +96,20 @@ written, credential or not, to the one-line rule.
 
 ## What `Apply` does
 
-Both sides are resolved separately against the store, then written in one
-merged write: `set` is both sides' variables, `remove` is every reserved name
-of either side that `set` does not hold. That is what makes a connection
-taken away or swapped leave nothing of the deploy before it behind, while a
-remove never touches a line outside the marker block, so user entries stay.
+`Plan` carries the pipeline's `NetworkMode` beside both blocks; `Apply` and
+`Check` resolve each side with `VariablesIn` under that mode. Both sides are
+resolved separately against the store, then written in one merged write:
+`set` is both sides' variables, `remove` is every reserved name of either
+side that `set` does not hold. That is what makes a connection taken away or
+swapped leave nothing of the deploy before it behind, while a remove never
+touches a line outside the marker block, so user entries stay.
+
+`Apply`'s `Report` embeds the `.env` write's `secrets.Report` and carries
+`Translations []Translation`: nil when nothing was translated (always in
+host mode), otherwise the source's translations then the destination's,
+each in the connection's order, with the block id filled in. Addresses are
+not credentials and are never logged by deploy. `Check` uses the same
+resolution, so its refusals are mode-independent.
 
 - a block with no `connection` gets no tool-written variables for its side,
   and the `.env` entries a user put there by hand under those names are kept
@@ -189,6 +214,12 @@ in its place, which refuses and leaves the file unchanged), the
 reserved-name collision, a value with `$`, `#`, `=`, quotes, spaces or a
 backslash surviving into the line, and the fail-closed refusal of a stored
 password holding a line feed are all held there, not below it.
+`translate_test.go` drives the mode through the same real `Apply`: the three
+translated forms, the case of `localhost`, the other dot-one and
+other hosts left exact, host mode and no mode writing and reporting none,
+translations in source-then-destination order with each block id, the mode
+rewritten on a switch with user lines kept, a hand-set bootstrap line never
+translated, and no other variable touched.
 
 What stays at unit level, and why: the rest of the fail-closed table
 (`Variables` directly), because the connection store refuses those records on

@@ -182,6 +182,12 @@ func (tree *deployTree) plaintextConnections(t *testing.T) {
 }
 
 func deployPipelineYAML(sourceConnection, destConnection string) string {
+	return deployPipelineYAMLIn("docker", sourceConnection, destConnection)
+}
+
+// deployPipelineYAMLIn is deployPipelineYAML with the pipeline's
+// networkMode, docker or host.
+func deployPipelineYAMLIn(networkMode, sourceConnection, destConnection string) string {
 	line := func(indent, connection string) string {
 		if connection == "" {
 			return ""
@@ -191,7 +197,7 @@ func deployPipelineYAML(sourceConnection, destConnection string) string {
 	return "id: orders\nlanguage: python\n" +
 		"source:\n  id: source\n  type: kafkaSource\n  topic: orders.in\n" + line("  ", sourceConnection) +
 		"destination:\n  id: destination\n  type: kafkaDestination\n  topic: orders.out\n" + line("  ", destConnection) +
-		"runtimeConfiguration:\n  networkMode: docker\n"
+		"runtimeConfiguration:\n  networkMode: " + networkMode + "\n"
 }
 
 func (tree *deployTree) writePipeline(t *testing.T, sourceConnection, destConnection string) {
@@ -225,7 +231,9 @@ func (tree *deployTree) project() string {
 // success prints $HOME/fake-ps when present, empty otherwise. A
 // `compose ... logs` call is the #34 follower: it prints $HOME/logs-lines
 // when that file exists, then sleeps (hold, default) or exits 0/1
-// according to $HOME/fake-logs-mode (exit, fail; hold otherwise).
+// according to $HOME/fake-logs-mode (exit, fail; hold otherwise). A
+// `network rm -f <name>` (#45) exits 0, or fails with planted text on
+// stderr in mode failnetwork.
 func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 	t.Helper()
 	bin := t.TempDir()
@@ -252,6 +260,9 @@ func (tree *deployTree) fakeDockerOnPath(t *testing.T) {
 		"    exit 0;;\n" +
 		"esac\n" +
 		"case \"$*\" in\n" +
+		"  'network rm -f '*)\n" +
+		"    if [ \"$mode\" = failnetwork ]; then echo 'network failed: planted-network-boom' >&2; exit 1; fi\n" +
+		"    exit 0;;\n" +
 		"  *' logs '*)\n" +
 		"    if [ -f \"$HOME/logs-lines\" ]; then cat \"$HOME/logs-lines\"; fi\n" +
 		"    lm=hold; if [ -f \"$HOME/fake-logs-mode\" ]; then read lm < \"$HOME/fake-logs-mode\"; fi\n" +
