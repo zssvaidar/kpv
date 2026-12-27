@@ -20,9 +20,10 @@ const startTimeout = 180_000;
 const agentProcess = new URL('./agent-process.ts', import.meta.url).href;
 const devScript = fileURLToPath(new URL('./dev.ts', import.meta.url));
 
-/** Starts an agent, says where it is, then does `then`. */
-const program = (then: string) => `
+/** Does `first`, starts an agent, says where it is, then does `then`. */
+const program = (then: string, first = '') => `
   import { startAgent } from ${JSON.stringify(agentProcess)};
+  ${first}
   const agent = await startAgent(() => undefined);
   await new Promise((done) => process.stdout.write(\`agent at \${agent.origin}\\n\`, done));
   ${then}
@@ -100,10 +101,10 @@ async function endedWith(args: string[], signal?: NodeJS.Signals) {
   return how;
 }
 
-const inline = (then: string) => [
+const inline = (then: string, first?: string) => [
   '--input-type=module',
   '--eval',
-  program(then),
+  program(then, first),
 ];
 
 describe('an agent whose process ends without stop', () => {
@@ -132,6 +133,19 @@ describe('an agent whose process ends without stop', () => {
     async () => {
       const then = `process.on('SIGTERM', () => process.exit(7)); ${wait}`;
       expect(await endedWith(inline(then), 'SIGTERM')).toBe(7);
+    },
+    startTimeout,
+  );
+
+  it(
+    'leaves a signal to a once listener added before the agent started',
+    async () => {
+      // `once` removes the listener before it runs, so the guard has to be
+      // asked first to see it. It ends the process later, as a cleanup would.
+      const first = `process.once('SIGTERM', () => {
+        setTimeout(() => process.exit(9), 100);
+      });`;
+      expect(await endedWith(inline(wait, first), 'SIGTERM')).toBe(9);
     },
     startTimeout,
   );
