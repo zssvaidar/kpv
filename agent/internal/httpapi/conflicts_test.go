@@ -442,29 +442,46 @@ func TestAStageThatBecomesOpaqueIsAConflictWithBothVersions(t *testing.T) {
 }
 
 // TestAnInsertionThatShiftsTheOrdinalsFailsClosed: a block id is a type and an
-// ordinal, so an inserted stage renumbers it. Matching by id would then be a
-// guessed match, so nothing is auto-updated and every differing stage is a
-// conflict carrying both versions.
+// ordinal, so a consumer inserted above the first one takes its id and
+// renumbers it. Matching by id would then be a guessed match, so nothing is
+// auto-updated: the shifted id is a conflict carrying both versions, and the
+// id that is new in the source is one carrying the source's alone. The
+// inserted client is bound to a name because the Go parser does not read a bare
+// kgo.NewClient call as a consumer, and the test would then insert nothing.
 func TestAnInsertionThatShiftsTheOrdinalsFailsClosed(t *testing.T) {
 	tree := newConflictTree(t, nil)
 	reportOfAnswer(t, tree.query(t, conflictSourcePath))
 
 	tree.editSource(t, strings.Replace(conflictSourceWith("orders.in"),
-		"func main() {", "func other() {\n\tkgo.NewClient(kgo.ConsumeTopics(\"orders.other\"), kgo.ConsumerGroup(\"kpv\"))\n}\n\nfunc main() {", 1))
+		"func main() {", "func other() {\n\tconsumer, _ := kgo.NewClient(kgo.ConsumeTopics(\"orders.other\"), kgo.ConsumerGroup(\"kpv\"))\n\tdefer consumer.Close()\n}\n\nfunc main() {", 1))
 	report := reportOfAnswer(t, tree.query(t, conflictSourcePath))
 	file := oneFile(t, report)
 	if len(findingsOf(file, ConflictOutcomeAutoUpdated)) != 0 {
 		t.Fatalf("a shifted ordinal must never auto-update: %+v", file.Findings)
 	}
-	found := findingsOf(file, ConflictOutcomeConflict)
-	if len(found) == 0 {
-		t.Fatalf("want conflicts for the shifted stages, got %+v", file.Findings)
-	}
-	for _, finding := range found {
+
+	// Every source stage that conflicts, by the id it has in the report.
+	sources := map[string]ConflictFinding{}
+	for _, finding := range findingsOf(file, ConflictOutcomeConflict) {
 		if finding.Reason != ConflictReasonUnmatched && finding.Reason != ConflictReasonUnreliableSource &&
 			finding.Reason != ConflictReasonUnreliableGraph {
 			t.Errorf("a shifted stage is unmatched or unreliable, got %s", finding.Reason)
 		}
+		if finding.BlockID != nil && strings.HasPrefix(string(*finding.BlockID), "kafkaSource-") {
+			sources[string(*finding.BlockID)] = finding
+		}
+	}
+	if len(sources) != 2 {
+		t.Fatalf("want the shifted and the new source stage in conflict, got %+v", file.Findings)
+	}
+	shifted := sources["kafkaSource-1"]
+	if shifted.Reason != ConflictReasonUnmatched ||
+		shifted.Graph["topic"] != "orders.in" || shifted.Source["topic"] != "orders.other" {
+		t.Errorf("the shifted stage is %+v, want it unmatched with orders.in in the graph and orders.other in the source", shifted)
+	}
+	added := sources["kafkaSource-2"]
+	if added.Reason != ConflictReasonUnmatched || added.Graph != nil || added.Source["topic"] != "orders.in" {
+		t.Errorf("the stage with the new id is %+v, want it unmatched with orders.in in the source alone", added)
 	}
 	if !report.Blocked {
 		t.Fatal("an unresolved conflict blocks the pipeline")
